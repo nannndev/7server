@@ -13,6 +13,9 @@ import {
   runUptime,
   addUptimeUrl,
   removeUptimeUrl,
+  fetchStatusPage,
+  saveStatusPage,
+  StatusPageConfig,
   fetchAudit,
   exportAuditCsv,
   AlertHistoryEntry,
@@ -35,6 +38,8 @@ const ago = (t: ReturnType<typeof useT>, ts: number | null) => {
     const s = Math.round((Date.now() - ts) / 1000);
     return s < 60 ? t('mon.secondsAgo', { n: s }) : s < 3600 ? t('mon.minutesAgo', { n: Math.round(s / 60) }) : t('mon.hoursAgo', { n: Math.round(s / 3600) });
 };
+
+const pct = (v?: number | null) => (v == null ? '–' : `${v}%`);
 
 // Alert text is Discord markdown; show it as plain text here.
 const stripTags = (s: string) => s.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
@@ -68,6 +73,9 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
     const canManage = useCan('server.manage');
     const [newUrl, setNewUrl] = useState('');
     const [addingUrl, setAddingUrl] = useState(false);
+    const [statusPage, setStatusPage] = useState<StatusPageConfig | null>(null);
+    const updateStatusPage = (patch: Partial<StatusPageConfig> & { rotateToken?: boolean }) =>
+        guard(async () => setStatusPage(await saveStatusPage(patch)));
 
     const [audit, setAudit] = useState<AuditEntry[]>([]);
     const [loadingAudit, setLoadingAudit] = useState(false);
@@ -107,7 +115,10 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
 
     useEffect(() => {
         if (tab === 'alerts') loadMonitor();
-        if (tab === 'uptime') loadUptime();
+        if (tab === 'uptime') {
+            loadUptime();
+            if (canManage) guard(async () => setStatusPage(await fetchStatusPage()));
+        }
         if (tab === 'audit') loadAudit();
     }, [tab]);
 
@@ -587,6 +598,7 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                 <th className="py-2 px-3">{t('mon.thServer')}</th>
                                                 <th className="py-2 px-3">{t('mon.thStatus')}</th>
                                                 <th className="py-2 px-3 text-right">{t('mon.thResponse')}</th>
+                                                <th className="py-2 px-3">{t('mon.thUptime')}</th>
                                                 <th className="py-2 px-3">SSL</th>
                                             </tr>
                                         </thead>
@@ -620,6 +632,18 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                             </span>
                                                         </td>
                                                         <td className="py-1.5 px-3 text-right font-mono text-[var(--muted-foreground)]">{u.ms != null ? `${u.ms} ms` : '–'}</td>
+                                                        <td className="py-1.5 px-3">
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="flex items-end gap-px h-3.5" aria-hidden>
+                                                                    {(u.recent || []).map((up, i) => (
+                                                                        <span key={i} className={`w-[3px] h-full rounded-[1px] ${up ? 'bg-emerald-500/70' : 'bg-red-500'}`} />
+                                                                    ))}
+                                                                </span>
+                                                                <span className="font-mono text-[var(--muted-foreground)]" title={t('mon.uptimeWindows')}>
+                                                                    {pct(u.uptime24h)} · {pct(u.uptime7d)}
+                                                                </span>
+                                                            </div>
+                                                        </td>
                                                         <td className="py-1.5 px-3 font-mono">
                                                             {ssl == null ? (
                                                                 <span className="text-[var(--muted-foreground)]">{t('mon.none')}</span>
@@ -635,6 +659,40 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                         </tbody>
                                     </table>
                                 </div>
+                            )}
+                            {canManage && statusPage && (
+                                <section className="rounded-xl border border-[var(--border)] p-4 space-y-3 text-xs">
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        <h3 className="font-semibold text-sm flex-1">{t('mon.statusPage')}</h3>
+                                        <label className="inline-flex items-center gap-1.5">
+                                            <input type="checkbox" checked={statusPage.enabled} onChange={(e) => updateStatusPage({ enabled: e.target.checked })} />
+                                            {t('mon.statusPageEnabled')}
+                                        </label>
+                                    </div>
+                                    <p className="text-[var(--muted-foreground)]">{t('mon.statusPageDesc')}</p>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Input defaultValue={statusPage.title} aria-label={t('mon.statusPageTitle')} className="h-8 text-xs max-w-xs"
+                                            onBlur={(e) => e.target.value.trim() && e.target.value !== statusPage.title && updateStatusPage({ title: e.target.value })} />
+                                        {statusPage.enabled && (
+                                            <a href={`${window.location.origin}/status/${statusPage.token}`} target="_blank" rel="noopener noreferrer"
+                                                className="font-mono inline-flex items-center gap-1 hover:underline sensitive">
+                                                /status/{statusPage.token.slice(0, 6)}… <ExternalLink className="w-3 h-3 opacity-50" />
+                                            </a>
+                                        )}
+                                        <Button variant="ghost" size="sm" className="h-7 text-[11px]" onClick={() => updateStatusPage({ rotateToken: true })}>
+                                            {t('mon.statusPageRotate')}
+                                        </Button>
+                                    </div>
+                                    <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                                        {uptime.map((u) => (
+                                            <label key={u.domain} className="inline-flex items-center gap-1.5 font-mono">
+                                                <input type="checkbox" checked={statusPage.domains.includes(u.domain)}
+                                                    onChange={(e) => updateStatusPage({ domains: e.target.checked ? [...statusPage.domains, u.domain] : statusPage.domains.filter((d) => d !== u.domain) })} />
+                                                <span className="sensitive">{u.domain}</span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                </section>
                             )}
                         </div>
                     )}

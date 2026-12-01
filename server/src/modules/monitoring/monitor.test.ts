@@ -8,6 +8,9 @@ import {
   getAlertHistory,
   pickDomains,
   normalizeUptimeUrl,
+  isNtfyUrl,
+  uptimePercent,
+  isUp,
   validateCustomWebhook,
   validateWebhook,
   esc
@@ -62,4 +65,23 @@ assert.equal(normalizeUptimeUrl(' https://Example.com/health#x '), 'https://exam
 assert.equal(normalizeUptimeUrl('http://192.168.1.10:8080/'), 'http://192.168.1.10:8080/'); // homelab addresses allowed
 for (const bad of ['', 'example.com', 'ftp://example.com', 'file:///etc/passwd', 'javascript:alert(1)', 'https://user:pw@example.com', 'https://' + 'a'.repeat(2050) + '.com']) {
   assert.throws(() => normalizeUptimeUrl(bad), bad.slice(0, 40));
+}
+
+// ntfy gets plain text; other webhooks keep the JSON payload.
+assert.equal(isNtfyUrl('https://ntfy.sh/7server-alerts'), true);
+assert.equal(isNtfyUrl('https://ntfy.example.com/alerts'), true);
+assert.equal(isNtfyUrl('https://hooks.slack.com/services/x'), false);
+assert.equal(isNtfyUrl('https://evil.com/ntfy.sh'), false);
+assert.equal(isNtfyUrl('not a url'), false);
+
+// Uptime percentage over a window; checks outside the window are ignored.
+{
+  const now = 1_000_000_000;
+  const log: [number, number][] = [[now - 2 * 86400000, 0], [now - 3000, 1], [now - 2000, 1], [now - 1000, 0], [now, 1]];
+  assert.equal(uptimePercent(log, 86400000, now), 75);
+  assert.equal(uptimePercent(log, 7 * 86400000, now), 60);
+  assert.equal(uptimePercent([], 86400000, now), null);
+  assert.equal(isUp({ status: 404 }), true); // the site answered; 4xx is a warning, not downtime
+  assert.equal(isUp({ status: 503 }), false);
+  assert.equal(isUp({ status: null }), false);
 }

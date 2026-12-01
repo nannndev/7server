@@ -19,6 +19,18 @@ import {
 import { readAudit } from '../../infra/audit.js';
 import { withServer } from '../../http/handlers.js';
 import { need } from '../../http/auth.js';
+import { getStatusPageConfig, renderStatusPage, tokenMatches, updateStatusPage } from './statusPage.js';
+
+// Mounted before requireAuth: anyone with the link may read it, so it shows only the picked domains.
+export const statusPagePublicRoutes = Router();
+statusPagePublicRoutes.get('/status/:token', (req: Request, res: Response) => {
+  if (!tokenMatches(String(req.params.token))) return res.status(404).type('text').send('Not found');
+  const cfg = getStatusPageConfig();
+  const byDomain = new Map(getUptime().map((r) => [r.domain, r]));
+  const rows = cfg.domains.map((d) => byDomain.get(d)).filter((r) => r !== undefined);
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('html').send(renderStatusPage(cfg.title, rows));
+});
 
 export const monitoringRoutes = Router();
 monitoringRoutes.get('/audit', (req: Request, res: Response) => {
@@ -109,6 +121,14 @@ monitoringRoutes.get('/uptime', (_req: Request, res: Response) => {
 monitoringRoutes.post('/uptime/run', async (_req: Request, res: Response) => {
   await runUptimeChecks();
   res.json({ success: true, data: getUptime() });
+});
+
+monitoringRoutes.get('/status-page', need('server.manage'), (_req: Request, res: Response) => {
+  res.json({ success: true, data: getStatusPageConfig() });
+});
+
+monitoringRoutes.put('/status-page', need('server.manage'), (req: Request, res: Response) => {
+  res.json({ success: true, data: updateStatusPage(req.body) });
 });
 
 // The server fetches whatever URL is stored here, so adding one is an admin action.

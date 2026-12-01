@@ -55,6 +55,9 @@ export interface UptimeResult {
   sslDaysLeft?: number | null;
   checkedAt: number;
   custom?: boolean;
+  uptime24h?: number | null;
+  uptime7d?: number | null;
+  recent?: number[];
 }
 export interface AuditEntry {
   t: string;
@@ -106,6 +109,11 @@ export const clearAlertHistoryApi = async () =>
 export const fetchUptime = async () => unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime`), 'Failed to load uptime');
 export const runUptime = async () =>
   unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/run`, { method: 'POST' }), 'Uptime check failed');
+export interface StatusPageConfig { enabled: boolean; token: string; title: string; domains: string[] }
+export const fetchStatusPage = async () =>
+  unwrap<StatusPageConfig>(await apiFetch(`${API_BASE}/status-page`), 'Failed to load status page');
+export const saveStatusPage = async (patch: Partial<StatusPageConfig> & { rotateToken?: boolean }) =>
+  unwrap<StatusPageConfig>(await apiFetch(`${API_BASE}/status-page`, { ...jsonPost(patch), method: 'PUT' }), 'Failed to save status page');
 export const addUptimeUrl = async (url: string) =>
   unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/urls`, jsonPost({ url })), 'Failed to add URL');
 export const removeUptimeUrl = async (url: string) =>

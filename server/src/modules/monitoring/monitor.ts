@@ -170,10 +170,28 @@ export async function sendTelegram(text: string): Promise<void> {
   if (!res.ok) throw new Error(`Telegram: ${(await res.json().catch(() => ({}))).description || res.status}`);
 }
 
+// shortcut: ntfy is recognised by hostname (ntfy.sh or ntfy.*), a self-hosted ntfy on another name gets JSON; add an explicit channel type if users ask.
+export const isNtfyUrl = (url: string) => {
+  try { const h = new URL(url).hostname; return h === 'ntfy.sh' || h.startsWith('ntfy.'); } catch { return false; }
+};
+
 export async function sendCustomWebhook(text: string, level: AlertLevel = 'info'): Promise<void> {
   if (!settings.customWebhookUrl) throw badRequest('Custom Webhook URL belum dikonfigurasi');
   const plain = text.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
-  const res = await fetch(decrypt(settings.customWebhookUrl), {
+  const url = decrypt(settings.customWebhookUrl);
+  // ntfy shows a JSON body verbatim, so it gets plain text plus its title/priority headers.
+  // Slack ({text}) and Gotify ({message}) already read the JSON payload below.
+  if (isNtfyUrl(url)) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { Title: '7Server', Priority: level === 'alert' ? 'high' : 'default', Tags: level === 'alert' ? 'rotating_light' : level === 'ok' ? 'white_check_mark' : 'information_source' },
+      body: plain,
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!res.ok) throw new Error(`ntfy HTTP ${res.status}`);
+    return;
+  }
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -342,10 +360,43 @@ export interface UptimeResult {
   checkedAt: number;
   /** Added by hand on the Uptime page, not found in an nginx config. */
   custom?: boolean;
+  /** Share of checks that were up, 0-100; null when there are no checks in that window. */
+  uptime24h?: number | null;
+  uptime7d?: number | null;
+  /** Last checks, oldest first: 1 = up, 0 = down. */
+  recent?: number[];
 }
 
 let uptime: UptimeResult[] = readJSON(UPTIME_FILE, []);
-export const getUptime = () => uptime;
+
+// Per-domain check log: [timestamp, up 1/0]. 7 days at a 5-minute interval.
+const UPTIME_HISTORY_FILE = 'uptime_history';
+const UPTIME_HISTORY_MAX = 2016;
+let uptimeHistory: Record<string, [number, number][]> = readJSON(UPTIME_HISTORY_FILE, {});
+
+export const isUp = (r: Pick<UptimeResult, 'status'>) => r.status !== null && r.status < 500;
+
+export function uptimePercent(log: [number, number][], sinceMs: number, now = Date.now()): number | null {
+  const inWindow = log.filter(([t]) => t >= now - sinceMs);
+  if (!inWindow.length) return null;
+  return Math.round((inWindow.filter(([, up]) => up).length / inWindow.length) * 10000) / 100;
+}
+
+function recordUptime(results: UptimeResult[]) {
+  for (const r of results) {
+    // A stale nginx domain without DNS is not an outage; don't let it drag the percentage down.
+    if (!r.custom && r.error === 'ENOTFOUND') continue;
+    const log = (uptimeHistory[r.domain] ||= []);
+    log.push([r.checkedAt, isUp(r) ? 1 : 0]);
+    if (log.length > UPTIME_HISTORY_MAX) log.splice(0, log.length - UPTIME_HISTORY_MAX);
+  }
+  writeJSON(UPTIME_HISTORY_FILE, uptimeHistory);
+}
+
+export const getUptime = (): UptimeResult[] => uptime.map((r) => {
+  const log = uptimeHistory[r.domain] || [];
+  return { ...r, uptime24h: uptimePercent(log, 86400000), uptime7d: uptimePercent(log, 7 * 86400000), recent: log.slice(-30).map(([, up]) => up) };
+});
 
 const CUSTOM_URLS_FILE = 'uptime_custom_urls';
 const MAX_CUSTOM_URLS = 50;
@@ -372,9 +423,10 @@ export async function addCustomUrl(raw: unknown): Promise<UptimeResult[]> {
   }
   const r = await checkCustomUrl(url);
   applyUptimeAlerts(r);
+  recordUptime([r]);
   uptime = [...uptime.filter((x) => !(x.custom && x.url === url)), r];
   writeJSON(UPTIME_FILE, uptime);
-  return uptime;
+  return getUptime();
 }
 
 export function removeCustomUrl(url: string): UptimeResult[] {
@@ -382,10 +434,12 @@ export function removeCustomUrl(url: string): UptimeResult[] {
   writeJSON(CUSTOM_URLS_FILE, customUrls);
   uptime = uptime.filter((x) => !(x.custom && x.url === url));
   writeJSON(UPTIME_FILE, uptime);
+  delete uptimeHistory[url];
+  writeJSON(UPTIME_HISTORY_FILE, uptimeHistory);
   // Drop silently: a "back up" notification for a URL the user just removed would be noise.
   activeAlerts.delete(`url:${url}:down`);
   activeAlerts.delete(`url:${url}:ssl`);
-  return uptime;
+  return getUptime();
 }
 
 const IP_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
@@ -478,6 +532,8 @@ async function doUptimeChecks() {
     }
     results.push(...await Promise.all(customUrls.map(checkCustomUrl)));
     results.forEach(applyUptimeAlerts);
+    // shortcut: history of a domain removed from nginx is kept (capped per domain), not pruned; pruning here would also wipe domains of a server that is briefly unreachable.
+    recordUptime(results);
     uptime = results;
     lastUptimeRun = Date.now();
     writeJSON(UPTIME_FILE, uptime);
