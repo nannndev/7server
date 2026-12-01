@@ -756,11 +756,14 @@ function Features({ lang }: { lang: Lang }) {
     { icon: Network, title: 'Cloudflare Tunnels & API', body: 'Expose local services behind NAT without opening firewall ports, and manage Cloudflare DNS, tunnels, SSL mode, and cache.' },
     { icon: Terminal, title: 'Browser terminal & SFTP', body: 'Multi-tab xterm.js SSH shell over WebSocket (htop, vim, nano work) plus an SFTP file browser and editor.' },
     { icon: Database, title: 'Database workbench', body: 'Connect to PostgreSQL, MySQL, MongoDB, Redis, and SQLite (including inside Docker). Browse tables, run queries, and view ER diagrams.' },
-    { icon: HardDrive, title: 'Scheduled backups', body: 'Run database and file backups on demand or on a schedule, with retention limits, download, and restore.' },
+    { icon: HardDrive, title: 'Off-site S3 backups', body: 'Database and file backups on demand or on a schedule, copied to AWS S3, Cloudflare R2, Backblaze B2 or MinIO, with retention and one-click restore.' },
     { icon: Clock, title: 'Cron, systemd & PM2', body: 'Edit crontabs, manage systemd units and PM2 processes, and inspect high-CPU processes.' },
     { icon: Bot, title: 'Approval-gated AI assistant', body: 'Ask questions about any server. Read-only checks run automatically; commands that change the server wait for your click.' },
+    { icon: Sparkles, title: 'AI check on every alert', body: 'Optional: when CPU, disk or a site alert fires, a read-only diagnostic runs and the AI sends the likely cause to Discord, Telegram or ntfy.' },
     { icon: Wrench, title: 'Fix failed deploys with AI', body: 'Send a failed deploy stage and its logs to the assistant to inspect the server and suggest a fix for your approval.' },
     { icon: KeyRound, title: 'SSH keys, UFW & Privacy Mode', body: 'Manage authorized_keys and UFW firewall rules (protects your active SSH port), plus a 1-click privacy blur for demos.' },
+    { icon: Globe, title: 'Uptime & public status page', body: 'Check your own URLs next to nginx domains, see 24h / 7d uptime, and share a public status page that hides server names.' },
+    { icon: ShieldCheck, title: 'Security update alerts', body: 'Every server is checked for pending apt security updates; the fleet view shows the count and an alert fires when patches are waiting.' },
   ];
 
   const itemsId: { icon: typeof Activity; title: string; body: string }[] = [
@@ -771,11 +774,14 @@ function Features({ lang }: { lang: Lang }) {
     { icon: Network, title: 'Cloudflare Tunnel & API', body: 'Ekspos layanan lokal di balik NAT tanpa buka port firewall, serta kelola DNS, tunnel, mode SSL, dan cache Cloudflare.' },
     { icon: Terminal, title: 'Terminal Browser & SFTP', body: 'Shell SSH xterm.js multi-tab lewat WebSocket (mendukung htop, vim, nano) ditambah browser dan editor file SFTP.' },
     { icon: Database, title: 'Database Workbench', body: 'Terhubung ke PostgreSQL, MySQL, MongoDB, Redis, dan SQLite (termasuk di dalam Docker). Lihat tabel, jalankan query, dan diagram ER.' },
-    { icon: HardDrive, title: 'Backup Terjadwal', body: 'Jalankan backup database dan file secara manual atau terjadwal, lengkap dengan retensi, unduh, dan restore.' },
+    { icon: HardDrive, title: 'Backup Off-site ke S3', body: 'Backup database dan file secara manual atau terjadwal, disalin ke AWS S3, Cloudflare R2, Backblaze B2, atau MinIO, lengkap dengan retensi dan restore sekali klik.' },
     { icon: Clock, title: 'Cron, Systemd & PM2', body: 'Edit jadwal crontab, kontrol layanan systemd dan worker PM2, serta cek proses yang memakai CPU tinggi.' },
     { icon: Bot, title: 'Asisten AI dengan Persetujuan', body: 'Tanya kondisi server mana pun. Pengecekan read-only berjalan otomatis; perintah yang mengubah server menunggu klik Anda.' },
+    { icon: Sparkles, title: 'Cek AI Saat Alert Muncul', body: 'Opsional: saat alert CPU, disk, atau situs muncul, diagnostik read-only berjalan dan AI mengirim dugaan penyebabnya ke Discord, Telegram, atau ntfy.' },
     { icon: Wrench, title: 'Diagnosa Deploy Gagal', body: 'Kirim tahap deploy yang gagal beserta log-nya ke asisten AI untuk dicek dan diusulkan perbaikannya.' },
     { icon: KeyRound, title: 'SSH Key, UFW & Mode Privasi', body: 'Kelola authorized_keys dan aturan firewall UFW (melindungi port SSH aktif), plus tombol blur privasi untuk demo/rekaman.' },
+    { icon: Globe, title: 'Uptime & Halaman Status Publik', body: 'Pantau URL sendiri di samping domain nginx, lihat uptime 24 jam / 7 hari, dan bagikan halaman status publik tanpa menampilkan nama server.' },
+    { icon: ShieldCheck, title: 'Alert Update Keamanan', body: 'Setiap server dicek untuk update keamanan apt yang tertunda; tampilan fleet menunjukkan jumlahnya dan alert muncul saat ada patch menunggu.' },
   ];
 
   const items = lang === 'id' ? itemsId : itemsEn;

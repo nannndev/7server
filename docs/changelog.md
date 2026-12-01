@@ -4,6 +4,25 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 
 ---
 
+## v0.6.0 — Off-site S3 Backups, Uptime History & Status Page, Security Update Alerts
+
+### Backups
+- **Off-site S3 destinations**: AWS S3, Cloudflare R2, Backblaze B2, MinIO, DigitalOcean Spaces. The secret key is encrypted at rest and never sent back to the browser; saving a destination runs a write/delete connection test. Admins only.
+- **Copy backups off-site**: pick a destination in *Backup Now* or in a scheduled profile. The archive streams from the VPS over SFTP into a multipart upload, one folder per server in the bucket. Retention also prunes old archives in the bucket.
+- **Cloud (S3) tab**: list, download, delete, and *Copy to server* (puts the archive back in `/var/backups/7server` so the normal restore can use it).
+- **Built-in scheduler**: saved backup profiles now run on their cron schedule from 7Server itself (no crontab on the VPS), show the last run and status, and send an alert when a run fails.
+- Fixed: backup file names had a double dot before the extension.
+
+### Monitoring
+- **Custom uptime URLs**: add any `http(s)` URL next to the nginx domains found automatically (admins only).
+- **Uptime history**: 24 h and 7 d uptime plus the last 30 checks for every domain.
+- **Public status page** at `/status/<token>`: off by default, shows only the domains you tick, by host name, without server names. *New link* revokes the old one.
+- **Security update alerts**: every 6 hours each server's pending `apt` updates are read (no `apt update`, so the dpkg lock is never taken). Fleet cards show the count; pending security updates raise an alert with its own notification toggle.
+- **AI check on alerts** (opt-in): when a CPU, RAM, disk or site-down alert fires, a fixed read-only diagnostic runs on the server and the Copilot sends a short root-cause summary to the alert channels. The model never chooses commands; at most once per alert every 30 minutes.
+- **ntfy**: custom webhooks pointing at `ntfy.sh` or `ntfy.*` get plain-text pushes with title and priority.
+
+---
+
 ## v0.3.1 — Universal AI Gateway 2.0, Multi-Account Rotation, Custom `SKILL.md` & `/compact`
 
 ### Universal AI Gateway (27 Built-In Providers)

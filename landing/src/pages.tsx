@@ -224,9 +224,21 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    version: 'v0.6.0',
+    date: '2026-12-01',
+    tag: 'Latest Release',
+    title: 'Off-site S3 Backups, Uptime History & Status Page, Security Update Alerts and AI Alert Checks',
+    highlights: [
+      'Off-site S3 Backups & Built-in Scheduler: copy database and file backups to AWS S3, Cloudflare R2, Backblaze B2, MinIO or Spaces (streamed over SFTP with multipart upload, encrypted credentials, connection test). Browse, download and copy archives back for restore from the new Cloud (S3) tab. Saved backup profiles now run on their cron schedule from 7Server, prune old archives in the bucket, and alert when a run fails.',
+      'Uptime 2.0 & Public Status Page: add any URL next to auto-detected nginx domains, see 24h / 7d uptime and the last 30 checks per site, and share an opt-in public status page (/status/<token>) that shows only the domains you pick, without server names.',
+      'Security Update Alerts: every 6 hours each server is checked for pending apt updates without taking the dpkg lock; fleet cards show the count and pending security patches raise an alert with its own notification toggle.',
+      'AI Check on Alerts & ntfy: optionally, when a CPU, RAM, disk or site-down alert fires, a fixed read-only diagnostic runs and the Copilot sends a short root-cause summary to your channels. Custom webhooks pointing at ntfy now get proper push notifications.'
+    ]
+  },
+  {
     version: 'v0.5.0',
     date: '2026-11-27',
-    tag: 'Latest Release',
+    tag: 'Previous Release',
     title: 'Security Hardening (TOTP 2FA, CSRF & Cookie Auth), Live Deploy Cancel, Nixpacks & Windows Installer',
     highlights: [
       'Security Hardening & TOTP 2FA: HttpOnly cookie authentication, Origin/Host CSRF protection, progressive login rate limiting, strict CSP & security headers, single-use WebSocket terminal tickets, and TOTP 2FA setup/verification modal with CLI recovery (7server reset-2fa).',
