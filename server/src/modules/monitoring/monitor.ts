@@ -340,10 +340,53 @@ export interface UptimeResult {
   sslExpires?: string | null;
   sslDaysLeft?: number | null;
   checkedAt: number;
+  /** Added by hand on the Uptime page, not found in an nginx config. */
+  custom?: boolean;
 }
 
 let uptime: UptimeResult[] = readJSON(UPTIME_FILE, []);
 export const getUptime = () => uptime;
+
+const CUSTOM_URLS_FILE = 'uptime_custom_urls';
+const MAX_CUSTOM_URLS = 50;
+let customUrls: string[] = readJSON(CUSTOM_URLS_FILE, []);
+
+// Admin-only input: internal addresses are allowed on purpose (homelab services), so no SSRF blocklist.
+export function normalizeUptimeUrl(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (s.length > 2048) throw badRequest('URL is too long');
+  let u: URL;
+  try { u = new URL(s); } catch { throw badRequest('Invalid URL'); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw badRequest('URL must use http:// or https://');
+  if (u.username || u.password) throw badRequest('URL must not contain a username or password');
+  u.hash = '';
+  return u.toString();
+}
+
+export async function addCustomUrl(raw: unknown): Promise<UptimeResult[]> {
+  const url = normalizeUptimeUrl(raw);
+  if (!customUrls.includes(url)) {
+    if (customUrls.length >= MAX_CUSTOM_URLS) throw badRequest(`At most ${MAX_CUSTOM_URLS} URLs`);
+    customUrls = [...customUrls, url];
+    writeJSON(CUSTOM_URLS_FILE, customUrls);
+  }
+  const r = await checkCustomUrl(url);
+  applyUptimeAlerts(r);
+  uptime = [...uptime.filter((x) => !(x.custom && x.url === url)), r];
+  writeJSON(UPTIME_FILE, uptime);
+  return uptime;
+}
+
+export function removeCustomUrl(url: string): UptimeResult[] {
+  customUrls = customUrls.filter((u) => u !== url);
+  writeJSON(CUSTOM_URLS_FILE, customUrls);
+  uptime = uptime.filter((x) => !(x.custom && x.url === url));
+  writeJSON(UPTIME_FILE, uptime);
+  // Drop silently: a "back up" notification for a URL the user just removed would be noise.
+  activeAlerts.delete(`url:${url}:down`);
+  activeAlerts.delete(`url:${url}:ssl`);
+  return uptime;
+}
 
 const IP_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 
@@ -353,9 +396,9 @@ export function pickDomains(all: string[]): string[] {
   return [...set].filter((d) => !(d.startsWith('www.') && set.has(d.slice(4)))).sort();
 }
 
-function sslExpiry(host: string): Promise<Date | null> {
+function sslExpiry(host: string, port = 443): Promise<Date | null> {
   return new Promise((resolve) => {
-    const sock = tls.connect({ host, port: 443, servername: host, rejectUnauthorized: false, timeout: 8000 }, () => {
+    const sock = tls.connect({ host, port, servername: host, rejectUnauthorized: false, timeout: 8000 }, () => {
       const cert = sock.getPeerCertificate();
       sock.end();
       resolve(cert?.valid_to ? new Date(cert.valid_to) : null);
@@ -374,6 +417,30 @@ async function checkUrl(url: string): Promise<{ status: number | null; ms: numbe
   } catch (e: any) {
     return { status: null, ms: null, error: e.cause?.code || e.name || e.message };
   }
+}
+
+async function checkCustomUrl(url: string): Promise<UptimeResult> {
+  const u = new URL(url);
+  const [r, expires] = await Promise.all([
+    checkUrl(url),
+    u.protocol === 'https:' ? sslExpiry(u.hostname, Number(u.port) || 443) : Promise.resolve(null)
+  ]);
+  return {
+    serverId: '', serverName: '', domain: url, url, status: r.status, ms: r.ms, error: r.error, custom: true,
+    sslExpires: expires?.toISOString() || null,
+    sslDaysLeft: expires ? Math.floor((expires.getTime() - Date.now()) / 86400000) : null,
+    checkedAt: Date.now()
+  };
+}
+
+function applyUptimeAlerts(r: UptimeResult) {
+  // ENOTFOUND on an nginx domain = a stale config, not an outage: shown, never alerted.
+  // A URL the user typed in has no such excuse, so it alerts.
+  const down = (r.custom || r.error !== 'ENOTFOUND') && (r.status === null || r.status >= 500);
+  const where = r.serverName ? ` on ${esc(r.serverName)}` : '';
+  setAlert(`url:${r.domain}:down`, down, `${esc(r.domain)} DOWN (${r.status ?? esc(r.error || 'no response')})${where}`, `${esc(r.domain)} is back up (${r.status})`);
+  const sslBad = r.sslDaysLeft !== null && r.sslDaysLeft !== undefined && r.sslDaysLeft < settings.sslWarnDays;
+  setAlert(`url:${r.domain}:ssl`, sslBad, `SSL ${esc(r.domain)} expires in ${r.sslDaysLeft} days`, `SSL ${esc(r.domain)} renewed (${r.sslDaysLeft} days left)`);
 }
 
 let uptimeRunning = false;
@@ -409,13 +476,8 @@ async function doUptimeChecks() {
       }));
       results.push(...checked);
     }
-    for (const r of results) {
-      // ENOTFOUND = no DNS record: a stale nginx config, not an outage. Shown in the UI, never alerted.
-      const down = r.error !== 'ENOTFOUND' && (r.status === null || r.status >= 500);
-      setAlert(`url:${r.domain}:down`, down, `${esc(r.domain)} DOWN (${r.status ?? esc(r.error || 'no response')}) on ${esc(r.serverName)}`, `${esc(r.domain)} is back up (${r.status})`);
-      const sslBad = r.sslDaysLeft !== null && r.sslDaysLeft !== undefined && r.sslDaysLeft < settings.sslWarnDays;
-      setAlert(`url:${r.domain}:ssl`, sslBad, `SSL ${esc(r.domain)} expires in ${r.sslDaysLeft} days`, `SSL ${esc(r.domain)} renewed (${r.sslDaysLeft} days left)`);
-    }
+    results.push(...await Promise.all(customUrls.map(checkCustomUrl)));
+    results.forEach(applyUptimeAlerts);
     uptime = results;
     lastUptimeRun = Date.now();
     writeJSON(UPTIME_FILE, uptime);

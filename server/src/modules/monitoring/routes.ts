@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import {
   acknowledgeAlert,
+  addCustomUrl,
+  removeCustomUrl,
   clearAlertHistory,
   getAlertHistory,
   getHistory,
@@ -16,6 +18,7 @@ import {
 } from './monitor.js';
 import { readAudit } from '../../infra/audit.js';
 import { withServer } from '../../http/handlers.js';
+import { need } from '../../http/auth.js';
 
 export const monitoringRoutes = Router();
 monitoringRoutes.get('/audit', (req: Request, res: Response) => {
@@ -106,4 +109,13 @@ monitoringRoutes.get('/uptime', (_req: Request, res: Response) => {
 monitoringRoutes.post('/uptime/run', async (_req: Request, res: Response) => {
   await runUptimeChecks();
   res.json({ success: true, data: getUptime() });
+});
+
+// The server fetches whatever URL is stored here, so adding one is an admin action.
+monitoringRoutes.post('/uptime/urls', need('server.manage'), async (req: Request, res: Response) => {
+  res.json({ success: true, data: await addCustomUrl(req.body?.url) });
+});
+
+monitoringRoutes.delete('/uptime/urls', need('server.manage'), (req: Request, res: Response) => {
+  res.json({ success: true, data: removeCustomUrl(String(req.body?.url || '')) });
 });

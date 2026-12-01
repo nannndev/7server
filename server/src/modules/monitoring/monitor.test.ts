@@ -7,6 +7,7 @@ import {
   getActiveAlerts,
   getAlertHistory,
   pickDomains,
+  normalizeUptimeUrl,
   validateCustomWebhook,
   validateWebhook,
   esc
@@ -55,3 +56,10 @@ assert.equal(hist[1].type, 'triggered');
 clearAlertHistory();
 
 console.log('monitor tests ok');
+
+// Custom uptime URLs: http(s) only, no embedded credentials, fragment dropped.
+assert.equal(normalizeUptimeUrl(' https://Example.com/health#x '), 'https://example.com/health');
+assert.equal(normalizeUptimeUrl('http://192.168.1.10:8080/'), 'http://192.168.1.10:8080/'); // homelab addresses allowed
+for (const bad of ['', 'example.com', 'ftp://example.com', 'file:///etc/passwd', 'javascript:alert(1)', 'https://user:pw@example.com', 'https://' + 'a'.repeat(2050) + '.com']) {
+  assert.throws(() => normalizeUptimeUrl(bad), bad.slice(0, 40));
+}

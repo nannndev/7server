@@ -54,6 +54,7 @@ export interface UptimeResult {
   sslExpires?: string | null;
   sslDaysLeft?: number | null;
   checkedAt: number;
+  custom?: boolean;
 }
 export interface AuditEntry {
   t: string;
@@ -105,6 +106,10 @@ export const clearAlertHistoryApi = async () =>
 export const fetchUptime = async () => unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime`), 'Failed to load uptime');
 export const runUptime = async () =>
   unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/run`, { method: 'POST' }), 'Uptime check failed');
+export const addUptimeUrl = async (url: string) =>
+  unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/urls`, jsonPost({ url })), 'Failed to add URL');
+export const removeUptimeUrl = async (url: string) =>
+  unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/urls`, { ...jsonPost({ url }), method: 'DELETE' }), 'Failed to remove URL');
 export const fetchAudit = async (limit = 300, user?: string, search?: string) => {
   const p = new URLSearchParams({ limit: String(limit) });
   if (user) p.set('user', user);

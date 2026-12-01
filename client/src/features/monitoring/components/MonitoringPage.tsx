@@ -11,6 +11,8 @@ import {
   testTelegram,
   fetchUptime,
   runUptime,
+  addUptimeUrl,
+  removeUptimeUrl,
   fetchAudit,
   exportAuditCsv,
   AlertHistoryEntry,
@@ -24,6 +26,7 @@ import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { TableSkeleton } from '@/shared/ui/skeleton';
 import { useT } from '@/shared/i18n';
+import { useCan } from '@/features/auth/AuthContext';
 
 type Tab = 'alerts' | 'uptime' | 'audit';
 
@@ -62,6 +65,9 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
     const [checking, setChecking] = useState(false);
     const [loadingUptime, setLoadingUptime] = useState(false);
     const [uptimeFilter, setUptimeFilter] = useState<'all' | 'problem'>('all');
+    const canManage = useCan('server.manage');
+    const [newUrl, setNewUrl] = useState('');
+    const [addingUrl, setAddingUrl] = useState(false);
 
     const [audit, setAudit] = useState<AuditEntry[]>([]);
     const [loadingAudit, setLoadingAudit] = useState(false);
@@ -549,6 +555,21 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                     <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} /> {checking ? t('mon.checking') : t('mon.checkNow')}
                                 </Button>
                             </div>
+                            {canManage && (
+                                <form className="flex items-center gap-2" onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    if (!newUrl.trim()) return;
+                                    setAddingUrl(true);
+                                    await guard(async () => { setUptime(await addUptimeUrl(newUrl.trim())); setNewUrl(''); });
+                                    setAddingUrl(false);
+                                }}>
+                                    <Input type="url" required placeholder="https://example.com/health" value={newUrl} onChange={(e) => setNewUrl(e.target.value)}
+                                        aria-label={t('mon.addUrl')} className="h-8 text-xs font-mono max-w-md" />
+                                    <Button type="submit" variant="outline" size="sm" disabled={addingUrl}>
+                                        {addingUrl ? t('mon.checking') : t('mon.addUrl')}
+                                    </Button>
+                                </form>
+                            )}
                             {(checking || loadingUptime) && uptime.length === 0 ? (
                                 <div className="border border-[var(--border)] rounded-lg overflow-hidden">
                                     <TableSkeleton rows={5} cols={5} colWidths={['w-1/4', 'w-1/5', 'w-1/6', 'w-1/6', 'w-1/6']} />
@@ -578,11 +599,20 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                 return (
                                                     <tr key={u.domain}>
                                                         <td className="py-1.5 px-3 font-mono">
-                                                            <a href={u.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:underline">
-                                                                <span className="sensitive">{u.domain}</span> <ExternalLink className="w-3 h-3 opacity-50" />
-                                                            </a>
+                                                            <span className="inline-flex items-center gap-1.5">
+                                                                <a href={u.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:underline">
+                                                                    <span className="sensitive">{u.domain}</span> <ExternalLink className="w-3 h-3 opacity-50" />
+                                                                </a>
+                                                                {u.custom && canManage && (
+                                                                    <button type="button" title={t('mon.removeUrl')} aria-label={t('mon.removeUrl')}
+                                                                        className="text-[var(--muted-foreground)] hover:text-red-500"
+                                                                        onClick={() => guard(async () => setUptime(await removeUptimeUrl(u.url)))}>
+                                                                        <Trash2 className="w-3 h-3" />
+                                                                    </button>
+                                                                )}
+                                                            </span>
                                                         </td>
-                                                        <td className="py-1.5 px-3 text-[var(--muted-foreground)]">{u.serverName}</td>
+                                                        <td className="py-1.5 px-3 text-[var(--muted-foreground)]">{u.custom ? t('mon.manual') : u.serverName}</td>
                                                         <td className="py-1.5 px-3">
                                                             <span className={`font-mono px-1.5 py-0.5 rounded ${noDns ? 'bg-[var(--muted)] text-[var(--muted-foreground)]' : down ? 'bg-red-500/15 text-red-500' : warn ? 'bg-amber-500/15 text-amber-600' : 'bg-emerald-500/15 text-emerald-600'
                                                                 }`} title={noDns ? t('mon.noDnsHint') : undefined}>
