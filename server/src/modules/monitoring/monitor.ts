@@ -7,6 +7,7 @@ import { getAllServers, updateServer } from '../servers/store.js';
 import { fetchServerMetrics } from '../metrics/service.js';
 import { fetchNginxSites } from '../deployments/service.js';
 import { checkPendingUpdates } from '../software/service.js';
+import { investigate, shouldInvestigate } from './investigate.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { badRequest } from '../../http/errors.js';
 
@@ -37,6 +38,8 @@ export interface MonitorSettings {
   telegramBotToken: string; // stored encrypted
   telegramChatId: string;
   customWebhookUrl: string; // stored encrypted
+  /** Off by default: each investigation spends AI tokens and runs read-only commands over SSH. */
+  aiInvestigate: boolean;
 }
 
 const DEFAULT_EVENTS: NotifyEvents = { cpu: true, mem: true, disk: true, down: true, ssl: true, http: true, updates: true };
@@ -51,7 +54,8 @@ const DEFAULTS: MonitorSettings = {
   discordWebhook: '',
   telegramBotToken: '',
   telegramChatId: '',
-  customWebhookUrl: ''
+  customWebhookUrl: '',
+  aiInvestigate: false
 };
 
 const readJSON = <T>(key: string, fallback: T): T => {
@@ -95,6 +99,7 @@ export function updateSettings(input: any) {
   settings = {
     ...settings,
     enabled: input?.enabled !== undefined ? !!input.enabled : settings.enabled,
+    aiInvestigate: input?.aiInvestigate !== undefined ? !!input.aiInvestigate : settings.aiInvestigate,
     intervalSec: clamp(input?.intervalSec, 30, 3600, settings.intervalSec),
     uptimeIntervalMin: clamp(input?.uptimeIntervalMin, 1, 1440, settings.uptimeIntervalMin),
     sslWarnDays: clamp(input?.sslWarnDays, 1, 90, settings.sslWarnDays),
@@ -291,6 +296,7 @@ function setAlert(key: string, on: boolean, message: string, recoverMessage: str
     activeAlerts.set(key, { since: Date.now(), message, acknowledged: false });
     pushAlertHistory(key, 'triggered', message);
     if (shouldNotifyKey(key)) notify(`🔴 ${message}`, 'alert');
+    maybeInvestigate(key, message);
   } else if (!on && was) {
     activeAlerts.delete(key);
     pushAlertHistory(key, 'recovered', recoverMessage);
@@ -298,6 +304,23 @@ function setAlert(key: string, on: boolean, message: string, recoverMessage: str
   } else if (on) {
     activeAlerts.get(key)!.message = message;
   }
+}
+
+// srv:<id>:<kind> carries the server id; url:<domain>:down is mapped back through the uptime results.
+function serverIdForAlert(key: string): string | null {
+  if (key.startsWith('srv:')) return key.split(':')[1] || null;
+  const domain = key.slice(4, key.lastIndexOf(':'));
+  return uptime.find((r) => r.domain === domain && r.serverId)?.serverId || null;
+}
+
+function maybeInvestigate(key: string, message: string) {
+  if (!settings.aiInvestigate || !shouldNotifyKey(key) || !shouldInvestigate(key)) return;
+  const serverId = serverIdForAlert(key);
+  if (!serverId) return;
+  const plain = message.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
+  investigate(key, serverId, plain)
+    .then((summary) => { if (summary) notify(`🤖 **AI check** · ${message}\n${esc(summary)}`, 'info'); })
+    .catch((e) => console.warn('[monitor] AI investigation failed:', e.message));
 }
 
 export function acknowledgeAlert(key: string): boolean {

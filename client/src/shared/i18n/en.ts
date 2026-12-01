@@ -1632,6 +1632,8 @@ export const en = {
   'mon.removeUrl': "Remove URL",
   'mon.manual': "Manual",
   'mon.thUptime': "UPTIME",
+  'mon.aiInvestigate': "AI check when an alert fires",
+  'mon.aiInvestigateHint': "Runs a fixed read-only diagnostic on the server (top processes, disk usage, nginx errors) and sends the Copilot's summary of the likely cause to your alert channels. Uses AI tokens; at most once per alert every 30 minutes.",
   'mon.statusPage': "Public status page",
   'mon.statusPageEnabled': "Enabled",
   'mon.statusPageDesc': "A read-only page anyone with the link can open. Only the domains you tick are shown, by host name, without server names.",

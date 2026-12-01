@@ -1625,6 +1625,8 @@ export const id: Record<keyof typeof en, string> = {
   'mon.removeUrl': "Hapus URL",
   'mon.manual': "Manual",
   'mon.thUptime': "UPTIME",
+  'mon.aiInvestigate': "Cek AI saat alert muncul",
+  'mon.aiInvestigateHint': "Menjalankan diagnostik read-only yang sudah ditentukan di server (proses teratas, pemakaian disk, error nginx) lalu mengirim ringkasan penyebab dari Copilot ke channel alert. Memakai token AI; paling banyak sekali per alert setiap 30 menit.",
   'mon.statusPage': "Halaman status publik",
   'mon.statusPageEnabled': "Aktif",
   'mon.statusPageDesc': "Halaman read-only yang bisa dibuka siapa pun yang punya link-nya. Hanya domain yang Anda centang yang tampil, berupa nama host, tanpa nama server.",

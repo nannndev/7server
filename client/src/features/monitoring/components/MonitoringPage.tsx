@@ -264,6 +264,13 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                 <span className="text-[11px] font-medium">{t('monitoring.enablePolling')}</span>
                                             </label>
                                         </div>
+                                        <label className="flex items-start gap-2 cursor-pointer select-none text-[11px]">
+                                            <input type="checkbox" checked={!!settings.aiInvestigate} onChange={(e) => setSettings({ ...settings, aiInvestigate: e.target.checked })} className="rounded mt-0.5" />
+                                            <span>
+                                                <span className="font-medium">{t('mon.aiInvestigate')}</span>
+                                                <span className="block text-[var(--muted-foreground)]">{t('mon.aiInvestigateHint')}</span>
+                                            </span>
+                                        </label>
 
                                         <div className="space-y-3">
                                             {(['cpu', 'mem', 'disk'] as const).map((k) => {

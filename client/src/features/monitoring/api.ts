@@ -23,6 +23,7 @@ export interface MonitorSettings {
   hasTelegramBotToken?: boolean;
   telegramChatId?: string;
   hasCustomWebhook?: boolean;
+  aiInvestigate?: boolean;
 }
 export interface ActiveAlert {
   key: string;
