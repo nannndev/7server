@@ -5,12 +5,14 @@ import { createApp } from './app.js';
 import { usersReady } from './http/auth.js';
 import { openSetup } from './modules/users/setup.js';
 import { attachTerminalWs } from './modules/terminal/ws.js';
-import { startMonitor } from './modules/monitoring/monitor.js';
+import { startMonitor, notify } from './modules/monitoring/monitor.js';
+import { startBackupScheduler } from './modules/backups/scheduler.js';
 import { startTelemetry } from './modules/telemetry/telemetry.js';
 
 const server = http.createServer(createApp());
 attachTerminalWs(server);
 startMonitor();
+startBackupScheduler(notify);
 startTelemetry();
 
 const onListen = async () => {

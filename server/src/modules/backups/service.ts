@@ -1,6 +1,7 @@
 import path from 'path';
 import { executeCommand } from '../../infra/ssh.js';
 import { listDocs, replaceDocs } from '../../infra/db.js';
+import { uploadArchive, pruneArchives } from './s3.js';
 import type { ServerCredentials } from '../servers/types.js';
 import type {
   BackupItem,
@@ -101,12 +102,15 @@ done
   return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
+/** "mysql_shop_20261201T103000.sql.gz" -> "mysql_shop_": what one profile's archives share, for retention. */
+export const archiveKindPrefix = (filename: string) => filename.replace(/\d{8}\d{6}\..*$/, '');
+
 export async function executeBackup(
   target: ServerCredentials,
   req: CreateBackupRequest
 ): Promise<BackupRunResult> {
   const start = Date.now();
-  const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 15);
+  const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14); // YYYYMMDDHHMMSS
   const outDir = '/var/backups/7server';
 
   let script = `mkdir -p ${outDir}\n`;
@@ -186,13 +190,26 @@ export async function executeBackup(
     };
   }
 
+  // Off-site copy. A failed upload doesn't fail the backup: the local archive is still good.
+  let s3: BackupRunResult['s3'];
+  if (req.destinationId && res.code === 0 && item && item.sizeBytes > 0) {
+    try {
+      const up = await uploadArchive(req.destinationId, target, item.filepath);
+      const pruned = req.retentionCount ? await pruneArchives(req.destinationId, target.name, archiveKindPrefix(item.filename), req.retentionCount) : 0;
+      s3 = { ...up, pruned };
+    } catch (e: any) {
+      s3 = { error: e.message || String(e) };
+    }
+  }
+
   return {
     success: res.code === 0,
     item,
     stdout: res.stdout,
     stderr: res.stderr,
-    durationMs,
-    code: res.code
+    durationMs: Date.now() - start,
+    code: res.code,
+    ...(s3 ? { s3 } : {})
   };
 }
 

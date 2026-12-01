@@ -12,6 +12,17 @@ import {
   saveProfile,
   deleteProfile
 } from './service.js';
+import {
+  listDestinations,
+  saveDestination,
+  deleteDestination,
+  testDestination,
+  listArchives,
+  uploadArchive,
+  pullArchive,
+  deleteArchive,
+  downloadArchive
+} from './s3.js';
 
 export const backupRoutes = Router();
 
@@ -78,6 +89,62 @@ backupRoutes.get('/servers/:id/backups/download', async (req: Request, res: Resp
     );
   } catch (err: any) {
     if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
+    else res.end();
+  }
+});
+
+// Off-site S3 destinations are global (credentials), so only admins manage them.
+backupRoutes.get('/backups/destinations', need('service.control'), (_req: Request, res: Response) => {
+  res.json({ success: true, data: listDestinations() });
+});
+backupRoutes.post('/backups/destinations', need('server.manage'), (req: Request, res: Response) => {
+  res.json({ success: true, data: saveDestination(req.body) });
+});
+backupRoutes.delete('/backups/destinations/:destId', need('server.manage'), (req: Request, res: Response) => {
+  deleteDestination(String(req.params.destId));
+  res.json({ success: true });
+});
+backupRoutes.post('/backups/destinations/:destId/test', need('server.manage'), async (req: Request, res: Response) => {
+  res.json({ success: true, data: await testDestination(String(req.params.destId)) });
+});
+
+// Archives of this server in a destination (each server has its own folder in the bucket).
+backupRoutes.get(
+  '/servers/:id/backups/s3/:destId',
+  withServer(async (target, req: Request) => listArchives(String(req.params.destId), target.name))
+);
+backupRoutes.post(
+  '/servers/:id/backups/s3/:destId/upload',
+  need('service.control'),
+  withServer(async (target, req: Request) => uploadArchive(String(req.params.destId), target, String(req.body?.filepath || '')))
+);
+// Copies the archive back to /var/backups/7server on the server; the normal restore then uses it.
+backupRoutes.post(
+  '/servers/:id/backups/s3/:destId/pull',
+  need('service.control'),
+  withServer(async (target, req: Request) => ({ filepath: await pullArchive(String(req.params.destId), target, String(req.body?.key || '')) }))
+);
+backupRoutes.delete(
+  '/servers/:id/backups/s3/:destId',
+  need('service.control'),
+  withServer(async (target, req: Request) => {
+    await deleteArchive(String(req.params.destId), target.name, String(req.body?.key || ''));
+    return { success: true };
+  })
+);
+backupRoutes.get('/servers/:id/backups/s3/:destId/download', async (req: Request, res: Response) => {
+  const target = sftpTarget(req, res);
+  if (!target) return;
+  try {
+    const key = String(req.query.key || '');
+    const { body, size } = await downloadArchive(String(req.params.destId), target.name, key);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(key).replace(/"/g, '')}"`);
+    if (size) res.setHeader('Content-Length', String(size));
+    body.on('error', () => res.end());
+    body.pipe(res);
+  } catch (err: any) {
+    if (!res.headersSent) res.status(err.status || 500).json({ success: false, error: err.message });
     else res.end();
   }
 });

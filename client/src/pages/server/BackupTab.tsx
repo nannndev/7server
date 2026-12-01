@@ -20,7 +20,8 @@ import {
   Terminal,
   ShieldCheck,
   Layers,
-  FileText
+  FileText,
+  Cloud
 } from 'lucide-react';
 import { Card } from '@/shared/ui/card';
 import { Button } from '@/shared/ui/button';
@@ -44,8 +45,11 @@ import {
   type BackupProfile,
   type BackupRunResult,
   type BackupRestoreResult,
-  type BackupDbEngine
+  type BackupDbEngine,
+  type BackupDestination,
+  fetchBackupDestinations
 } from '@/features/servers/api';
+import CloudBackups from './CloudBackups';
 import { swr } from '@/shared/lib/cache';
 import { useT } from '@/shared/i18n';
 
@@ -53,7 +57,10 @@ export default function BackupTab() {
   const t = useT();
   const { server } = useServerPage();
 
-  const [activeSubTab, setActiveSubTab] = useState<'archives' | 'profiles'>('archives');
+  const [activeSubTab, setActiveSubTab] = useState<'archives' | 'profiles' | 'cloud'>('archives');
+  const [destinations, setDestinations] = useState<BackupDestination[]>([]);
+  const [formDestId, setFormDestId] = useState('');
+  const loadDestinations = () => fetchBackupDestinations().then(setDestinations).catch(() => setDestinations([]));
   const [backups, setBackups] = useState<BackupItem[] | null>(null);
   const [profiles, setProfiles] = useState<BackupProfile[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -101,6 +108,7 @@ export default function BackupTab() {
 
   useEffect(() => {
     loadData();
+    loadDestinations();
   }, [server.id]);
 
   const totalBytes = useMemo(() => {
@@ -137,6 +145,7 @@ export default function BackupTab() {
     setFormProfileName(mode === 'profile' ? t('backup.defaultProfileName') : '');
     setFormSchedule('0 2 * * *');
     setFormRetention(7);
+    setFormDestId('');
     setShowCreateModal(true);
   };
 
@@ -151,10 +160,12 @@ export default function BackupTab() {
           engine: formType === 'database' ? formEngine : undefined,
           database: formType === 'database' ? formDbName.trim() : undefined,
           sourcePath: formType === 'files' ? formSourcePath.trim() : undefined,
-          retentionCount: formRetention
+          retentionCount: formRetention,
+          destinationId: formDestId || undefined
         });
 
         setShowCreateModal(false);
+        reportS3(res);
         if (res.success && res.item) {
           toast.success(t('backup.createSuccess', { file: res.item.filename, size: res.item.sizeFormatted }));
           loadData(true);
@@ -176,7 +187,8 @@ export default function BackupTab() {
           engine: formType === 'database' ? formEngine : undefined,
           schedule: formSchedule.trim(),
           retentionCount: formRetention,
-          destination: 'local'
+          destination: formDestId ? 's3' : 'local',
+          destinationId: formDestId || undefined
         });
 
         setShowCreateModal(false);
@@ -200,9 +212,11 @@ export default function BackupTab() {
         engine: profile.engine,
         database: profile.type === 'database' && profile.target !== 'all' ? profile.target : undefined,
         sourcePath: profile.type === 'files' ? profile.target : undefined,
-        retentionCount: profile.retentionCount
+        retentionCount: profile.retentionCount,
+        destinationId: profile.destination === 's3' ? profile.destinationId : undefined
       });
 
+      reportS3(res);
       if (res.success && res.item) {
         toast.success(t('backup.profileFinished', { name: profile.name }));
         loadData(true);
@@ -218,6 +232,12 @@ export default function BackupTab() {
     } catch (err: any) {
       toast.error(err.message || t('backup.errExecute'));
     }
+  };
+
+  // The local archive is fine even when the off-site copy failed, so this is a separate warning.
+  const reportS3 = (res: BackupRunResult) => {
+    if (res.s3 && 'error' in res.s3) toast.error(t('backup.s3UploadFailed', { error: res.s3.error }));
+    else if (res.s3) toast.success(t('backup.s3Uploaded'));
   };
 
   const handleDeleteProfile = async (profile: BackupProfile) => {
@@ -415,7 +435,28 @@ export default function BackupTab() {
           <Clock className="w-3.5 h-3.5" />
           <span>{t('backup.tabProfiles', { count: profiles?.length || 0 })}</span>
         </button>
+
+        <button
+          onClick={() => setActiveSubTab('cloud')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 ${
+            activeSubTab === 'cloud'
+              ? 'bg-[var(--primary)]/10 text-[var(--primary)] font-semibold border border-[var(--primary)]/20'
+              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+          }`}
+        >
+          <Cloud className="w-3.5 h-3.5" />
+          <span>{t('backup.tabCloud')}</span>
+        </button>
       </div>
+
+      {activeSubTab === 'cloud' && (
+        <CloudBackups
+          serverId={server.id}
+          destinations={destinations}
+          onDestinationsChanged={loadDestinations}
+          onPulled={() => loadData(true)}
+        />
+      )}
 
       {/* Archives View */}
       {activeSubTab === 'archives' && (
@@ -584,6 +625,16 @@ export default function BackupTab() {
                       <div>
                         <span className="text-zinc-500">Cron:</span> {p.schedule}
                       </div>
+                      {p.destination === 's3' && (
+                        <div>
+                          <span className="text-zinc-500">S3:</span> {destinations.find((d) => d.id === p.destinationId)?.name || t('backup.s3Missing')}
+                        </div>
+                      )}
+                      {p.lastRunAt && (
+                        <div className={p.lastStatus === 'failed' ? 'text-red-400' : ''}>
+                          <span className="text-zinc-500">{t('backup.lastRun')}</span> {new Date(p.lastRunAt).toLocaleString()} · {p.lastStatus}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -757,6 +808,20 @@ export default function BackupTab() {
                 />
               </div>
 
+              {destinations.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[var(--foreground)]">{t('backup.labelOffsite')}</label>
+                  <select
+                    value={formDestId}
+                    onChange={(e) => setFormDestId(e.target.value)}
+                    className="w-full h-8 px-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--foreground)] outline-none"
+                  >
+                    <option value="">{t('backup.offsiteNone')}</option>
+                    {destinations.map((d) => <option key={d.id} value={d.id}>{d.name} · {d.bucket}</option>)}
+                  </select>
+                </div>
+              )}
+
               {/* If Profile Mode: Schedule */}
               {modalMode === 'profile' && (
                 <div className="space-y-1.5">
@@ -770,6 +835,8 @@ export default function BackupTab() {
                   >
                     <option value="0 2 * * *">{t('backup.schedDaily')}</option>
                     <option value="0 3 * * 0">{t('backup.schedWeekly')}</option>
+                    <option value="0 */6 * * *">{t('backup.sched6h')}</option>
+                    <option value="manual">{t('backup.schedManual')}</option>
                   </select>
                 </div>
               )}

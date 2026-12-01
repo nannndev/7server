@@ -23,13 +23,8 @@ export interface BackupProfile {
   schedule: string; // e.g. "0 2 * * *" or "manual"
   retentionCount: number; // e.g. 7
   destination: 'local' | 's3';
-  s3Config?: {
-    endpoint: string;
-    bucket: string;
-    accessKey: string;
-    secretKey: string;
-    region?: string;
-  };
+  /** S3 destination id when destination is 's3' (credentials live encrypted in backup_destinations). */
+  destinationId?: string;
   createdAt: string;
   lastRunAt?: string | null;
   lastStatus?: 'success' | 'failed' | null;
@@ -44,6 +39,8 @@ export interface CreateBackupRequest {
   sourcePath?: string;
   excludePatterns?: string[];
   retentionCount?: number;
+  /** S3 destination id: upload the archive there after it is written on the server. */
+  destinationId?: string;
 }
 
 export interface RestoreBackupRequest {
@@ -60,6 +57,8 @@ export interface BackupRunResult {
   stderr: string;
   durationMs: number;
   code: number;
+  /** Set when the archive was also uploaded off-site. */
+  s3?: { key: string; size: number; pruned: number } | { error: string };
 }
 
 export interface BackupRestoreResult {

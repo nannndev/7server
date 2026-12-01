@@ -214,7 +214,7 @@ export async function sendCustomWebhook(text: string, level: AlertLevel = 'info'
   if (!res.ok) throw new Error(`Webhook HTTP ${res.status}`);
 }
 
-const notify = (text: string, level: AlertLevel) => {
+export const notify = (text: string, level: AlertLevel) => {
   if (settings.discordWebhook) {
     sendDiscord(text, level).catch((e) => console.warn('[monitor] discord failed:', e.message));
   }

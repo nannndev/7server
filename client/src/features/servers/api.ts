@@ -318,13 +318,7 @@ export interface BackupProfile {
   schedule: string;
   retentionCount: number;
   destination: 'local' | 's3';
-  s3Config?: {
-    endpoint: string;
-    bucket: string;
-    accessKey: string;
-    secretKey: string;
-    region?: string;
-  };
+  destinationId?: string;
   createdAt: string;
   lastRunAt?: string | null;
   lastStatus?: 'success' | 'failed' | null;
@@ -339,6 +333,7 @@ export interface CreateBackupRequest {
   sourcePath?: string;
   excludePatterns?: string[];
   retentionCount?: number;
+  destinationId?: string;
 }
 
 export interface RestoreBackupRequest {
@@ -355,6 +350,7 @@ export interface BackupRunResult {
   stderr: string;
   durationMs: number;
   code: number;
+  s3?: { key: string; size: number; pruned: number } | { error: string };
 }
 
 export interface BackupRestoreResult {
@@ -388,6 +384,30 @@ export const saveBackupProfile = async (serverId: string, profile: Partial<Backu
 
 export const deleteBackupProfile = async (serverId: string, profileId: string): Promise<void> =>
   unwrap<void>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/profiles/${profileId}`, { method: 'DELETE' }), 'Failed to delete backup profile');
+
+export interface BackupDestination {
+  id: string; name: string; endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; hasSecret: boolean;
+}
+export interface S3Archive { key: string; size: number; lastModified: string | null }
+
+export const fetchBackupDestinations = async (): Promise<BackupDestination[]> =>
+  unwrap<BackupDestination[]>(await apiFetch(`${API_BASE}/backups/destinations`), 'Failed to load backup destinations');
+export const saveBackupDestination = async (d: Partial<BackupDestination> & { secretKey?: string }): Promise<BackupDestination> =>
+  unwrap<BackupDestination>(await apiFetch(`${API_BASE}/backups/destinations`, jsonPost(d)), 'Failed to save backup destination');
+export const deleteBackupDestination = async (id: string): Promise<void> =>
+  unwrap<void>(await apiFetch(`${API_BASE}/backups/destinations/${id}`, { method: 'DELETE' }), 'Failed to delete backup destination');
+export const testBackupDestination = async (id: string): Promise<void> =>
+  unwrap<void>(await apiFetch(`${API_BASE}/backups/destinations/${id}/test`, { method: 'POST' }), 'Connection test failed');
+export const fetchS3Archives = async (serverId: string, destId: string): Promise<S3Archive[]> =>
+  unwrap<S3Archive[]>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/s3/${destId}`), 'Failed to list cloud backups');
+export const uploadToS3 = async (serverId: string, destId: string, filepath: string) =>
+  unwrap<{ key: string; size: number }>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/s3/${destId}/upload`, jsonPost({ filepath })), 'Upload failed');
+export const pullFromS3 = async (serverId: string, destId: string, key: string) =>
+  unwrap<{ filepath: string }>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/s3/${destId}/pull`, jsonPost({ key })), 'Failed to copy backup to the server');
+export const deleteS3Archive = async (serverId: string, destId: string, key: string): Promise<void> =>
+  unwrap<void>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/s3/${destId}`, { ...jsonPost({ key }), method: 'DELETE' }), 'Failed to delete cloud backup');
+export const downloadS3Archive = (serverId: string, destId: string, key: string) =>
+  downloadBlob(`${API_BASE}/servers/${serverId}/backups/s3/${destId}/download?key=${encodeURIComponent(key)}`, key.split('/').pop() || 'backup');
 
 // ---------------- Centralized Firewall (UFW) ----------------
 export interface UfwRule {
