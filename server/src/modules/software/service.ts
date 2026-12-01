@@ -158,6 +158,22 @@ export function parseUpgradable(stdout: string): Record<string, UpgradableInfo> 
   return map;
 }
 
+export interface UpdateSummary { total: number; security: number; checkedAt: string }
+
+// "openssl/jammy-security 3.0.2-0ubuntu1.18 amd64 [upgradable from: ...]": the suite after "/" names the pocket.
+export function summarizeUpgradable(stdout: string, now = new Date()): UpdateSummary {
+  const lines = stdout.split('\n').filter((l) => /\[upgradable from:/i.test(l));
+  return { total: lines.length, security: lines.filter((l) => /^[^/\s]+\/\S*-security/.test(l)).length, checkedAt: now.toISOString() };
+}
+
+// Reads the local apt cache only (no `apt update`): the distro's daily apt timer keeps it fresh,
+// and a background check must never take the dpkg lock. Non-apt hosts return null.
+export async function checkPendingUpdates(target: ServerCredentials): Promise<UpdateSummary | null> {
+  const r = await executeCommand(target, 'command -v apt >/dev/null || exit 3; timeout 15 apt list --upgradable 2>/dev/null', 20000);
+  if (r.code === 3) return null;
+  return summarizeUpgradable(r.stdout);
+}
+
 export async function fetchUpgradablePackages(target: ServerCredentials): Promise<Record<string, UpgradableInfo>> {
   try {
     const r = await executeCommand(target, 'timeout 15 apt list --upgradable 2>/dev/null', 20000);

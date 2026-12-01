@@ -93,7 +93,8 @@ export function updateServer(id: string, data: Partial<RawServer> & { password?:
     description: data.description !== undefined ? data.description : current.description,
     status: data.status !== undefined ? data.status : current.status,
     lastChecked: data.lastChecked !== undefined ? data.lastChecked : current.lastChecked,
-    metrics: data.metrics !== undefined ? data.metrics : current.metrics
+    metrics: data.metrics !== undefined ? data.metrics : current.metrics,
+    updates: data.updates !== undefined ? data.updates : current.updates
   };
 
   if (data.password !== undefined && data.password !== '') {

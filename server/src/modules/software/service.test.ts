@@ -1,7 +1,7 @@
 // Run (from server/): npx tsx src/modules/software/service.test.ts
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { buildProbe, parseInventory, parseVersion, parseUpgradable } from './service.js';
+import { buildProbe, parseInventory, parseVersion, parseUpgradable, summarizeUpgradable } from './service.js';
 
 // Version banners as real tools print them.
 assert.equal(parseVersion('v20.11.1'), '20.11.1');
@@ -65,3 +65,16 @@ console.log('software tests ok');
   }
 }
 console.log('wrapper exit code ok');
+
+// Pending-update summary: security pocket counted separately; header lines ignored.
+{
+  const sum = summarizeUpgradable([
+    'Listing... Done',
+    'openssl/jammy-security,jammy-updates 3.0.2-0ubuntu1.18 amd64 [upgradable from: 3.0.2-0ubuntu1.17]',
+    'libssl3/noble-security 3.0.13-0ubuntu3.4 amd64 [upgradable from: 3.0.13-0ubuntu3.3]',
+    'nginx/jammy-updates 1.18.0-6ubuntu14.5 amd64 [upgradable from: 1.18.0-6ubuntu14.4]',
+    'curl/bookworm 7.88.1-10+deb12u8 amd64 [upgradable from: 7.88.1-10+deb12u7]'
+  ].join('\n'), new Date(0));
+  assert.deepEqual(sum, { total: 4, security: 2, checkedAt: '1970-01-01T00:00:00.000Z' });
+  assert.equal(summarizeUpgradable('Listing... Done\n').total, 0);
+}

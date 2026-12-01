@@ -62,6 +62,8 @@ export interface RawServer {
   status: ServerStatus;
   lastChecked?: string | null;
   metrics?: ServerMetrics | null;
+  /** Pending apt updates from the last background check; null when not apt-based or never checked. */
+  updates?: { total: number; security: number; checkedAt: string } | null;
   createdAt: string;
 }
 

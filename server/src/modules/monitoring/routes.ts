@@ -11,6 +11,7 @@ import {
   getUptime,
   runMetricsPollNow,
   runUptimeChecks,
+  runUpdateChecks,
   sendCustomWebhook,
   sendDiscord,
   sendTelegram,
@@ -129,6 +130,11 @@ monitoringRoutes.get('/status-page', need('server.manage'), (_req: Request, res:
 
 monitoringRoutes.put('/status-page', need('server.manage'), (req: Request, res: Response) => {
   res.json({ success: true, data: updateStatusPage(req.body) });
+});
+
+monitoringRoutes.post('/updates/run', async (_req: Request, res: Response) => {
+  await runUpdateChecks();
+  res.json({ success: true });
 });
 
 // The server fetches whatever URL is stored here, so adding one is an admin action.

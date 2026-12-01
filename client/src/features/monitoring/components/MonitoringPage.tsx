@@ -39,6 +39,8 @@ const ago = (t: ReturnType<typeof useT>, ts: number | null) => {
     return s < 60 ? t('mon.secondsAgo', { n: s }) : s < 3600 ? t('mon.minutesAgo', { n: Math.round(s / 60) }) : t('mon.hoursAgo', { n: Math.round(s / 3600) });
 };
 
+const ALL_EVENTS_ON: NotifyEvents = { cpu: true, mem: true, disk: true, down: true, ssl: true, http: true, updates: true };
+
 const pct = (v?: number | null) => (v == null ? '–' : `${v}%`);
 
 // Alert text is Discord markdown; show it as plain text here.
@@ -156,7 +158,7 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
 
     const toggleEvent = (key: keyof NotifyEvents) => {
         if (!settings) return;
-        const curr = settings.notifyEvents || { cpu: true, mem: true, disk: true, down: true, ssl: true, http: true };
+        const curr = { ...ALL_EVENTS_ON, ...settings.notifyEvents };
         setSettings({ ...settings, notifyEvents: { ...curr, [key]: !curr[key] } });
     };
 
@@ -317,10 +319,11 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                         ['disk', 'alerts.evDisk'],
                                                         ['down', 'alerts.evDown'],
                                                         ['http', 'alerts.evHttp'],
-                                                        ['ssl', 'alerts.evSsl']
+                                                        ['ssl', 'alerts.evSsl'],
+                                                        ['updates', 'alerts.evUpdates']
                                                     ] as [keyof NotifyEvents, any][]
                                                 ).map(([evKey, labelKey]) => {
-                                                    const on = (settings.notifyEvents || { cpu: true, mem: true, disk: true, down: true, ssl: true, http: true })[evKey];
+                                                    const on = { ...ALL_EVENTS_ON, ...settings.notifyEvents }[evKey];
                                                     return (
                                                         <button
                                                             key={evKey}

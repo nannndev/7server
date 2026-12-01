@@ -10,6 +10,7 @@ export interface NotifyEvents {
   down: boolean;
   ssl: boolean;
   http: boolean;
+  updates?: boolean;
 }
 export interface MonitorSettings {
   enabled: boolean;

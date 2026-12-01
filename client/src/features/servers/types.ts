@@ -57,6 +57,7 @@ export interface ServerItem {
   status: ServerStatus;
   lastChecked?: string | null;
   metrics?: ServerMetrics | null;
+  updates?: { total: number; security: number; checkedAt: string } | null;
   createdAt: string;
   hasPassword?: boolean;
   hasPrivateKey?: boolean;

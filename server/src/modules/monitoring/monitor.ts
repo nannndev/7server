@@ -6,6 +6,7 @@ import { getKv, setKv } from '../../infra/db.js';
 import { getAllServers, updateServer } from '../servers/store.js';
 import { fetchServerMetrics } from '../metrics/service.js';
 import { fetchNginxSites } from '../deployments/service.js';
+import { checkPendingUpdates } from '../software/service.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { badRequest } from '../../http/errors.js';
 
@@ -23,6 +24,7 @@ export interface NotifyEvents {
   down: boolean;
   ssl: boolean;
   http: boolean;
+  updates?: boolean;
 }
 export interface MonitorSettings {
   enabled: boolean;
@@ -37,7 +39,7 @@ export interface MonitorSettings {
   customWebhookUrl: string; // stored encrypted
 }
 
-const DEFAULT_EVENTS: NotifyEvents = { cpu: true, mem: true, disk: true, down: true, ssl: true, http: true };
+const DEFAULT_EVENTS: NotifyEvents = { cpu: true, mem: true, disk: true, down: true, ssl: true, http: true, updates: true };
 
 const DEFAULTS: MonitorSettings = {
   enabled: true,
@@ -107,7 +109,8 @@ export function updateSettings(input: any) {
       disk: ev.disk !== undefined ? !!ev.disk : settings.notifyEvents.disk,
       down: ev.down !== undefined ? !!ev.down : settings.notifyEvents.down,
       ssl: ev.ssl !== undefined ? !!ev.ssl : settings.notifyEvents.ssl,
-      http: ev.http !== undefined ? !!ev.http : settings.notifyEvents.http
+      http: ev.http !== undefined ? !!ev.http : settings.notifyEvents.http,
+      updates: ev.updates !== undefined ? !!ev.updates : settings.notifyEvents.updates
     },
     // Empty/undefined = keep; explicit null = clear.
     discordWebhook:
@@ -273,6 +276,7 @@ function shouldNotifyKey(key: string): boolean {
   if (key.endsWith(':mem')) return ev.mem;
   if (key.endsWith(':disk')) return ev.disk;
   if (key.startsWith('srv:') && key.endsWith(':down')) return ev.down;
+  if (key.endsWith(':updates')) return ev.updates ?? true;
   if (key.startsWith('url:') && key.endsWith(':down')) return ev.http;
   if (key.endsWith(':ssl')) return ev.ssl;
   return true;
@@ -542,6 +546,26 @@ async function doUptimeChecks() {
   }
 }
 
+// ----------------- OS UPDATES ----------------- //
+
+const UPDATES_INTERVAL_MS = 6 * 3600000;
+let updatesInFlight: Promise<void> | null = null;
+
+export function runUpdateChecks(): Promise<void> {
+  return (updatesInFlight ||= (async () => {
+    await Promise.all(getAllServers(true).map(async (s) => {
+      try {
+        const u = await checkPendingUpdates(s);
+        updateServer(s.id, { updates: u });
+        const sec = u?.security ?? 0;
+        setAlert(`srv:${s.id}:updates`, sec > 0, `**${esc(s.name)}** has ${sec} pending security update${sec === 1 ? '' : 's'}`, `**${esc(s.name)}** security updates installed`);
+      } catch {
+        // unreachable server: the metrics poller already alerts on that
+      }
+    }));
+  })().finally(() => { updatesInFlight = null; }));
+}
+
 // ----------------- SCHEDULER ----------------- //
 
 let timers: NodeJS.Timeout[] = [];
@@ -552,6 +576,7 @@ function restart() {
   if (!settings.enabled) return;
   timers.push(setInterval(pollServers, settings.intervalSec * 1000));
   timers.push(setInterval(runUptimeChecks, settings.uptimeIntervalMin * 60000));
+  timers.push(setInterval(runUpdateChecks, UPDATES_INTERVAL_MS));
 }
 
 export async function runMetricsPollNow(): Promise<void> {
@@ -563,6 +588,7 @@ export function startMonitor() {
   if (settings.enabled) {
     setTimeout(pollServers, 3000);
     setTimeout(runUptimeChecks, 15000);
+    setTimeout(runUpdateChecks, 60000);
   }
 }
 

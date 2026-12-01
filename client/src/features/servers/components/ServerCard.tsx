@@ -346,6 +346,14 @@ export default function ServerCard({
                   ? `${metrics.swap.usedMB}/${metrics.swap.totalMB} MB (${metrics.swap.usedPercent}%)`
                   : 'None (0 MB)'}
               </span>
+              {!!server.updates?.total && (
+                <span
+                  className={server.updates.security ? 'text-amber-500' : ''}
+                  title={t('server.updatesHint', { total: server.updates.total, security: server.updates.security })}
+                >
+                  {server.updates.security ? t('server.securityUpdates', { n: server.updates.security }) : t('server.updates', { n: server.updates.total })}
+                </span>
+              )}
               {metrics?.docker?.installed && (
                 <span className="flex items-center gap-1 text-[var(--foreground)]">
                   <Layers className="w-3 h-3 text-sky-500" /> {metrics.docker.runningContainers} containers
