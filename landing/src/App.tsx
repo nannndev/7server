@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import {
   Activity, ArrowLeft, ArrowRight, Bot, Boxes, Check, ChevronLeft, ChevronRight, Clock, Copy, Cpu, Database,
   Download, Expand, EyeOff, FileText, GitBranch, Globe, HardDrive, KeyRound, Languages, Layers, Lock, Moon, Network, Server,
-  ShieldCheck, Sparkles, Star, Sun, Terminal, Wrench, X
+  ShieldCheck, Sparkles, Sun, Terminal, Wrench, X
 } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 import { AgentlessBench } from './figure/AgentlessBench';
@@ -70,11 +70,43 @@ function useReveal(route = '', dep: unknown = '') {
 
 function useTheme() {
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'dark');
-  const toggle = () => {
+  const toggle = (ev?: { clientX?: number; clientY?: number }) => {
     const next = theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem('7server-theme', next); } catch { /* private mode */ }
-    setTheme(next);
+    const apply = () => {
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('7server-theme', next); } catch { /* private mode */ }
+      setTheme(next);
+    };
+
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const startVT = (document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } }).startViewTransition;
+    if (reduced || typeof startVT !== 'function') {
+      apply();
+      return;
+    }
+
+    const patterns = ['radial-grid', 'diagonal-blinds'] as const;
+    const activeFx = patterns[Math.floor(Math.random() * patterns.length)];
+    const x = typeof ev?.clientX === 'number' && ev.clientX > 0 ? ev.clientX : window.innerWidth / 2;
+    const y = typeof ev?.clientY === 'number' && ev.clientY > 0 ? ev.clientY : window.innerHeight / 2;
+    const r = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+
+    const root = document.documentElement;
+    root.style.setProperty('--tx', `${x}px`);
+    root.style.setProperty('--ty', `${y}px`);
+    root.style.setProperty('--tr', `${Math.ceil(r)}px`);
+    root.dataset.themeFx = activeFx;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'theme-fx-overlay';
+    overlay.dataset.fx = activeFx;
+    document.body.appendChild(overlay);
+
+    const transition = startVT.call(document, apply);
+    transition.finished.finally(() => {
+      delete root.dataset.themeFx;
+      overlay.remove();
+    });
   };
   return { theme, toggle };
 }
@@ -290,7 +322,6 @@ function Hero({
   onZoom: (item: { src: string; title: string; route?: string }) => void;
 }) {
   const shot = useShot();
-  const { stars } = useProjectStats();
   const t = COPY[lang].hero;
   const showcase = COPY[lang].showcase;
   const [catIdx, setCatIdx] = useState(0);
@@ -353,14 +384,8 @@ function Hero({
           </div>
         </div>
 
-        {/* GitHub & Discord links */}
+        {/* Discord link */}
         <div className="reveal mt-5 flex flex-wrap items-center gap-3 text-xs font-mono sm:gap-4" style={{ color: 'var(--anatomy-muted)', ...v(3) }}>
-          <a href={REPO} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-[var(--line)] hover:text-[var(--anatomy-strong)]">
-            <Star className="h-3.5 w-3.5 fill-amber-400/20 text-amber-400" />
-            <span className="font-semibold text-[var(--anatomy-strong)]">{stars !== null ? stars : 1}</span>
-            <span>{t.starsLabel}</span>
-          </a>
-          <span className="text-[var(--line-strong)]" aria-hidden>•</span>
           <a href={DISCORD} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-[var(--line)] hover:text-[#5865F2]">
             <DiscordIcon className="h-3.5 w-3.5 text-[#5865F2]" />
             <span>{t.communityLabel}</span>

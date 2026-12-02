@@ -509,3 +509,92 @@ html.light .iso[data-theme="auto"] {
 /* Selected rack blade: the one lit part of the figure (outline in the lit tone, kit rule). */
 .rack-blade[data-selected] .iso-edge { stroke: var(--anatomy-lit); }
 .rack-blade:hover .iso-edge { stroke: var(--anatomy-hi); }
+
+/* Blueprint charts. The read-head reveal and the column count-up are driven from JS (cyber-chart.tsx);
+   CSS only handles the idle reticle glide and label fade, which animate transform/opacity (GPU). */
+.tele-reticle { transition: transform 1.1s cubic-bezier(.65, 0, .35, 1); will-change: transform; }
+.tele-reticle-label { animation: fade-in .5s ease-out .6s both; }
+.tele-peak { animation: fade-in .35s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .tele-reticle { transition: none; } .tele-reticle-label, .tele-peak { animation: none; } }
+
+/* ---------------- Patterned Theme Switch Transitions ----------------
+   Two GPU-composited patterns (default: random) driven by View Transitions API:
+   1. radial-grid     — GPU clip-path iris from click origin + dot-matrix pulse (opacity/transform only)
+   2. diagonal-blinds — GPU 4-point polygon diagonal sweep + louver stripe sheen (transform/opacity only) */
+html[data-theme-fx],
+html[data-theme-fx] body {
+  transition: none !important;
+}
+
+html[data-theme-fx]::view-transition-old(root),
+html[data-theme-fx]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  will-change: clip-path;
+}
+html[data-theme-fx]::view-transition-old(root) { z-index: 1; }
+html[data-theme-fx]::view-transition-new(root) { z-index: 2; }
+
+@keyframes theme-radial-reveal {
+  from { clip-path: circle(0px at var(--tx, 50%) var(--ty, 50%)); }
+  to   { clip-path: circle(var(--tr, 150vmax) at var(--tx, 50%) var(--ty, 50%)); }
+}
+
+@keyframes theme-diagonal-reveal {
+  from { clip-path: polygon(0 0, 0 0, -25% 100%, -25% 100%); }
+  to   { clip-path: polygon(0 0, 125% 0, 100% 100%, 0 100%); }
+}
+
+html[data-theme-fx='radial-grid']::view-transition-new(root) {
+  animation: theme-radial-reveal 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+html[data-theme-fx='diagonal-blinds']::view-transition-new(root) {
+  animation: theme-diagonal-reveal 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.theme-fx-overlay {
+  position: fixed;
+  inset: -48px;
+  z-index: 99999;
+  pointer-events: none;
+  contain: strict;
+  will-change: transform, opacity;
+}
+
+@keyframes theme-fx-dots {
+  0%   { opacity: 0; transform: scale(0.97) translateZ(0); }
+  30%  { opacity: 0.55; }
+  100% { opacity: 0; transform: scale(1.02) translateZ(0); }
+}
+
+@keyframes theme-fx-shutter {
+  0%   { opacity: 0; transform: translate3d(-40px, 0, 0); }
+  30%  { opacity: 0.55; }
+  100% { opacity: 0; transform: translate3d(40px, 0, 0); }
+}
+
+.theme-fx-overlay[data-fx='radial-grid'] {
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--accent) 45%, transparent) 1.25px, transparent 1.25px);
+  background-size: 24px 24px;
+  animation: theme-fx-dots 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.theme-fx-overlay[data-fx='diagonal-blinds'] {
+  background-image: repeating-linear-gradient(
+    -35deg,
+    color-mix(in srgb, var(--accent) 22%, transparent) 0px,
+    color-mix(in srgb, var(--accent) 22%, transparent) 2px,
+    transparent 2px,
+    transparent 40px
+  );
+  animation: theme-fx-shutter 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-fx]::view-transition-new(root),
+  .theme-fx-overlay {
+    animation: none !important;
+    display: none !important;
+  }
+}

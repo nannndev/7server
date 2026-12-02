@@ -44,6 +44,7 @@ import {
 } from '@/features/servers/lib/templates';
 import { SudoPasswordModal } from '@/features/servers/components/SudoPasswordModal';
 
+import ContainerMetrics, { ContainerTrend, useContainerHistory } from './ContainerMetrics';
 import { PullImageModal } from './PullImageModal';
 import { VolumeModal } from './VolumeModal';
 import { NetworkModal } from './NetworkModal';
@@ -383,6 +384,7 @@ export default function DockerPanel({
   const running = containers.filter((c) => c.state === 'running').length;
   const unhealthy = containers.filter((c) => c.health === 'unhealthy' || c.state === 'restarting').length;
   const totalCpu = containers.reduce((s, c) => s + (c.cpu || 0), 0);
+  const trend = useContainerHistory(serverId, containers);
 
   if (loading && !data) {
     return (
@@ -853,6 +855,7 @@ export default function DockerPanel({
       {/* TAB 1: CONTAINERS */}
       {view === 'containers' && (
         <div className="space-y-3">
+          <ContainerMetrics containers={containers} />
           {groups.length === 0 && <p className="text-xs text-[var(--muted-foreground)] text-center py-10">{t('docker.emptyContainers')}</p>}
           {groups.map(([project, list]) => {
             const dir = list[0]?.workingDir || '';
@@ -913,7 +916,7 @@ export default function DockerPanel({
                         <tr className="border-b border-[var(--border)]">
                           <th className="py-1.5 px-3">{t('docker.thContainer')}</th>
                           <th className="py-1.5 px-3">{t('docker.thStatus')}</th>
-                          <th className="py-1.5 px-3 w-28">CPU</th>
+                          <th className="py-1.5 px-3 w-48">CPU</th>
                           <th className="py-1.5 px-3 w-36">{t('docker.thMemory')}</th>
                           <th className="py-1.5 px-3">{t('docker.thPorts')}</th>
                           <th className="py-1.5 px-3 text-right">{t('docker.thActions')}</th>
@@ -958,6 +961,7 @@ export default function DockerPanel({
                                       <div className={`h-full ${barColor(c.cpu)}`} style={{ width: `${Math.min(100, c.cpu)}%` }} />
                                     </div>
                                     <span className="font-mono text-[10px] w-10 text-right">{c.cpu.toFixed(1)}%</span>
+                                    <ContainerTrend samples={trend.get(c.id)} />
                                   </div>
                                 ) : <span className="text-[var(--muted-foreground)]">–</span>}
                               </td>

@@ -1,9 +1,14 @@
-// Resource usage over time for one server: summary per series, range picker, alert line, crosshair tooltip.
+// Resource usage over time for one server: CPU, RAM and Disk as lines over areas of light cells.
+// All three show by default; each can be toggled off. The stat cards above the chart already show
+// current values, so this view only adds history: avg / peak per metric, peaks, alert line, crosshair.
+// Motion: a read-head draws the chart left to right with a live readout; once drawn, a target reticle
+// slowly moves between the points worth looking at (each peak, the latest value).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { HistoryPoint } from '../api';
 import type { Thresholds } from '@/features/monitoring/api';
 import { SERIES, RANGES, inRange, segments, seriesStats, nearestIdx, fmtDuration, type Metric, type RangeId } from '../lib/telemetry';
 import { useT } from '@/shared/i18n';
+import { CyberDefs, BlueprintFrame, useChartId, cellFill, reticlePath, easeInOut, useOnScreen, useReveal, useIdleTick } from '@/shared/ui/cyber-chart';
 
 interface Props {
   points: HistoryPoint[];
@@ -11,12 +16,15 @@ interface Props {
   height?: number;
 }
 
-const PAD = { top: 8, right: 8, bottom: 22, left: 34 };
+const PAD = { top: 18, right: 8, bottom: 22, left: 34 };
+const REVEAL_MS = 1600;
+const IDLE_MS = 2600;
 const time = (t: number, sec = false) =>
   new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(sec ? { second: '2-digit' } : {}) });
 
 export default function TelemetryChart({ points, thresholds, height = 200 }: Props) {
   const t = useT();
+  const cid = useChartId('tele');
   const [range, setRange] = useState<RangeId>('1h');
   const [hidden, setHidden] = useState<Set<Metric>>(new Set());
   const [hover, setHover] = useState<number | null>(null);
@@ -44,17 +52,44 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
   const innerW = width - PAD.left - PAD.right;
   const innerH = height - PAD.top - PAD.bottom;
   const tEnd = data.length ? data[data.length - 1].t : Date.now();
-  const tStart = Math.min(data.length ? data[0].t : tEnd, tEnd - 60_000);
+  // Zoom to the data: with 20 min of history, a 24h axis would squash it into a sliver on the right.
+  const tStart = Math.min(data.length ? data[0].t : tEnd, tEnd - 10 * 60_000);
   const x = (tt: number) => PAD.left + ((tt - tStart) / (tEnd - tStart || 1)) * innerW;
   const y = (v: number) => PAD.top + innerH - (Math.min(100, Math.max(0, v)) / 100) * innerH;
   const line = (seg: HistoryPoint[], k: Metric) => seg.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
   const area = (seg: HistoryPoint[], k: Metric) =>
     `${line(seg, k)}L${x(seg[seg.length - 1].t).toFixed(1)},${y(0)}L${x(seg[0].t).toFixed(1)},${y(0)}Z`;
 
-  const last = data[data.length - 1];
   const hp = hover != null ? data[hover] : null;
+  // One alert line when the visible metrics share a threshold (the default), otherwise one per threshold.
   const alertLines = [...new Set(visible.map((s) => thresholds?.[s.key]).filter((v): v is number => v != null))];
   const ticks = Array.from({ length: 4 }, (_, i) => tStart + ((tEnd - tStart) * (i + 0.5)) / 4);
+  const replay = `${visible.map((s) => s.key).join()}-${range}`;
+
+  // Read-head reveal, replayed on filter/range change; started when the chart first scrolls into view.
+  const onScreen = useOnScreen(boxRef);
+  const reveal = useReveal(replay, REVEAL_MS, onScreen);
+  const headT = tStart + easeInOut(reveal) * (tEnd - tStart);
+  const headX = x(headT);
+  const revealing = reveal < 1;
+  const headPoint = revealing && data.length ? data[nearestIdx(data, headT)] : null;
+  // Peak markers appear once the head has passed them.
+  const passed = (tt: number) => !revealing || tt <= headT;
+
+  // Idle targets: each visible metric's peak, then the latest value of the first metric.
+  const targets = useMemo(() => {
+    if (data.length < 2) return [] as { px: number; py: number; label: string; color: string }[];
+    const last = data[data.length - 1];
+    const out = visible.flatMap((s) => {
+      const st = stats[s.key];
+      return st ? [{ px: x(st.maxAt), py: y(st.max), label: `${s.label} ${t('telemetry.peak').toLowerCase()} ${Math.round(st.max)}%`, color: s.color }] : [];
+    });
+    out.push({ px: x(last.t), py: y(last[visible[0].key]), label: `${visible[0].label} ${t('telemetry.now')} ${Math.round(last[visible[0].key])}%`, color: visible[0].color });
+    return out;
+    // x/y are derived from width/data; recompute when those change
+  }, [data, stats, visible.map((s) => s.key).join(), width, height, t]);
+  const tick = useIdleTick(onScreen && !revealing && hover == null && targets.length > 1, IDLE_MS);
+  const target = targets.length ? targets[tick % targets.length] : null;
 
   const onMove = (e: React.PointerEvent) => {
     if (!data.length) return;
@@ -69,62 +104,41 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
     e.preventDefault();
     setHover((h) => Math.min(data.length - 1, Math.max(0, (h ?? data.length - 1) + step)));
   };
-  const toggle = (k: Metric) =>
+  const toggle = (k: Metric) => {
+    setHover(null);
     setHidden((prev) => {
       const n = new Set(prev);
       n.has(k) ? n.delete(k) : n.add(k);
-      return n.size === SERIES.length ? prev : n; // keep at least one series on
+      return n.size === SERIES.length ? prev : n; // keep at least one metric on
     });
+  };
 
   return (
-    <div className="space-y-4">
-      {/* Summary: one tile per series; clicking it shows/hides the series. Values are readable without hovering. */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        {SERIES.map((s) => {
-          const st = stats[s.key];
-          const th = thresholds?.[s.key];
-          const off = hidden.has(s.key);
-          return (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => toggle(s.key)}
-              aria-pressed={!off}
-              title={t(off ? 'telemetry.show' : 'telemetry.hide', { name: s.label })}
-              className={`text-left rounded-lg border border-[var(--border)] px-3 py-2.5 transition hover:bg-[var(--muted)] ${off ? 'opacity-40' : ''}`}
-            >
-              <div className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
-                <span className="w-3 h-[3px] rounded-full" style={{ background: s.color }} />
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {/* Metric filter: all on by default, click to hide or show one */}
+        <div role="group" aria-label={t('telemetry.metric')} className="inline-flex rounded-md border border-[var(--border)] p-0.5">
+          {SERIES.map((s) => {
+            const st = stats[s.key];
+            const sth = thresholds?.[s.key];
+            const on = !hidden.has(s.key);
+            return (
+              <button
+                key={s.key}
+                type="button"
+                aria-pressed={on}
+                title={t(on ? 'telemetry.hide' : 'telemetry.show', { name: s.label })}
+                onClick={() => toggle(s.key)}
+                className={`px-2.5 py-1 rounded flex items-center gap-1.5 transition ${on ? 'bg-[var(--muted)] text-[var(--foreground)] font-semibold' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`}
+              >
+                <span className="w-2.5 h-[3px] rounded-full" style={{ background: s.color }} aria-hidden />
                 {s.label}
-                {st && th != null && st.max >= th && (
-                  <span className="ml-auto text-[10px] font-medium text-red-500">⚠ {t('telemetry.hitAlert')}</span>
-                )}
-              </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-xl font-semibold tabular-nums text-[var(--foreground)]">{last ? Math.round(last[s.key]) : '–'}%</span>
-                {st && Math.round(st.delta) !== 0 && (
-                  <span className="text-[11px] tabular-nums text-[var(--muted-foreground)]">
-                    {st.delta > 0 ? '▲' : '▼'} {Math.abs(Math.round(st.delta))} {t('telemetry.vsStart')}
-                  </span>
-                )}
-              </div>
-              {st ? (
-                <dl className="mt-1.5 grid grid-cols-3 gap-1 text-[10px] text-[var(--muted-foreground)]">
-                  <div><dt>{t('telemetry.avg')}</dt><dd className="font-mono text-[var(--foreground)]">{Math.round(st.avg)}%</dd></div>
-                  <div><dt>{t('telemetry.peak')}</dt><dd className="font-mono text-[var(--foreground)]" title={time(st.maxAt)}>{Math.round(st.max)}% <span className="text-[var(--muted-foreground)]">{time(st.maxAt)}</span></dd></div>
-                  <div><dt>{th != null ? t('telemetry.above', { n: th }) : t('telemetry.min')}</dt>
-                    <dd className="font-mono text-[var(--foreground)]">{th != null ? (st.aboveMs ? fmtDuration(st.aboveMs) : '0m') : `${Math.round(st.min)}%`}</dd></div>
-                </dl>
-              ) : (
-                <div className="mt-1.5 text-[10px] text-[var(--muted-foreground)]">{t('telemetry.noData')}</div>
-              )}
-            </button>
-          );
-        })}
-      </div>
+                {st && sth != null && st.max >= sth && <span className="text-[10px] text-red-500" title={t('telemetry.hitAlert')}>⚠</span>}
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Range picker */}
-      <div className="flex items-center gap-2 text-xs">
         <div role="group" aria-label={t('telemetry.range')} className="inline-flex rounded-md border border-[var(--border)] p-0.5">
           {RANGES.map((r) => (
             <button
@@ -138,10 +152,29 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
             </button>
           ))}
         </div>
-        <span className="text-[var(--muted-foreground)]">{t('telemetry.samples', { n: data.length })}</span>
+
+        {/* Only what the stat cards above don't show: average and peak over the range, per metric */}
+        <dl className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--muted-foreground)]">
+          {visible.some((s) => stats[s.key]) ? visible.map((s) => {
+            const st = stats[s.key];
+            if (!st) return null;
+            const sth = thresholds?.[s.key];
+            return (
+              <div key={s.key} className="flex items-center gap-1.5" title={sth != null ? `${t('telemetry.above', { n: sth })}: ${st.aboveMs ? fmtDuration(st.aboveMs) : '0m'}` : undefined}>
+                <span className="w-2 h-[3px] rounded-full" style={{ background: s.color }} aria-hidden />
+                <dt className="sr-only">{s.label}</dt>
+                <dd>
+                  {t('telemetry.avg')} <span className="text-[var(--foreground)]">{Math.round(st.avg)}%</span>
+                  {' · '}{t('telemetry.peak')} <span className="text-[var(--foreground)]">{Math.round(st.max)}%</span>
+                </dd>
+              </div>
+            );
+          }) : (
+            <div>{t('telemetry.noData')}</div>
+          )}
+        </dl>
       </div>
 
-      {/* Chart */}
       <div ref={boxRef} className="relative">
         {data.length < 2 ? (
           <div style={{ height }} className="flex items-center justify-center text-xs text-[var(--muted-foreground)] border border-dashed border-[var(--border)] rounded-lg">
@@ -156,17 +189,18 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
             role="img"
             aria-label={t('telemetry.aria', {
               range,
-              summary: visible.map((s) => `${s.label} ${Math.round(last[s.key])}%, ${t('telemetry.avg')} ${Math.round(stats[s.key]!.avg)}%, ${t('telemetry.peak')} ${Math.round(stats[s.key]!.max)}%`).join('; ')
+              summary: visible.map((s) => `${s.label} ${t('telemetry.avg')} ${Math.round(stats[s.key]?.avg ?? 0)}%, ${t('telemetry.peak')} ${Math.round(stats[s.key]?.max ?? 0)}%`).join('; ')
             })}
             onPointerMove={onMove}
             onPointerLeave={() => setHover(null)}
             onKeyDown={onKey}
             onBlur={() => setHover(null)}
           >
-            {/* Recessive grid + y labels */}
+            <CyberDefs id={cid} cell={3} colors={SERIES.map((s) => s.color)} />
+            <BlueprintFrame id={cid} x={PAD.left} y={PAD.top} w={innerW} h={innerH} />
             {[0, 25, 50, 75, 100].map((v) => (
               <g key={v}>
-                <line x1={PAD.left} x2={width - PAD.right} y1={y(v)} y2={y(v)} stroke="var(--border)" strokeWidth={1} strokeDasharray={v ? '2 4' : undefined} />
+                <line x1={PAD.left - 3} x2={PAD.left} y1={y(v)} y2={y(v)} stroke="var(--muted-foreground)" strokeOpacity={0.6} />
                 <text x={PAD.left - 6} y={y(v)} dy="0.32em" textAnchor="end" fontSize={10} fill="var(--muted-foreground)" className="font-mono">{v}%</text>
               </g>
             ))}
@@ -174,7 +208,6 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
               <text key={tt} x={x(tt)} y={height - 6} textAnchor="middle" fontSize={10} fill="var(--muted-foreground)" className="font-mono">{time(tt)}</text>
             ))}
 
-            {/* Alert threshold(s) */}
             {alertLines.map((v) => (
               <g key={`th-${v}`}>
                 <line x1={PAD.left} x2={width - PAD.right} y1={y(v)} y2={y(v)} stroke="#ef4444" strokeOpacity={0.6} strokeWidth={1} strokeDasharray="5 4" />
@@ -182,21 +215,87 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
               </g>
             ))}
 
-            {/* Area only when one series is shown; three overlapping fills turn to mud. */}
-            {visible.length === 1 && segs.filter((s) => s.length > 1).map((seg, i) => (
-              <path key={`a${i}`} d={area(seg, visible[0].key)} fill={visible[0].color} fillOpacity={0.12} />
-            ))}
-            {visible.map((s) =>
-              segs.map((seg, i) =>
-                seg.length > 1 ? (
-                  <path key={`${s.key}${i}`} d={line(seg, s.key)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-                ) : (
-                  <circle key={`${s.key}${i}`} cx={x(seg[0].t)} cy={y(seg[0][s.key])} r={2} fill={s.color} />
+            <defs>
+              <clipPath id={`${cid}-head`}>
+                <rect x={PAD.left - 4} y={0} width={Math.max(0, headX - PAD.left + 4)} height={height} />
+              </clipPath>
+            </defs>
+            {/* Everything left of the read-head is drawn; the clip grows with it. */}
+            <g clipPath={revealing ? `url(#${cid}-head)` : undefined}>
+              {/* One metric: full cells; several: faint, so overlaps stay readable. */}
+              <g>
+                {visible.map((s) =>
+                  segs.filter((seg) => seg.length > 1).map((seg, i) => (
+                    <path key={`a${s.key}${i}`} d={area(seg, s.key)} fill={cellFill(cid, s.color)} fillOpacity={visible.length === 1 ? 0.75 : 0.3} />
+                  ))
+                )}
+              </g>
+              {/* A wide faint stroke under each line stands in for a blur glow (no per-frame filter). */}
+              {visible.map((s) =>
+                segs.map((seg, i) =>
+                  seg.length > 1 ? (
+                    <g key={`${s.key}${i}`}>
+                      <path d={line(seg, s.key)} fill="none" stroke={s.color} strokeOpacity={0.22} strokeWidth={6} strokeLinejoin="round" strokeLinecap="round" />
+                      <path d={line(seg, s.key)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+                    </g>
+                  ) : (
+                    <circle key={`${s.key}${i}`} cx={x(seg[0].t)} cy={y(seg[0][s.key])} r={2} fill={s.color} />
+                  )
                 )
-              )
+              )}
+            </g>
+
+            {/* Peak marker per visible metric; label only when one metric is shown, or labels collide */}
+            {!hp && visible.map((s) => {
+              const st = stats[s.key];
+              if (!st || !passed(st.maxAt)) return null;
+              const px = x(st.maxAt), py = y(st.max);
+              const right = px > width - 90;
+              return (
+                <g key={`pk-${s.key}`} pointerEvents="none" className="tele-peak">
+                  <line x1={px} x2={px} y1={py} y2={PAD.top + innerH} stroke={s.color} strokeOpacity={0.45} strokeDasharray="2 3" />
+                  <rect x={px - 4} y={py - 4} width={8} height={8} fill="var(--card)" stroke={s.color} strokeWidth={1.5} />
+                  {visible.length === 1 && (
+                    <text x={px + (right ? -8 : 8)} y={py - 6} textAnchor={right ? 'end' : 'start'} fontSize={10} fill="var(--foreground)" className="font-mono">
+                      {t('telemetry.peak')} {Math.round(st.max)}%
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Read-head with a live readout of the value it is passing */}
+            {revealing && (
+              <g pointerEvents="none" aria-hidden>
+                <line x1={headX} x2={headX} y1={PAD.top} y2={PAD.top + innerH} stroke={visible[0].color} strokeOpacity={0.9} strokeWidth={1.5} />
+                <line x1={headX} x2={headX} y1={PAD.top} y2={PAD.top + innerH} stroke={visible[0].color} strokeOpacity={0.18} strokeWidth={7} />
+                {headPoint && (
+                  <g transform={`translate(${Math.min(headX + 8, width - PAD.right - 112)},${PAD.top + 4})`}>
+                    <rect width={104} height={14 + visible.length * 12} rx={2} fill="var(--card)" fillOpacity={0.9} stroke="var(--border)" />
+                    <text x={6} y={11} fontSize={9} fill="var(--muted-foreground)" className="font-mono">{t('telemetry.reading')} {time(headPoint.t)}</text>
+                    {visible.map((s, j) => (
+                      <text key={s.key} x={6} y={23 + j * 12} fontSize={10} fill={s.color} className="font-mono">
+                        {s.label} {Math.round(headPoint[s.key])}%
+                      </text>
+                    ))}
+                  </g>
+                )}
+              </g>
             )}
 
-            {/* Crosshair */}
+            {/* Idle: a reticle glides between the points worth reading (peaks, latest value) */}
+            {!revealing && !hp && target && (
+              <g pointerEvents="none" aria-hidden className="tele-reticle" style={{ transform: `translate(${target.px}px, ${target.py}px)` }}>
+                <circle r={3} fill={target.color} />
+                <path d={reticlePath(16)} fill="none" stroke={target.color} strokeWidth={1.5} />
+                <g transform={`translate(${target.px > width - 150 ? -12 : 12},${target.py < PAD.top + 24 ? 18 : -12})`}>
+                  <text key={tick} className="tele-reticle-label font-mono" textAnchor={target.px > width - 150 ? 'end' : 'start'} fontSize={10} fill="var(--foreground)">
+                    {target.label}
+                  </text>
+                </g>
+              </g>
+            )}
+
             {hp && (
               <g pointerEvents="none">
                 <line x1={x(hp.t)} x2={x(hp.t)} y1={PAD.top} y2={PAD.top + innerH} stroke="var(--foreground)" strokeOpacity={0.35} />
