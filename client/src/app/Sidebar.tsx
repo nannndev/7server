@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard, LayoutGrid, Box, Network, Activity, Server, Plus, Bell, Globe, ScrollText,
   PanelLeftClose, PanelLeftOpen, Sun, Moon, Search, X, Bot, ShieldCheck,
-  ArrowUpDown, ChevronUp, ChevronDown, Pencil, FolderGit2
+  ArrowUpDown, ChevronUp, ChevronDown, Pencil, FolderGit2, Shuffle, CircleDot, Rows3
 } from 'lucide-react';
+import type { ThemeTransitionPattern } from '@/shared/hooks/useTheme';
 import { ServerItem } from '@/features/servers/types';
 import { Route, FleetView } from '@/app/router';
 import { SERVER_SECTION_GROUPS, SERVER_SECTIONS } from '@/app/serverNav';
@@ -33,7 +34,9 @@ interface SidebarProps {
   alertsFor: (s: ServerItem) => string[];
   activeAlertCount: number;
   theme: 'dark' | 'light';
-  onToggleTheme: () => void;
+  onToggleTheme: (e?: React.MouseEvent) => void;
+  themePattern?: ThemeTransitionPattern;
+  onCycleThemePattern?: () => void;
   onAddServer: () => void;
   onOpenPalette: () => void;
   mobileOpen: boolean;
@@ -451,7 +454,7 @@ export default function Sidebar(p: SidebarProps) {
         {/* Footer */}
         <div className={`shrink-0 border-t border-[var(--border)] p-2 flex gap-1 ${rail ? 'flex-col items-center' : 'items-center'}`}>
           <button
-            onClick={p.onToggleTheme}
+            onClick={(e) => p.onToggleTheme(e)}
             {...tipProps(p.theme === 'dark' ? t('nav.toLight') : t('nav.toDark'))}
             aria-label={p.theme === 'dark' ? t('nav.toLight') : t('nav.toDark')}
             className={`h-8 flex items-center gap-2 rounded-lg text-xs text-[var(--muted-foreground)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)] transition ${rail ? 'w-10 justify-center' : 'flex-1 px-2.5'}`}
@@ -459,6 +462,29 @@ export default function Sidebar(p: SidebarProps) {
             <span key={p.theme} className="icon-swap">{p.theme === 'dark' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-amber-500" />}</span>
             {!rail && <span>{p.theme === 'dark' ? t('nav.themeDark') : t('nav.themeLight')}</span>}
           </button>
+          {!rail && p.onCycleThemePattern && (
+            <button
+              type="button"
+              onClick={p.onCycleThemePattern}
+              {...tipProps(
+                p.themePattern === 'radial-grid'
+                  ? 'Theme FX: Radial Grid (click to switch)'
+                  : p.themePattern === 'diagonal-blinds'
+                    ? 'Theme FX: Diagonal Blinds (click to switch)'
+                    : 'Theme FX: Random (click to switch)'
+              )}
+              aria-label="Switch theme transition pattern"
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--muted-foreground)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--foreground)] transition"
+            >
+              {p.themePattern === 'radial-grid' ? (
+                <CircleDot className="w-3.5 h-3.5" />
+              ) : p.themePattern === 'diagonal-blinds' ? (
+                <Rows3 className="w-3.5 h-3.5 -rotate-45" />
+              ) : (
+                <Shuffle className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
           <button
             onClick={toggle}
             {...tipProps(collapsed ? t('nav.expandTip') : t('nav.collapseTip'))}

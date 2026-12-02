@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { HistoryPoint } from '@/features/servers/api';
+import { CyberDefs, useChartId, cellFill } from '@/shared/ui/cyber-chart';
 
 const SERIES = [
   { key: 'cpu', label: 'CPU', color: '#0284c7', gradId: 'grad-cpu' },
@@ -20,6 +21,7 @@ export default function Sparkline({
   height = 48,
   interactive = true
 }: SparklineProps) {
+  const cid = useChartId('spark');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [activeSeries, setActiveSeries] = useState<'all' | 'cpu' | 'mem' | 'disk'>('all');
 
@@ -91,14 +93,7 @@ export default function Sparkline({
           role="img"
           aria-label={`Riwayat ${minutes} menit: CPU ${displayedPoint.cpu}%, RAM ${displayedPoint.mem}%, Disk ${displayedPoint.disk}%`}
         >
-          <defs>
-            {SERIES.map((s) => (
-              <linearGradient key={s.gradId} id={s.gradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={s.color} stopOpacity="0.28" />
-                <stop offset="100%" stopColor={s.color} stopOpacity="0.0" />
-              </linearGradient>
-            ))}
-          </defs>
+          <CyberDefs id={cid} cell={2} colors={SERIES.map((s) => s.color)} />
 
           {/* Horizontal reference grid lines (25%, 50%, 75%) */}
           {[0.25, 0.5, 0.75].map((r) => (
@@ -116,9 +111,9 @@ export default function Sparkline({
             />
           ))}
 
-          {/* Area fills */}
+          {/* Area fills as cells of light; faint when several series overlap */}
           {visibleSeries.map((s) => (
-            <path key={`area-${s.key}`} d={areaPath(s.key)} fill={`url(#${s.gradId})`} />
+            <path key={`area-${s.key}`} d={areaPath(s.key)} fill={cellFill(cid, s.color)} fillOpacity={visibleSeries.length === 1 ? 0.6 : 0.22} />
           ))}
 
           {/* Stroke lines */}

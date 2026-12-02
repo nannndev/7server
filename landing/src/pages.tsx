@@ -224,9 +224,20 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    version: 'v0.6.1',
+    date: '2026-12-03',
+    tag: 'Latest Release',
+    title: 'Blueprint Telemetry Charts, Docker Container Metrics & Patterned Theme Transitions',
+    highlights: [
+      'Blueprint Telemetry Charts & Sparklines: crisp technical SVG telemetry charts with read-head reticle, peak callouts, and smooth hover inspection across server overviews.',
+      'Docker Container Live Metrics: inspect real-time per-container CPU, memory, and network usage directly inside the Docker panel.',
+      'Patterned Theme Transitions: GPU-composited Dark/Light theme transitions with 2 geometric patterns (Radial Grid and Diagonal Blinds), defaulting to Random with a 1-click pattern toggle in the sidebar.'
+    ]
+  },
+  {
     version: 'v0.6.0',
     date: '2026-12-01',
-    tag: 'Latest Release',
+    tag: 'Previous Release',
     title: 'Off-site S3 Backups, Uptime History & Status Page, Security Update Alerts and AI Alert Checks',
     highlights: [
       'Off-site S3 Backups & Built-in Scheduler: copy database and file backups to AWS S3, Cloudflare R2, Backblaze B2, MinIO or Spaces (streamed over SFTP with multipart upload, encrypted credentials, connection test). Browse, download and copy archives back for restore from the new Cloud (S3) tab. Saved backup profiles now run on their cron schedule from 7Server, prune old archives in the bucket, and alert when a run fails.',

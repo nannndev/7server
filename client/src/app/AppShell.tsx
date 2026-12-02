@@ -43,7 +43,7 @@ const readView = (): FleetView => {
 export default function AppShell({ onLogout }: { onLogout: () => void }) {
   const { servers, loading, history, reload, refreshAll, isRefreshingAll, refreshSec, setRefreshSec, onMetricsUpdated, reorder } = useServers();
   const monitor = useMonitorSettings(servers);
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, themePattern, cycleThemePattern } = useTheme();
   const t = useT();
   const [route, navigate] = useRoute();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -132,6 +132,8 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
         activeAlertCount={monitor.activeAlertCount}
         theme={theme}
         onToggleTheme={toggleTheme}
+        themePattern={themePattern}
+        onCycleThemePattern={cycleThemePattern}
         onAddServer={() => { openAdd(); setMobileNavOpen(false); }}
         onOpenPalette={() => { setPaletteSignal((n) => n + 1); setMobileNavOpen(false); }}
         mobileOpen={mobileNavOpen}
