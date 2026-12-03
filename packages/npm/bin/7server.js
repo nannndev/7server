@@ -135,7 +135,7 @@ function handleUpdate() {
     const child = spawn('powershell.exe', [
       '-NoProfile',
       '-ExecutionPolicy', 'Bypass',
-      '-Command', 'irm https://raw.githubusercontent.com/nannndev/7server/main/install.ps1 | iex'
+      '-Command', `irm 'https://raw.githubusercontent.com/nannndev/7server/main/install.ps1?t=${Date.now()}' | iex`
     ], { stdio: 'inherit' });
     child.on('exit', (code) => {
       if (code === 0) out(`\n  ${c.green('✓')} 7Server successfully updated!`);

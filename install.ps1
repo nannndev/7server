@@ -98,17 +98,31 @@ try {
 } catch {}
 Pop-Location
 
+# Stop any currently running 7Server server process from $InstallDir so port $Port is free and files aren't locked
+try {
+    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like "*$InstallDir\dist\server.js*" } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+} catch {}
+
 # Mirror into $InstallDir in-place with robocopy (safe even when invoked via `7server update` on Windows).
 # /IS /IT are required because npm pack freezes all tarball timestamps to 1985-10-26, so files with the same byte length (like package.json 0.6.2 -> 0.6.3) would otherwise be skipped!
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 & robocopy $newAppDir $InstallDir /MIR /IS /IT /R:3 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
 $rc = $LASTEXITCODE
-Remove-Item -Recurse -Force $newAppDir -ErrorAction SilentlyContinue
 if ($rc -ge 8) {
+    Remove-Item -Recurse -Force $newAppDir -ErrorAction SilentlyContinue
     Write-Err "Failed to copy 7Server files into $InstallDir (robocopy exit code $rc). Make sure no running 7server instance is locking files and retry."
 }
+# Explicitly ensure package.json is updated and matches target version
+Copy-Item -Path (Join-Path $newAppDir "package.json") -Destination (Join-Path $InstallDir "package.json") -Force
+Remove-Item -Recurse -Force $newAppDir -ErrorAction SilentlyContinue
 if (-not (Test-Path (Join-Path $InstallDir "bin\7server.js")) -or -not (Test-Path (Join-Path $InstallDir "dist\client\index.html"))) {
     Write-Err "Installation verification failed: required files missing in $InstallDir."
+}
+$installedVer = (Get-Content (Join-Path $InstallDir "package.json") -Raw | ConvertFrom-Json).version
+if ($installedVer -ne $version) {
+    Write-Err "Version mismatch after install: expected v$version but found v$installedVer in $InstallDir\package.json."
 }
 
 # 5. Create launcher scripts in bin
