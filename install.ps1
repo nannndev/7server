@@ -98,9 +98,17 @@ try {
 } catch {}
 Pop-Location
 
-# Swap directory
-if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
-Move-Item -Path $newAppDir -Destination $InstallDir -Force
+# Mirror into $InstallDir in-place with robocopy (safe even when invoked via `7server update` on Windows)
+New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+& robocopy $newAppDir $InstallDir /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+$rc = $LASTEXITCODE
+Remove-Item -Recurse -Force $newAppDir -ErrorAction SilentlyContinue
+if ($rc -ge 8) {
+    Write-Err "Failed to copy 7Server files into $InstallDir (robocopy exit code $rc). Make sure no running 7server instance is locking files and retry."
+}
+if (-not (Test-Path (Join-Path $InstallDir "bin\7server.js")) -or -not (Test-Path (Join-Path $InstallDir "dist\client\index.html"))) {
+    Write-Err "Installation verification failed: required files missing in $InstallDir."
+}
 
 # 5. Create launcher scripts in bin
 New-Item -ItemType Directory -Path $BinDir -Force | Out-Null

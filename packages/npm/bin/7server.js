@@ -93,6 +93,7 @@ const env = {
   HOST: opts.host,
   VPSHUB_DATA_DIR: opts.data,
   STATIC_DIR: path.join(here, '..', 'dist', 'client'),
+  SEVEN_SERVER_VERSION: pkg.version,
   NODE_NO_WARNINGS: '1', // node:sqlite prints an ExperimentalWarning on some versions
   SEVENSERVER_CLI: '1',
   SEVENSERVER_TELEMETRY: opts.telemetry ? '1' : '0'

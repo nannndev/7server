@@ -28,6 +28,7 @@ export function getCurrentVersion(): string {
 
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    path.resolve(here, '../package.json'),
     path.resolve(here, '../../../../packages/npm/package.json'),
     path.resolve(here, '../../../package.json'),
     path.resolve(process.cwd(), 'packages/npm/package.json'),
