@@ -118,7 +118,7 @@ function handleUpdate() {
   out(`\n  ${c.bold('7server')} ${c.dim(pkg.version)} · updating to latest release...\n`);
 
   if (process.platform === 'darwin') {
-    const isBrew = here.includes('Cellar') || here.includes('homebrew') || fs.existsSync('/opt/homebrew/bin/7server');
+    const isBrew = here.includes('Cellar') || here.includes('homebrew') || here.includes('/opt/homebrew');
     if (isBrew) {
       out(`  ${c.cyan('➜')} Updating via Homebrew...`);
       const child = spawn('brew', ['upgrade', 'sevenserver'], { stdio: 'inherit' });
