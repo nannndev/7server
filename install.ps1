@@ -98,9 +98,10 @@ try {
 } catch {}
 Pop-Location
 
-# Mirror into $InstallDir in-place with robocopy (safe even when invoked via `7server update` on Windows)
+# Mirror into $InstallDir in-place with robocopy (safe even when invoked via `7server update` on Windows).
+# /IS /IT are required because npm pack freezes all tarball timestamps to 1985-10-26, so files with the same byte length (like package.json 0.6.2 -> 0.6.3) would otherwise be skipped!
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-& robocopy $newAppDir $InstallDir /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+& robocopy $newAppDir $InstallDir /MIR /IS /IT /R:3 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
 $rc = $LASTEXITCODE
 Remove-Item -Recurse -Force $newAppDir -ErrorAction SilentlyContinue
 if ($rc -ge 8) {
