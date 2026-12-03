@@ -86,7 +86,8 @@ export function createApp() {
   // already ended in the routers or the error handler, so everything left is the SPA.
   if (fs.existsSync(path.join(config.staticDir, 'index.html'))) {
     app.use(express.static(config.staticDir, { index: false, maxAge: '1h', setHeaders: noCacheHtml }));
-    app.get(/^\/(?!api\/|ws\/).*/, (_req, res) => res.sendFile(path.join(config.staticDir, 'index.html'), { headers: { 'Cache-Control': 'no-cache' } }));
+    // Pass root + relative 'index.html' so dot-directories in staticDir (e.g. ~/.7server/app/dist/client on Windows) are not rejected by send's dotfile check.
+    app.get(/^\/(?!api\/|ws\/).*/, (_req, res) => res.sendFile('index.html', { root: config.staticDir, headers: { 'Cache-Control': 'no-cache' } }));
   }
   return app;
 }
