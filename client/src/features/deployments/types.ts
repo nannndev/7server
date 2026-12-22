@@ -58,6 +58,12 @@ export interface SavedDeployConfig {
   updatedAt: string;
 }
 
+/** List view: env values never leave the server here, only their keys. */
+export type DeployConfigSummary = Omit<SavedDeployConfig, 'spec'> & {
+  spec: Omit<SavedDeployConfig['spec'], 'env'>;
+  envKeys: string[];
+};
+
 export interface DeployHistoryRecord {
   id: string;
   serverId: string;

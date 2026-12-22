@@ -108,12 +108,19 @@ export function getDeployConfig(serverId: string, appName: string): SavedDeployC
   return { ...found, spec: decryptSpecEnv(found.spec) };
 }
 
-export function listDeployConfigs(serverId: string): Omit<SavedDeployConfig, 'webhookSecret'>[] {
+export type DeployConfigSummary = Omit<SavedDeployConfig, 'webhookSecret' | 'spec'> & {
+  spec: Omit<DeploySpec, 'env'>;
+  envKeys: string[];
+};
+
+/** Readable by viewers, so env values are left out; editing them goes through /webapps/:appName/env (service.control). */
+export function listDeployConfigs(serverId: string): DeployConfigSummary[] {
   return readConfigs()
     .filter((c) => c.serverId === serverId)
-    .map(({ webhookSecret: _secret, spec, ...rest }) => ({
+    .map(({ webhookSecret: _secret, spec: { env, ...spec }, ...rest }) => ({
       ...rest,
-      spec: decryptSpecEnv(spec)
+      spec,
+      envKeys: (env || []).map((e) => e.key)
     }));
 }
 

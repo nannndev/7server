@@ -1,5 +1,5 @@
 import { API_BASE, apiFetch, jsonPost, unwrap } from '@/shared/api/client';
-import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployHistoryRecord } from '@/features/deployments/types';
+import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployConfigSummary, DeployHistoryRecord } from '@/features/deployments/types';
 
 export async function fetchWebApps(id: string): Promise<WebAppInfo[]> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/webapps`);
@@ -16,7 +16,7 @@ export async function fetchListeningPorts(id: string): Promise<{ ports: Listenin
   return unwrap(await apiFetch(`${API_BASE}/servers/${id}/ports`), 'Failed to fetch listening ports');
 }
 
-export async function fetchDeployConfigs(serverId: string): Promise<SavedDeployConfig[]> {
+export async function fetchDeployConfigs(serverId: string): Promise<DeployConfigSummary[]> {
   return unwrap(await apiFetch(`${API_BASE}/servers/${serverId}/webapps/configs`), 'Failed to fetch deploy configs');
 }
 

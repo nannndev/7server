@@ -35,7 +35,7 @@ import { useTaskManager } from '@/shared/tasks/TaskContext';
 import { updateServer } from '@/features/servers/api';
 import { SudoPasswordModal } from '@/features/servers/components/SudoPasswordModal';
 import { BrandIcon } from '@/shared/ui/brand-icon';
-import type { WebAppInfo, SavedDeployConfig } from '@/features/deployments/types';
+import type { WebAppInfo, DeployConfigSummary } from '@/features/deployments/types';
 import { fetchWebApps, fetchListeningPorts, fetchDeployConfigs } from '@/features/deployments/api';
 import { fetchCloudflareTunnelStatus, addCloudflareRoute } from '@/features/tunnels/api';
 import type { CloudflareTunnelStatus } from '@/features/tunnels/types';
@@ -67,7 +67,7 @@ export default function AppsTab() {
   const [menuPos, setMenuPos] = useState<{ top: number; right: number; up: boolean }>({ top: 0, right: 0, up: false });
   const { tasks, runStreamTask } = useTaskManager();
   const [sudoFor, setSudoFor] = useState<WebAppInfo | null>(null);
-  const [deployConfigs, setDeployConfigs] = useState<Record<string, SavedDeployConfig>>({});
+  const [deployConfigs, setDeployConfigs] = useState<Record<string, DeployConfigSummary>>({});
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [webhookFor, setWebhookFor] = useState<string | null>(null);
   const [logsFor, setLogsFor] = useState<string | null>(null);
@@ -315,7 +315,7 @@ export default function AppsTab() {
       .catch(() => setLivePorts(null));
     fetchDeployConfigs(server.id)
       .then((r) => {
-        const map: Record<string, SavedDeployConfig> = {};
+        const map: Record<string, DeployConfigSummary> = {};
         for (const c of r || []) map[c.appName] = c;
         setDeployConfigs(map);
       })

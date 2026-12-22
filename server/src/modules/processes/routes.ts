@@ -118,7 +118,7 @@ processesRoutes.post('/servers/:id/webapps/deploy', need('service.control'), wit
   });
 }));
 
-processesRoutes.get('/servers/:id/webapps/configs', withServer(async (t) => listDeployConfigs(t.id)));
+processesRoutes.get('/servers/:id/webapps/configs', need('server.read'), withServer(async (t) => listDeployConfigs(t.id)));
 
 processesRoutes.get('/servers/:id/webapps/:appName/history', withServer(async (t, req) =>
   listDeployHistory(t.id, String(req.params.appName || ''))
