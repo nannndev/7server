@@ -86,4 +86,6 @@ export interface CommandResult {
   code: number;
   signal?: string;
   truncated?: boolean;
+  /** The connection broke before the command ended; `code` means nothing then. */
+  lost?: boolean;
 }

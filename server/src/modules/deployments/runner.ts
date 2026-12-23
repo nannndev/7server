@@ -7,7 +7,8 @@ import { getActiveIntegration, getDecryptedAccessToken } from '../git/store.js';
 import { buildDeployScript } from './deploy.js';
 import type { DeploySpec } from './types.js';
 import { DeploySkipped, waitForDeployTurn } from './queue.js';
-import { startDeployJob, streamDeployJob, type DeployJob } from './jobs.js';
+import { streamJob } from '../../infra/jobs.js';
+import { startDeployJob, type DeployJob } from './jobs.js';
 import {
   createDeployRecord,
   extractCommitFromOutput,
@@ -144,7 +145,7 @@ export async function runStreamTrackedDeploy(
   const sudoPassword = req.body?.sudoPassword ? String(req.body.sudoPassword) : undefined;
   const { job, result } = startTrackedDeploy(server, spec, { ...opts, sudoPassword });
   if (!isStream) return result;
-  streamDeployJob(job, res);
+  streamJob(job, res);
 }
 
 export function verifyWebhookSignature(

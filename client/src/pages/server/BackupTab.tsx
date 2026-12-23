@@ -34,8 +34,8 @@ import { confirmModal } from '@/shared/ui/confirm-dialog';
 import { useServerPage } from './context';
 import {
   fetchBackups,
-  runBackup,
-  restoreBackup,
+  backupRunUrl,
+  backupRestoreUrl,
   deleteBackupFile,
   downloadBackupFile,
   fetchBackupProfiles,
@@ -43,8 +43,9 @@ import {
   deleteBackupProfile,
   type BackupItem,
   type BackupProfile,
-  type BackupRunResult,
-  type BackupRestoreResult,
+  type BackupJobResult,
+  type CreateBackupRequest,
+  type RestoreBackupRequest,
   type BackupDbEngine,
   type BackupDestination,
   fetchBackupDestinations
@@ -52,10 +53,15 @@ import {
 import CloudBackups from './CloudBackups';
 import { swr } from '@/shared/lib/cache';
 import { useT } from '@/shared/i18n';
+import { useTaskManager } from '@/shared/tasks/TaskContext';
+
+/** Minutes; the same default as the server. */
+const DEFAULT_TIMEOUT = 240;
 
 export default function BackupTab() {
   const t = useT();
   const { server } = useServerPage();
+  const { tasks, runStreamTask, viewTaskLogs } = useTaskManager();
 
   const [activeSubTab, setActiveSubTab] = useState<'archives' | 'profiles' | 'cloud'>('archives');
   const [destinations, setDestinations] = useState<BackupDestination[]>([]);
@@ -77,22 +83,13 @@ export default function BackupTab() {
   const [formProfileName, setFormProfileName] = useState('');
   const [formSchedule, setFormSchedule] = useState('0 2 * * *');
   const [formRetention, setFormRetention] = useState(7);
+  const [formTimeout, setFormTimeout] = useState(DEFAULT_TIMEOUT);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Restore Modal
   const [restoreItem, setRestoreItem] = useState<BackupItem | null>(null);
   const [restoreTargetDb, setRestoreTargetDb] = useState('');
   const [restoreTargetDir, setRestoreTargetDir] = useState('');
-  const [isRestoring, setIsRestoring] = useState(false);
-
-  // Result Output Modal
-  const [runResult, setRunResult] = useState<{
-    title: string;
-    durationMs: number;
-    code: number;
-    stdout: string;
-    stderr: string;
-  } | null>(null);
 
   const loadData = async (force = false) => {
     setError(null);
@@ -110,6 +107,12 @@ export default function BackupTab() {
     loadData();
     loadDestinations();
   }, [server.id]);
+
+  // Also for backups this page didn't start: schedules, other users, and those from before a reload.
+  const ended = tasks.filter((x) => x.serverId === server.id && x.metadata?.backup && x.status !== 'running').length;
+  useEffect(() => {
+    if (ended) loadData(true);
+  }, [ended]);
 
   const totalBytes = useMemo(() => {
     if (!backups) return 0;
@@ -146,6 +149,7 @@ export default function BackupTab() {
     setFormSchedule('0 2 * * *');
     setFormRetention(7);
     setFormDestId('');
+    setFormTimeout(DEFAULT_TIMEOUT);
     setShowCreateModal(true);
   };
 
@@ -155,29 +159,16 @@ export default function BackupTab() {
 
     try {
       if (modalMode === 'instant') {
-        const res = await runBackup(server.id, {
+        setShowCreateModal(false);
+        startBackup(formType === 'database' ? [formEngine, formDbName.trim()].filter(Boolean).join(' ') : formSourcePath.trim(), {
           type: formType,
           engine: formType === 'database' ? formEngine : undefined,
           database: formType === 'database' ? formDbName.trim() : undefined,
           sourcePath: formType === 'files' ? formSourcePath.trim() : undefined,
           retentionCount: formRetention,
-          destinationId: formDestId || undefined
+          destinationId: formDestId || undefined,
+          timeoutMinutes: formTimeout
         });
-
-        setShowCreateModal(false);
-        reportS3(res);
-        if (res.success && res.item) {
-          toast.success(t('backup.createSuccess', { file: res.item.filename, size: res.item.sizeFormatted }));
-          loadData(true);
-        } else {
-          setRunResult({
-            title: t('backup.outputTitle'),
-            durationMs: res.durationMs,
-            code: res.code,
-            stdout: res.stdout,
-            stderr: res.stderr
-          });
-        }
       } else {
         // Create scheduled profile
         await saveBackupProfile(server.id, {
@@ -188,7 +179,8 @@ export default function BackupTab() {
           schedule: formSchedule.trim(),
           retentionCount: formRetention,
           destination: formDestId ? 's3' : 'local',
-          destinationId: formDestId || undefined
+          destinationId: formDestId || undefined,
+          timeoutMinutes: formTimeout
         });
 
         setShowCreateModal(false);
@@ -203,39 +195,33 @@ export default function BackupTab() {
     }
   };
 
-  const handleTriggerProfile = async (profile: BackupProfile) => {
-    try {
-      toast.info(t('backup.executingProfile', { name: profile.name }));
-      const res = await runBackup(server.id, {
-        name: profile.name,
-        type: profile.type,
-        engine: profile.engine,
-        database: profile.type === 'database' && profile.target !== 'all' ? profile.target : undefined,
-        sourcePath: profile.type === 'files' ? profile.target : undefined,
-        retentionCount: profile.retentionCount,
-        destinationId: profile.destination === 's3' ? profile.destinationId : undefined
-      });
-
-      reportS3(res);
-      if (res.success && res.item) {
-        toast.success(t('backup.profileFinished', { name: profile.name }));
-        loadData(true);
-      } else {
-        setRunResult({
-          title: t('backup.outputTitle'),
-          durationMs: res.durationMs,
-          code: res.code,
-          stdout: res.stdout,
-          stderr: res.stderr
-        });
-      }
-    } catch (err: any) {
-      toast.error(err.message || t('backup.errExecute'));
-    }
+  const runJob = (title: string, url: string, body: unknown, onDone?: (result: BackupJobResult) => void) => {
+    const id = `backup_${Date.now()}`;
+    runStreamTask({
+      id, title, url, body, serverId: server.id, serverName: server.name, category: 'database',
+      isJob: true, jobsPath: 'backups/jobs', metadata: { backup: true },
+      onDone: (res) => onDone?.(res.result ?? {})
+    });
+    viewTaskLogs(id); // its log, with the cancel button
   };
 
+  const startBackup = (name: string, req: CreateBackupRequest) =>
+    runJob(t('backup.taskBackup', { name }), backupRunUrl(server.id), req, reportS3);
+
+  const handleTriggerProfile = (profile: BackupProfile) =>
+    startBackup(profile.name, {
+      name: profile.name,
+      type: profile.type,
+      engine: profile.engine,
+      database: profile.type === 'database' && profile.target !== 'all' ? profile.target : undefined,
+      sourcePath: profile.type === 'files' ? profile.target : undefined,
+      retentionCount: profile.retentionCount,
+      destinationId: profile.destination === 's3' ? profile.destinationId : undefined,
+      timeoutMinutes: profile.timeoutMinutes
+    });
+
   // The local archive is fine even when the off-site copy failed, so this is a separate warning.
-  const reportS3 = (res: BackupRunResult) => {
+  const reportS3 = (res: BackupJobResult) => {
     if (res.s3 && 'error' in res.s3) toast.error(t('backup.s3UploadFailed', { error: res.s3.error }));
     else if (res.s3) toast.success(t('backup.s3Uploaded'));
   };
@@ -258,36 +244,17 @@ export default function BackupTab() {
     }
   };
 
-  const handleConfirmRestore = async (e: React.FormEvent) => {
+  const handleConfirmRestore = (e: React.FormEvent) => {
     e.preventDefault();
     if (!restoreItem) return;
-
-    setIsRestoring(true);
-    try {
-      const res = await restoreBackup(server.id, {
-        filepath: restoreItem.filepath,
-        type: restoreItem.type as 'database' | 'files', // Restore button only exists for these two
-        targetDatabase: restoreTargetDb.trim() || undefined,
-        targetDir: restoreTargetDir.trim() || undefined
-      });
-
-      setRestoreItem(null);
-      if (res.success) {
-        toast.success(t('backup.restoreSuccess', { ms: res.durationMs }));
-      } else {
-        setRunResult({
-          title: t('backup.restoreOutputTitle'),
-          durationMs: res.durationMs,
-          code: res.code,
-          stdout: res.stdout,
-          stderr: res.stderr
-        });
-      }
-    } catch (err: any) {
-      toast.error(err.message || t('backup.errRestore'));
-    } finally {
-      setIsRestoring(false);
-    }
+    setRestoreItem(null);
+    runJob(t('backup.taskRestore', { name: restoreItem.filename }), backupRestoreUrl(server.id), {
+      filepath: restoreItem.filepath,
+      type: restoreItem.type as 'database' | 'files', // Restore button only exists for these two
+      targetDatabase: restoreTargetDb.trim() || undefined,
+      targetDir: restoreTargetDir.trim() || undefined,
+      timeoutMinutes: formTimeout
+    } satisfies RestoreBackupRequest);
   };
 
   const handleDeleteFile = async (item: BackupItem) => {
@@ -549,6 +516,7 @@ export default function BackupTab() {
                       size="sm"
                       onClick={() => {
                         setRestoreItem(item);
+                        setFormTimeout(DEFAULT_TIMEOUT);
                         setRestoreTargetDb('');
                         setRestoreTargetDir('');
                       }}
@@ -808,6 +776,21 @@ export default function BackupTab() {
                 />
               </div>
 
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--foreground)]" htmlFor="backup-limit">{t('backup.labelTimeout')}</label>
+                <Input
+                  id="backup-limit"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  required
+                  value={formTimeout || ''}
+                  onChange={(e) => setFormTimeout(parseInt(e.target.value, 10) || 0)}
+                  className="font-mono text-xs"
+                />
+                <span className="text-[10px] text-[var(--muted-foreground)]">{t('backup.timeoutHint')}</span>
+              </div>
+
               {destinations.length > 0 && (
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[var(--foreground)]">{t('backup.labelOffsite')}</label>
@@ -928,6 +911,21 @@ export default function BackupTab() {
                 </div>
               )}
 
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--foreground)]" htmlFor="backup-limit">{t('backup.labelTimeout')}</label>
+                <Input
+                  id="backup-limit"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  required
+                  value={formTimeout || ''}
+                  onChange={(e) => setFormTimeout(parseInt(e.target.value, 10) || 0)}
+                  className="font-mono text-xs"
+                />
+                <span className="text-[10px] text-[var(--muted-foreground)]">{t('backup.timeoutHint')}</span>
+              </div>
+
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-[var(--border)]">
                 <Button
                   type="button"
@@ -941,10 +939,9 @@ export default function BackupTab() {
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={isRestoring}
                   className="text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white"
                 >
-                  {isRestoring ? t('backup.restoring') : t('backup.restore')}
+                  {t('backup.restore')}
                 </Button>
               </div>
             </form>
@@ -952,46 +949,6 @@ export default function BackupTab() {
         </Modal>
       )}
 
-      {/* Result Output Drawer / Modal */}
-      {runResult && (
-        <Modal isOpen={!!runResult} onClose={() => setRunResult(null)} className="max-w-2xl">
-          <Card className="w-full p-5 space-y-3 bg-[var(--card)] border-[var(--border)] flex flex-col max-h-[85vh] shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Terminal className="w-4 h-4 text-[var(--primary)]" />
-                <h3 className="text-sm font-semibold text-[var(--foreground)]">{runResult.title}</h3>
-                <Badge
-                  variant={runResult.code === 0 ? 'success' : 'destructive'}
-                  className="text-[10px] font-mono py-0 h-4"
-                >
-                  {t('backup.exitCode', { code: runResult.code })}
-                </Badge>
-              </div>
-              <button
-                onClick={() => setRunResult(null)}
-                className="text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="text-xs text-[var(--muted-foreground)] flex items-center justify-between font-mono pb-2 border-b border-[var(--border)]">
-              <span>{t('backup.executionOutput')}</span>
-              <span>{runResult.durationMs}ms</span>
-            </div>
-
-            <div className="flex-1 rounded-xl bg-zinc-950 p-4 font-mono text-xs text-zinc-200 overflow-auto whitespace-pre leading-relaxed border border-zinc-800">
-              {runResult.stdout || runResult.stderr || t('backup.noOutput')}
-            </div>
-
-            <div className="pt-2 flex justify-end">
-              <Button size="sm" onClick={() => setRunResult(null)} className="text-xs">
-                {t('common.close')}
-              </Button>
-            </div>
-          </Card>
-        </Modal>
-      )}
     </div>
   );
 }

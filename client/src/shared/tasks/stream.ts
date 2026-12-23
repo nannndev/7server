@@ -1,4 +1,4 @@
-// Reads a task's server-sent events to the end. Deploys are jobs on the server ("job" event): when their connection
+// Reads a task's server-sent events to the end. Deploys and backups are jobs on the server ("job" event): when their connection
 // breaks, reading continues where it stopped instead of failing the task.
 
 export interface StreamEnd {
@@ -9,6 +9,8 @@ export interface StreamEnd {
   exitCode?: number;
   sudoRequired?: boolean;
   output: string;
+  /** What a job answers besides its log. */
+  result?: any;
 }
 
 export interface StreamSource {
@@ -84,7 +86,7 @@ export async function readTaskStream(src: StreamSource): Promise<StreamEnd> {
           } else if (e.type === 'done') {
             if (e.output) output = e.output;
             const exitCode: number | undefined = e.exitCode ?? e.code;
-            if (e.ok !== false) return { ok: true, exitCode: 0, output };
+            if (e.ok !== false) return { ok: true, exitCode: 0, output, result: e.result };
             const sudoRequired = !!e.sudoRequired || exitCode === 126 || needsSudo(output);
             return { ok: false, exitCode, sudoRequired, output, error: sudoRequired ? 'Sudo authentication required' : e.error || `Exit code ${exitCode ?? 1}` };
           }

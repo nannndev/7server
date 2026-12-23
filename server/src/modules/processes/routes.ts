@@ -17,7 +17,8 @@ import {
   updateDeployMeta
 } from '../deployments/store.js';
 import { handleDeployWebhook, runStreamTrackedDeploy } from '../deployments/runner.js';
-import { getDeployJob, listDeployJobs, streamDeployJob } from '../deployments/jobs.js';
+import { streamJob } from '../../infra/jobs.js';
+import { getDeployJob, listDeployJobs } from '../deployments/jobs.js';
 import { runScript } from '../software/routes.js';
 import { executeCommand } from '../../infra/ssh.js';
 import { sq } from '../../databases/shell.js';
@@ -136,7 +137,7 @@ const deployJob = (serverId: string, req: Request) => {
 
 // ?after=<offset>: continue where an interrupted stream stopped.
 processesRoutes.get('/servers/:id/deploys/:jobId/log', withServer(async (t, req, res) => {
-  streamDeployJob(deployJob(t.id, req), res, Math.max(0, Number(req.query.after) || 0));
+  streamJob(deployJob(t.id, req), res, Math.max(0, Number(req.query.after) || 0));
 }));
 
 processesRoutes.post('/servers/:id/deploys/:jobId/cancel', need('service.control'), withServer(async (t, req) =>

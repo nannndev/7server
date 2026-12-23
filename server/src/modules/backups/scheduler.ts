@@ -1,7 +1,7 @@
 // Runs saved backup profiles on their cron schedule from inside 7Server (no crontab on the VPS).
 import { listDocs, replaceDocs } from '../../infra/db.js';
 import { getServerById } from '../servers/store.js';
-import { executeBackup } from './service.js';
+import { startBackup } from './jobs.js';
 import type { BackupProfile } from './types.js';
 
 /** True when a standard 5-field cron expression ("m h dom mon dow") matches `d` (server local time). */
@@ -41,14 +41,17 @@ async function runProfile(p: BackupProfile, notify: Notify) {
   const started = Date.now();
   let status: 'success' | 'failed' = 'failed';
   let detail = '';
+  let cancelled = false;
   try {
-    const r = await executeBackup(target, {
+    const { job, result } = startBackup(target, {
       name: p.name, type: p.type, engine: p.engine,
       database: p.type === 'database' && p.target !== 'all' ? p.target : undefined,
       sourcePath: p.type === 'files' ? p.target : undefined,
       retentionCount: p.retentionCount,
-      destinationId: p.destination === 's3' ? p.destinationId : undefined
-    });
+      destinationId: p.destination === 's3' ? p.destinationId : undefined,
+      timeoutMinutes: p.timeoutMinutes
+    }, 'schedule');
+    const r = await result.finally(() => { cancelled = job.signal.aborted; });
     status = r.success && !(r.s3 && 'error' in r.s3) ? 'success' : 'failed';
     detail = !r.success ? (r.stderr || `exit ${r.code}`).slice(0, 300) : r.s3 && 'error' in r.s3 ? `S3 upload failed: ${r.s3.error.slice(0, 300)}` : '';
   } catch (e: any) {
@@ -62,7 +65,8 @@ async function runProfile(p: BackupProfile, notify: Notify) {
     Object.assign(cur, { lastRunAt: new Date().toISOString(), lastStatus: status, lastDurationMs: Date.now() - started });
     replaceDocs('backup_profiles', all, (x) => x.id);
   }
-  if (status === 'failed') notify(`🔴 Backup **${p.name}** on **${target.name}** failed${detail ? `: ${detail}` : ''}`, 'alert');
+  // Whoever cancelled it knows.
+  if (status === 'failed' && !cancelled) notify(`🔴 Backup **${p.name}** on **${target.name}** failed${detail ? `: ${detail}` : ''}`, 'alert');
 }
 
 export function startBackupScheduler(notify: Notify) {

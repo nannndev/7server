@@ -319,6 +319,7 @@ export interface BackupProfile {
   retentionCount: number;
   destination: 'local' | 's3';
   destinationId?: string;
+  timeoutMinutes?: number;
   createdAt: string;
   lastRunAt?: string | null;
   lastStatus?: 'success' | 'failed' | null;
@@ -334,6 +335,7 @@ export interface CreateBackupRequest {
   excludePatterns?: string[];
   retentionCount?: number;
   destinationId?: string;
+  timeoutMinutes?: number;
 }
 
 export interface RestoreBackupRequest {
@@ -341,34 +343,37 @@ export interface RestoreBackupRequest {
   type: 'database' | 'files';
   targetDatabase?: string;
   targetDir?: string;
+  timeoutMinutes?: number;
 }
 
-export interface BackupRunResult {
-  success: boolean;
+/** What a finished backup job answers. */
+export interface BackupJobResult {
   item?: BackupItem;
-  stdout: string;
-  stderr: string;
   durationMs: number;
-  code: number;
   s3?: { key: string; size: number; pruned: number } | { error: string };
 }
 
-export interface BackupRestoreResult {
-  success: boolean;
-  stdout: string;
-  stderr: string;
-  durationMs: number;
-  code: number;
+/** A running or recently ended backup or restore, also one that a schedule or somebody else started. */
+export interface BackupJobInfo {
+  id: string;
+  serverId: string;
+  serverName?: string;
+  kind: 'backup' | 'restore';
+  name: string;
+  triggeredBy?: string;
+  finished: boolean;
+  elapsedMs: number;
 }
 
 export const fetchBackups = async (serverId: string): Promise<BackupItem[]> =>
   unwrap<BackupItem[]>(await apiFetch(`${API_BASE}/servers/${serverId}/backups`), 'Failed to fetch backups');
 
-export const runBackup = async (serverId: string, req: CreateBackupRequest): Promise<BackupRunResult> =>
-  unwrap<BackupRunResult>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/run`, jsonPost(req)), 'Failed to execute backup');
+// Both start a job: run them with runStreamTask.
+export const backupRunUrl = (serverId: string) => `${API_BASE}/servers/${serverId}/backups/run?stream=1`;
+export const backupRestoreUrl = (serverId: string) => `${API_BASE}/servers/${serverId}/backups/restore?stream=1`;
 
-export const restoreBackup = async (serverId: string, req: RestoreBackupRequest): Promise<BackupRestoreResult> =>
-  unwrap<BackupRestoreResult>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/restore`, jsonPost(req)), 'Failed to restore backup');
+export const fetchBackupJobs = async (): Promise<BackupJobInfo[]> =>
+  unwrap<BackupJobInfo[]>(await apiFetch(`${API_BASE}/backups/jobs`), 'Failed to fetch running backups');
 
 export const deleteBackupFile = async (serverId: string, filepath: string): Promise<void> =>
   unwrap<void>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/file`, { ...jsonPost({ filepath }), method: 'DELETE' }), 'Failed to delete backup file');

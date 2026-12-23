@@ -25,6 +25,8 @@ export interface BackupProfile {
   destination: 'local' | 's3';
   /** S3 destination id when destination is 's3' (credentials live encrypted in backup_destinations). */
   destinationId?: string;
+  /** Stop after this many minutes (default 240), so a stuck dump can't run forever. */
+  timeoutMinutes?: number;
   createdAt: string;
   lastRunAt?: string | null;
   lastStatus?: 'success' | 'failed' | null;
@@ -41,6 +43,8 @@ export interface CreateBackupRequest {
   retentionCount?: number;
   /** S3 destination id: upload the archive there after it is written on the server. */
   destinationId?: string;
+  /** Stop after this many minutes (default 240), so a stuck dump can't run forever. */
+  timeoutMinutes?: number;
 }
 
 export interface RestoreBackupRequest {
@@ -48,6 +52,14 @@ export interface RestoreBackupRequest {
   type: 'database' | 'files';
   targetDatabase?: string;
   targetDir?: string;
+  /** Stop after this many minutes (default 240), so a stuck dump can't run forever. */
+  timeoutMinutes?: number;
+}
+
+/** How a backup or restore is followed and stopped. */
+export interface BackupRunOptions {
+  onLog?: (text: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface BackupRunResult {
