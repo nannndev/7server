@@ -4,6 +4,63 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 
 ---
 
+## v0.7.0 — Safer Deploys, App Settings & Backup Jobs
+
+### Before you update
+- **Lockfiles are followed exactly.** An app whose lockfile does not match `package.json` fails on its next deploy; the running version stays up. Update the lockfile, or turn on *Allow installs to change the lockfile* for that app.
+- **HTTP errors fail a deploy.** With a custom health check path, a 4xx answer (for example 401) no longer counts as healthy. Correct the path or set the expected status.
+- **PM2 apps run as the SSH user, not root.** An app that needs a port below 1024 or root-only files may need a change.
+- **Roles are enforced on every route.** Operators can no longer change alert settings or import and export servers. Reading file contents needs the same permission as writing.
+- **Removing an app keeps its Docker volumes.** Delete them from the Docker tab.
+- **Folder and SQLite backups have a new file name.** Older ones are no longer pruned automatically; delete them by hand.
+- `.env` files are read, not executed: `$(command)` and `$NAME` are now literal for PM2 apps. `${NAME}` still works for variables of the same app.
+
+### Security
+- Role and server-scope checks on all remaining routes, including SSH keys, fail2ban, files, databases and server export.
+- Task scripts, which can hold `.env` values, are readable only by their owner and deleted after a cancel. Servers where a task was cancelled before may still have some: `sudo rm -f /tmp/__7server_setup_*.sh` while no task is running.
+- New backup archives are readable only by the SSH user.
+
+### Deploys
+- **App settings**: change the branch, folders, commands, port and health check of a deployed app without the wizard. Changes that are not live yet are listed.
+- **A failed or cancelled redeploy keeps the previous version running**, for PM2, Docker and Compose.
+- **Deploys continue when the browser disconnects.** Running deploys appear in Background Tasks with a live log and a cancel button, whoever started them.
+- **One deploy per app at a time**, at most two per server. Only the newest waiting push runs.
+- **Roll back to any commit in the history**, optionally with the settings of that deploy and auto-deploy paused.
+- **Health check settings**: expected status, startup timeout, or no HTTP check for workers.
+- **Python**: one virtualenv per app, with support for uv, Poetry and Pipenv.
+- **Static sites**: the output folder can be set, for example `dist/my-app/browser`.
+- **Nginx**: manual edits and HTTPS survive a redeploy. Own directives go in `/etc/nginx/7server/<app>/extra.conf`.
+- **PM2 apps start again after a server reboot**, from their next deploy on.
+- Special characters and multi-line values in `.env` reach the app unchanged, and saving `.env` offers the restart or redeploy it needs.
+- Webhooks ignore tags, other branches and deleted branches.
+- Deploying or removing `shop` no longer touches `shop-admin`.
+
+### Backups
+- **Backups and restores run as background jobs** with progress, cancel and a time limit per backup (240 minutes by default).
+- A failed dump is reported and no longer replaces or prunes good backups.
+- Backups work for SSH users with sudo.
+- A lost SSH connection no longer counts as a successful backup.
+- Faster S3 uploads.
+
+### Firewall
+- The firewall panel works again, with exact SSH port detection to avoid lockouts. Failed `ufw` commands are shown.
+
+---
+
+## v0.6.3 — Windows Update & Version Detection
+- The dashboard shows the version that is really running.
+- `7server update` on Windows no longer leaves a half-deleted installation behind.
+
+## v0.6.2 — Windows Dashboard Fix
+- The dashboard loads when 7Server is installed in a folder that starts with a dot, such as `.7server`.
+
+## v0.6.1 — Telemetry Charts & Container Metrics
+- New telemetry charts and sparklines in the server overview.
+- Live CPU, memory and network usage per Docker container.
+- Animated dark/light theme transitions.
+
+---
+
 ## v0.6.0 — Off-site S3 Backups, Uptime History & Status Page, Security Update Alerts
 
 ### Backups
