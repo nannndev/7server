@@ -41,6 +41,7 @@ set -e
 export PORT=${s.port} NITRO_PORT=${s.port} NUXT_PORT=${s.port} SERVER_PORT=${s.port}
 export HOST=0.0.0.0 NITRO_HOST=0.0.0.0 NUXT_HOST=0.0.0.0 HOSTNAME=0.0.0.0 ADDRESS=0.0.0.0 BIND_ADDR=0.0.0.0
 export PATH="$PWD/node_modules/.bin:${appDir}/node_modules/.bin:/usr/local/bin:/usr/local/go/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"
+[ ! -f .7server-path.sh ] || . ./.7server-path.sh
 ${isPython(s) ? `${pythonRunnerEnv}
 EOF_7SERVER_RUNNER
 echo "exec ${normalizedStartCmd}" >> .7server-start.sh` : `

@@ -74,11 +74,21 @@ When you select a repository (or a sub-folder of it), 7Server reads its manifest
 | **Go** | `go.mod` | PM2 (`./app`) | 8080 |
 | **Static** | none of the above | Static files | 3000 |
 
-For Node.js projects the install command follows the lockfile (`pnpm install`, `yarn install`, `bun install` or `npm ci`). The wizard also reads the Node version the repo asks for (`engines.node`, `.nvmrc` or `.node-version`).
+For Node.js projects the package manager follows the lockfile (npm, pnpm, Yarn or Bun). See [Lockfiles](#lockfiles). The wizard also reads the Node version the repo asks for (`engines.node`, `.nvmrc` or `.node-version`).
 
 Every Python app gets its own virtualenv in `.venv`, so apps on one server can use different package versions. Install, build, start and post-deploy commands all run inside it: `python` and `pip` are the ones of the app. The install command follows the lockfile (`uv.lock`, `poetry.lock` or `Pipfile`, otherwise `requirements.txt`), and Uvicorn or Gunicorn is added when the project does not list it. If the start command cannot be detected, the wizard asks for it.
 
 A compose file that only runs supporting services (a database or cache, no build) next to a Node.js or PHP app is treated as a **sidecar**: the app is deployed normally and `docker compose up -d` starts those services first.
+
+### Lockfiles
+
+Installs use exactly the versions in the committed lockfile (`npm ci`, `--frozen-lockfile` or `--immutable`), so two deploys of the same commit get the same packages. A plain `npm install` is run as `npm ci` for the same reason.
+
+- **Out of sync:** when the lockfile does not match `package.json`, the deploy fails and says so. Run the install on your computer, commit the lockfile and deploy again. To install anyway, turn on **Allow installs to change the lockfile** in the wizard or in the app's **Auto-Deploy Webhook** settings.
+- **No lockfile:** the install still runs, with a warning that versions can change between deploys.
+- **Package manager version:** the version in the `packageManager` field of `package.json` is installed next to the server's own one (in `/opt/7server/node`) and used for install, build and start. Without the field, 7Server picks a pnpm or Yarn version that reads the format of the lockfile.
+
+Commands that do more than a plain install, such as `npm install some-package` or `npm --prefix client ci`, run as typed.
 
 You can switch to a different framework preset and edit every command and the port before deploying.
 

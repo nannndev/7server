@@ -6,6 +6,7 @@ import { dockerRun } from './docker.js';
 import { pm2Run } from './pm2.js';
 import { nginxSite, wantsSsl } from './nginx.js';
 import { rollbackFunctions } from './rollback.js';
+import { jsToolsSetup, usesJsTools } from './jsInstall.js';
 import { isPython, pythonSetup, withPythonEnv } from './python.js';
 import { healthCheck } from './health.js';
 import { formatDotenvValue, readEnvFunctions } from './dotenv.js';
@@ -235,7 +236,7 @@ fi
   have=$(node -p 'process.versions.node.split(".")[0]')
   if [ "$have" -lt ${s.nodeMajor} ]; then echo "This app needs Node ${s.nodeMajor}+, server has $(node -v). Upgrade Node in Software, then retry."; exit 1; fi
 fi
-` : ''}${isPython(s) ? `${pythonSetup(s)}\n` : ''}${s.installCmd && !isDocker ? buildInstallBlock(s, appDir) : 'echo "No install step"'}
+` : ''}${isPython(s) ? `${pythonSetup(s)}\n` : ''}${usesJsTools(s) ? `${jsToolsSetup(s, appDir)}\n` : ''}${s.installCmd && !isDocker ? buildInstallBlock(s) : 'echo "No install step"'}
 
 step build
 ${s.buildCmd && !isDocker ? buildCompileBlock(s, appDir) : 'echo "No build step"'}

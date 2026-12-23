@@ -193,6 +193,7 @@ export default function NewAppModal({
   const [startCmd, setStartCmd] = useState('');
   const [health, setHealth] = useState<HealthSettings>(DEFAULT_HEALTH);
   const [postDeployCmd, setPostDeployCmd] = useState('');
+  const [allowLockfileChanges, setAllowLockfileChanges] = useState(false);
   const [autoSsl, setAutoSsl] = useState(true);
   const [internalPort, setInternalPort] = useState<number>(3000);
   const [envVars, setEnvVars] = useState<Array<{ key: string; value: string }>>([
@@ -287,6 +288,7 @@ export default function NewAppModal({
         timeout: m.body.startupTimeout ? String(m.body.startupTimeout) : '',
         worker: m.body.healthCheck === 'none'
       });
+      setAllowLockfileChanges(m.body.allowLockfileChanges === true);
       setStageDefs(m.stageDefs);
       setDeployTaskId(running.id);
       setStep('deploying');
@@ -298,6 +300,7 @@ export default function NewAppModal({
     setSelectedLanguage('all');
     setInspectResult(null);
     setHealth(DEFAULT_HEALTH); // "no health check" must not carry over to the next app
+    setAllowLockfileChanges(false);
     setDeployTaskId(null);
     loadReposList();
   }, [isOpen]);
@@ -704,6 +707,7 @@ export default function NewAppModal({
           autoSsl: exposureMode === 'public' && !!svc.customDomain && autoSsl,
           ...healthSpec(svc.health ?? DEFAULT_HEALTH),
           ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
+          ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
           tunnelName: tunnelStatus?.tunnelName || tunnelStatus?.tunnelId,
           engine: svc.detectedEngine,
           env: svc.envVars.filter((e) => e.key.trim()),
@@ -808,6 +812,7 @@ export default function NewAppModal({
       autoSsl: exposureMode === 'public' && !!customDomain && autoSsl,
       ...healthSpec(health),
       ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
+          ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
       tunnelName: tunnelStatus?.tunnelName || tunnelStatus?.tunnelId,
       engine: inspectResult?.detected_engine, env: envVars.filter((e) => e.key.trim()), nodeMajor,
       composeSidecar: !!inspectResult?.compose_sidecar,
@@ -1734,6 +1739,21 @@ Check whether any port configuration, Docker compose settings, or environment va
                     placeholder="e.g. npm start"
                   />
                 </div>
+
+                {/\b(npm|pnpm|yarn|bun)\b/.test(activeStackSvc ? activeStackSvc.installCmd : installCmd) && (
+                  <label className="sm:col-span-2 flex items-start gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowLockfileChanges}
+                      onChange={(e) => setAllowLockfileChanges(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      {t('deploy.allowLockfileChanges')}
+                      <span className="block text-[11px] text-[var(--muted-foreground)]">{t('deploy.allowLockfileChangesHint')}</span>
+                    </span>
+                  </label>
+                )}
 
                 {canSkipHealthCheck && (
                   <label className="sm:col-span-2 flex items-start gap-2 text-xs cursor-pointer">

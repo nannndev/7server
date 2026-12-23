@@ -134,5 +134,7 @@ _7s_export_env() {
 export const envLoaderFile = `# Loads .env without executing it. Also sourced by the restart and build actions of the Apps tab.
 cat > .7server-env.sh <<'EOF_7SERVER_ENV'
 ${readEnvFunctions}
-[ ! -e .env ] || { _7s_read_env .env && _7s_export_env; }
+[ ! -e .env ] || { _7s_read_env .env && _7s_export_env; } || return 1
+# The package manager version this app was installed with.
+[ ! -f .7server-path.sh ] || . ./.7server-path.sh
 EOF_7SERVER_ENV`;

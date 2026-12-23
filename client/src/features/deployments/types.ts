@@ -52,6 +52,7 @@ export interface SavedDeployConfig {
     healthCheck?: 'none';
     startupTimeout?: number;
     postDeployCmd?: string;
+    allowLockfileChanges?: boolean;
     autoSsl?: boolean;
   };
   autoDeploy: boolean;

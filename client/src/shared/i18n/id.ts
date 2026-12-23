@@ -2183,6 +2183,8 @@ export const id: Record<keyof typeof en, string> = {
   'deploy.healthCheckPath': "Path Health Check",
   'deploy.healthCheckStatus': "Status HTTP yang Diharapkan",
   'deploy.startupTimeout': "Batas Waktu Startup (detik, 10–900)",
+  'deploy.allowLockfileChanges': "Izinkan instalasi mengubah lockfile",
+  'deploy.allowLockfileChangesHint': "Mati: deploy gagal jika lockfile tidak cocok dengan package.json. Aktif: tetap diinstal, mungkin dengan versi yang berbeda dari yang kamu uji.",
   'deploy.noHealthCheck': "Tanpa health check HTTP",
   'deploy.noHealthCheckHint': "Untuk app yang tidak membuka port, seperti queue worker dan bot. Deploy berhasil jika prosesnya terus berjalan.",
   'deploy.postDeployCmd': "Perintah Post-Deploy / Migrasi (opsional)",

@@ -196,6 +196,7 @@ export function WebhookConfigModal({
 }) {
   const t = useT();
   const [autoDeploy, setAutoDeploy] = useState(false);
+  const [allowLockfileChanges, setAllowLockfileChanges] = useState(false);
   const [secret, setSecret] = useState('');
   const [revealed, setRevealed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -208,6 +209,7 @@ export function WebhookConfigModal({
     fetchAppWebhook(serverId, appName)
       .then((d) => {
         setAutoDeploy(d.autoDeploy);
+        setAllowLockfileChanges(d.allowLockfileChanges);
         setSecret(d.webhookSecret);
       })
       .catch((e) => toast.error(e.message))
@@ -218,6 +220,17 @@ export function WebhookConfigModal({
     try {
       setAutoDeploy(next);
       await updateDeployConfig(serverId, appName, { autoDeploy: next });
+      onChanged?.();
+      toast.success(t('mon.saved'));
+    } catch (e: any) {
+      toast.error(e.message);
+    }
+  };
+
+  const toggleLockfile = async (next: boolean) => {
+    try {
+      await updateDeployConfig(serverId, appName, { specPatch: { allowLockfileChanges: next } });
+      setAllowLockfileChanges(next);
       onChanged?.();
       toast.success(t('mon.saved'));
     } catch (e: any) {
@@ -262,6 +275,19 @@ export function WebhookConfigModal({
                   type="checkbox"
                   checked={autoDeploy}
                   onChange={(e) => toggle(e.target.checked)}
+                  className="rounded border-[var(--border)]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border)] bg-[var(--background)]/50 cursor-pointer">
+                <span>
+                  <span className="font-medium text-[var(--foreground)]">{t('deploy.allowLockfileChanges')}</span>
+                  <span className="block text-[11px] text-[var(--muted-foreground)]">{t('deploy.allowLockfileChangesHint')}</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={allowLockfileChanges}
+                  onChange={(e) => toggleLockfile(e.target.checked)}
                   className="rounded border-[var(--border)]"
                 />
               </label>
