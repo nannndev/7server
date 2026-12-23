@@ -157,7 +157,7 @@ processesRoutes.get('/servers/:id/webapps/:appName/history', withServer(async (t
 processesRoutes.get('/servers/:id/webapps/:appName/webhook', need('service.control'), withServer(async (t, req) => {
   const cfg = getDeployConfig(t.id, String(req.params.appName || ''));
   if (!cfg) throw notFound('Deploy configuration not found for this app');
-  return { autoDeploy: cfg.autoDeploy, webhookSecret: cfg.webhookSecret };
+  return { autoDeploy: cfg.autoDeploy, webhookSecret: cfg.webhookSecret, allowLockfileChanges: cfg.spec.allowLockfileChanges === true };
 }));
 
 processesRoutes.patch('/servers/:id/webapps/:appName/config', need('service.control'), withServer(async (t, req) => {

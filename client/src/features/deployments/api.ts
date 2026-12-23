@@ -28,7 +28,7 @@ export async function fetchDeployJobs(): Promise<DeployJobInfo[]> {
   return unwrap(await apiFetch(`${API_BASE}/deploys`), 'Failed to fetch running deploys');
 }
 
-export async function fetchAppWebhook(serverId: string, appName: string): Promise<{ autoDeploy: boolean; webhookSecret: string }> {
+export async function fetchAppWebhook(serverId: string, appName: string): Promise<{ autoDeploy: boolean; webhookSecret: string; allowLockfileChanges: boolean }> {
   return unwrap(await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/webhook`), 'Failed to fetch webhook config');
 }
 

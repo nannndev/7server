@@ -55,6 +55,7 @@ export interface DeploySpec {
   healthCheck?: 'none'; // no HTTP check: workers that open no port
   startupTimeout?: number; // seconds
   postDeployCmd?: string;
+  allowLockfileChanges?: boolean; // install even when the lockfile does not match package.json
   autoSsl?: boolean;
   commitSha?: string;
   autoDeploy?: boolean;
@@ -118,6 +119,7 @@ export function parseDeploySpec(body: any): DeploySpec {
     ...(body?.healthCheck === 'none' ? { healthCheck: 'none' as const } : {}),
     ...(startupTimeout ? { startupTimeout } : {}),
     ...(str(body?.postDeployCmd) ? { postDeployCmd: str(body?.postDeployCmd) } : {}),
+    ...(body?.allowLockfileChanges === true ? { allowLockfileChanges: true } : {}),
     ...(body?.autoSsl === true ? { autoSsl: true } : {}),
     ...(commitSha ? { commitSha } : {}),
     ...(body?.autoDeploy !== undefined ? { autoDeploy: Boolean(body?.autoDeploy) } : {})

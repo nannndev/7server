@@ -2190,6 +2190,8 @@ export const en = {
   'deploy.healthCheckPath': "Health Check Path",
   'deploy.healthCheckStatus': "Expected HTTP Status",
   'deploy.startupTimeout': "Startup Timeout (seconds, 10–900)",
+  'deploy.allowLockfileChanges': "Allow installs to change the lockfile",
+  'deploy.allowLockfileChangesHint': "Off: the deploy fails when the lockfile does not match package.json. On: it installs anyway, possibly with other versions than you tested.",
   'deploy.noHealthCheck': "No HTTP health check",
   'deploy.noHealthCheckHint': "For apps that open no port, like queue workers and bots. The deploy succeeds when the process keeps running.",
   'deploy.postDeployCmd': "Post-Deploy / Migration Command (optional)",
