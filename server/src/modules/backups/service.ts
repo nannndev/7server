@@ -1,7 +1,10 @@
 import path from 'path';
+import crypto from 'crypto';
 import { executeCommand } from '../../infra/ssh.js';
+import { sq } from '../../databases/shell.js';
 import { listDocs, replaceDocs } from '../../infra/db.js';
 import { uploadArchive, pruneArchives } from './s3.js';
+import { badRequest } from '../../http/errors.js';
 import type { ServerCredentials } from '../servers/types.js';
 import type {
   BackupItem,
@@ -31,12 +34,26 @@ function sanitizeArg(val: string): string {
   return val.replace(/[^a-zA-Z0-9_\-./]/g, '');
 }
 
+/** Type and engine from a file name. 7Server's own prefixes win; other dumps are guessed. */
+export function classifyArchive(filename: string): { type: BackupType; engine?: DbEngine } {
+  const f = filename.toLowerCase();
+  if (f.endsWith('.archive.gz')) return { type: 'database', engine: 'mongodb' };
+  if (f.endsWith('.rdb')) return { type: 'database', engine: 'redis' };
+  if (f.endsWith('.sqlite') || f.endsWith('.db')) return { type: 'database', engine: 'sqlite' };
+  if (/\.(sql|sql\.gz|dump)$/.test(f)) {
+    if (f.startsWith('mysql_')) return { type: 'database', engine: 'mysql' };
+    if (f.includes('pg') || f.includes('postgre')) return { type: 'database', engine: 'postgres' };
+    return { type: 'database', engine: f.includes('mongo') ? 'mongodb' : 'mysql' };
+  }
+  return { type: /\.(tar\.gz|tgz|zip)$/.test(f) ? 'files' : 'other' };
+}
+
 export async function scanBackups(target: ServerCredentials): Promise<BackupItem[]> {
   const scanScript = `
 dirs="/var/backups/7server /var/backups/vps-yubi /var/backups /backup /root/backups"
 for d in $dirs; do
   if [ -d "$d" ]; then
-    find "$d" -maxdepth 2 -type f \\( -name "*.sql" -o -name "*.sql.gz" -o -name "*.tar.gz" -o -name "*.tgz" -o -name "*.zip" -o -name "*.dump" -o -name "*.rdb" -o -name "*.sqlite" \\) -exec stat -c "%n|%s|%Y" {} + 2>/dev/null
+    find "$d" -maxdepth 2 -type f \\( -name "*.sql" -o -name "*.sql.gz" -o -name "*.tar.gz" -o -name "*.archive.gz" -o -name "*.tgz" -o -name "*.zip" -o -name "*.dump" -o -name "*.rdb" -o -name "*.sqlite" \\) -exec stat -c "%n|%s|%Y" {} + 2>/dev/null
   fi
 done
 `;
@@ -62,28 +79,7 @@ done
     const createdAt = epochSec ? new Date(epochSec * 1000).toISOString() : new Date().toISOString();
     const filename = path.basename(filepath);
 
-    let type: BackupType = 'other';
-    let engine: DbEngine | undefined = undefined;
-
-    const lower = filename.toLowerCase();
-    if (lower.endsWith('.sql') || lower.endsWith('.sql.gz') || lower.endsWith('.dump')) {
-      type = 'database';
-      if (lower.includes('pg') || lower.includes('postgre')) {
-        engine = 'postgres';
-      } else if (lower.includes('mongo')) {
-        engine = 'mongodb';
-      } else {
-        engine = 'mysql';
-      }
-    } else if (lower.endsWith('.rdb')) {
-      type = 'database';
-      engine = 'redis';
-    } else if (lower.endsWith('.sqlite') || lower.endsWith('.db')) {
-      type = 'database';
-      engine = 'sqlite';
-    } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz') || lower.endsWith('.zip')) {
-      type = 'files';
-    }
+    const { type, engine } = classifyArchive(filename);
 
     items.push({
       id: Buffer.from(filepath).toString('base64url'),
@@ -102,8 +98,82 @@ done
   return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
-/** "mysql_shop_20261201T103000.sql.gz" -> "mysql_shop_": what one profile's archives share, for retention. */
-export const archiveKindPrefix = (filename: string) => filename.replace(/\d{8}\d{6}\..*$/, '');
+const BACKUP_DIR = '/var/backups/7server';
+// One long request for now; move to executeCommandStream for progress and cancel (issue 38)
+const BACKUP_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** Folders and SQLite files are named by their last path part, so a short hash keeps /a/public and /b/public apart. */
+const pathTag = (p: string) => `${path.basename(p) || 'files'}_${crypto.createHash('sha1').update(p).digest('hex').slice(0, 6)}`;
+
+/** What to back up and how its archives are named. Local and S3 retention use the same prefix, so they never drift apart. */
+export function backupPlan(req: CreateBackupRequest): { prefix: string; ext: string; dump: string } {
+  if (req.type !== 'database') {
+    const src = sanitizeArg(req.sourcePath || '').replace(/(.)\/+$/, '$1') || '/var/www';
+    const excludes = (req.excludePatterns || ['node_modules', '.git', '*.cache']).map((e) => `--exclude='${sanitizeArg(e)}'`).join(' ');
+    return {
+      prefix: `files_${pathTag(src)}_`,
+      ext: 'tar.gz',
+      // tar exits 1 when a file changes while it is read (normal on a live app); 2 and up are real errors.
+      dump: `tar ${excludes} -czf "$TMP" -C "${path.dirname(src)}" "${path.basename(src) || '.'}" || [ $? -eq 1 ]`
+    };
+  }
+  const db = req.database ? sanitizeArg(req.database).replace(/\//g, '_') : '';
+  const engine = req.engine || 'mysql';
+  if (engine === 'mysql') {
+    return { prefix: `mysql_${db || 'all'}_`, ext: 'sql.gz', dump: `mysqldump --single-transaction --quick ${db ? `--databases ${db}` : '--all-databases'} | gzip > "$TMP"` };
+  }
+  if (engine === 'postgres') {
+    return { prefix: `pg_${db || 'postgres'}_`, ext: 'sql.gz', dump: `pg_dump -U postgres "${db || 'postgres'}" | gzip > "$TMP"` };
+  }
+  if (engine === 'mongodb') {
+    return { prefix: `mongo_${db || 'admin'}_`, ext: 'archive.gz', dump: `mongodump --db "${db || 'admin'}" --archive="$TMP" --gzip` };
+  }
+  if (engine === 'redis') {
+    return {
+      prefix: 'redis_',
+      ext: 'rdb',
+      // redis-cli exits 0 on errors such as NOAUTH, so its answers are checked instead.
+      dump: `R=$(redis-cli bgsave 2>&1)
+case "$R" in *started*|*scheduled*|*"already in progress"*) ;; *) echo "redis-cli bgsave: $R" >&2; exit 1 ;; esac
+while redis-cli info persistence | grep -q '^rdb_bgsave_in_progress:1'; do sleep 1; done
+redis-cli info persistence | grep -q '^rdb_last_bgsave_status:ok' || { echo "Redis could not save its snapshot" >&2; exit 1; }
+cp /var/lib/redis/dump.rdb "$TMP"`
+    };
+  }
+  if (engine === 'sqlite') {
+    const src = req.sourcePath ? sanitizeArg(req.sourcePath) : '/var/www/database.sqlite';
+    return {
+      prefix: `sqlite_${pathTag(src)}_`,
+      ext: 'sqlite',
+      // sqlite3 would create a missing source as an empty database.
+      dump: `[ -f "${src}" ] || { echo "Not found: ${src}" >&2; exit 1; }
+if command -v sqlite3 >/dev/null 2>&1; then sqlite3 "${src}" ".backup '$TMP'"; else cp "${src}" "$TMP"; fi`
+    };
+  }
+  throw badRequest(`Backups are not supported for engine '${engine}'`);
+}
+
+/**
+ * Dumps to a temporary file, checks it, then renames it. Any failure stops before retention, so a broken dump
+ * never replaces or pushes out a good backup.
+ */
+export function buildBackupScript(req: CreateBackupRequest, ts: string, dir = BACKUP_DIR): { script: string; file: string; prefix: string } {
+  const { prefix, ext, dump } = backupPlan(req);
+  const file = `${dir}/${prefix}${ts}.${ext}`;
+  const keep = Math.floor(Number(req.retentionCount) || 0);
+  // 14 digits exactly: "mysql_shop_*" would also match "mysql_shop_eu_...".
+  const mine = `"${dir}/${prefix}"${'[0-9]'.repeat(14)}.${ext}`;
+  const script = `set -eo pipefail
+mkdir -p "${dir}"
+OUT="${file}"
+TMP="$OUT.partial"
+trap 'rm -f "$TMP"' EXIT
+${dump}
+[ -s "$TMP" ] || { echo "The backup is empty" >&2; exit 1; }
+${ext.endsWith('gz') ? 'gzip -t "$TMP"\n' : ''}mv "$TMP" "$OUT"
+${keep > 0 ? `{ ls -1t ${mine} 2>/dev/null | tail -n +${keep + 1} | xargs -r rm -f; } || true\n` : ''}`;
+  return { script, file, prefix };
+}
 
 export async function executeBackup(
   target: ServerCredentials,
@@ -111,63 +181,9 @@ export async function executeBackup(
 ): Promise<BackupRunResult> {
   const start = Date.now();
   const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14); // YYYYMMDDHHMMSS
-  const outDir = '/var/backups/7server';
+  const { script, file: expectedFile, prefix } = buildBackupScript(req, ts);
 
-  let script = `mkdir -p ${outDir}\n`;
-  let expectedFile = '';
-
-  if (req.type === 'database') {
-    const engine = req.engine || 'mysql';
-    const db = req.database ? sanitizeArg(req.database) : '';
-
-    if (engine === 'mysql') {
-      const fn = db ? `mysql_${db}_${ts}.sql.gz` : `mysql_all_${ts}.sql.gz`;
-      expectedFile = `${outDir}/${fn}`;
-      const dumpTarget = db ? `--databases ${db}` : '--all-databases';
-      script += `mysqldump --single-transaction --quick ${dumpTarget} 2>/dev/null | gzip > "${expectedFile}"`;
-    } else if (engine === 'postgres') {
-      const pgDb = db || 'postgres';
-      const fn = `pg_${pgDb}_${ts}.sql.gz`;
-      expectedFile = `${outDir}/${fn}`;
-      script += `pg_dump -U postgres "${pgDb}" 2>/dev/null | gzip > "${expectedFile}"`;
-    } else if (engine === 'mongodb') {
-      const mDb = db || 'admin';
-      const fn = `mongo_${mDb}_${ts}.archive.gz`;
-      expectedFile = `${outDir}/${fn}`;
-      script += `mongodump --db "${mDb}" --archive="${expectedFile}" --gzip 2>/dev/null`;
-    } else if (engine === 'redis') {
-      const fn = `redis_${ts}.rdb`;
-      expectedFile = `${outDir}/${fn}`;
-      script += `redis-cli bgsave && sleep 1 && cp /var/lib/redis/dump.rdb "${expectedFile}" 2>/dev/null`;
-    } else if (engine === 'sqlite') {
-      const src = req.sourcePath ? sanitizeArg(req.sourcePath) : '/var/www/database.sqlite';
-      const fn = `sqlite_${path.basename(src)}_${ts}.sqlite`;
-      expectedFile = `${outDir}/${fn}`;
-      script += `sqlite3 "${src}" ".backup '${expectedFile}'" 2>/dev/null || cp "${src}" "${expectedFile}"`;
-    }
-  } else {
-    // Files / Web App Directory
-    const src = req.sourcePath ? sanitizeArg(req.sourcePath) : '/var/www';
-    const base = path.basename(src) || 'files';
-    const parent = path.dirname(src);
-    const fn = `files_${base}_${ts}.tar.gz`;
-    expectedFile = `${outDir}/${fn}`;
-
-    const excludes = (req.excludePatterns || ['node_modules', '.git', '*.cache'])
-      .map((e) => `--exclude='${sanitizeArg(e)}'`)
-      .join(' ');
-
-    script += `tar ${excludes} -czf "${expectedFile}" -C "${parent}" "${base}" 2>/dev/null`;
-  }
-
-  // Retention cleanup if specified
-  if (req.retentionCount && req.retentionCount > 0) {
-    const prefix = req.type === 'database' ? `${outDir}/${req.engine || 'mysql'}_*` : `${outDir}/files_*`;
-    script += `\nls -t ${prefix} 2>/dev/null | tail -n +${req.retentionCount + 1} | xargs -r rm -f\n`;
-  }
-
-  const res = await executeCommand(target, script);
-  const durationMs = Date.now() - start;
+  const res = await executeCommand(target, `bash -c ${sq(script)}`, BACKUP_TIMEOUT_MS);
 
   // Verify file was created and get size
   let item: BackupItem | undefined = undefined;
@@ -195,7 +211,7 @@ export async function executeBackup(
   if (req.destinationId && res.code === 0 && item && item.sizeBytes > 0) {
     try {
       const up = await uploadArchive(req.destinationId, target, item.filepath);
-      const pruned = req.retentionCount ? await pruneArchives(req.destinationId, target.name, archiveKindPrefix(item.filename), req.retentionCount) : 0;
+      const pruned = req.retentionCount ? await pruneArchives(req.destinationId, target.name, prefix, req.retentionCount) : 0;
       s3 = { ...up, pruned };
     } catch (e: any) {
       s3 = { error: e.message || String(e) };
@@ -219,13 +235,15 @@ export async function restoreBackup(
 ): Promise<BackupRestoreResult> {
   const start = Date.now();
   const file = sanitizeArg(req.filepath);
+  const isPg = classifyArchive(path.basename(file)).engine === 'postgres';
 
-  let script = `test -f "${file}" || { echo "File not found: ${file}" >&2; exit 1; }\n`;
+  let script = `set -o pipefail
+test -f "${file}" || { echo "File not found: ${file}" >&2; exit 1; }\n`;
 
   if (req.type === 'database') {
     const db = req.targetDatabase ? sanitizeArg(req.targetDatabase) : '';
     if (file.endsWith('.sql.gz')) {
-      if (file.includes('pg_')) {
+      if (isPg) {
         const pgDb = db || 'postgres';
         script += `gunzip < "${file}" | psql -U postgres "${pgDb}"`;
       } else {
@@ -233,7 +251,7 @@ export async function restoreBackup(
         script += `gunzip < "${file}" | mysql ${mysqlTarget}`;
       }
     } else if (file.endsWith('.sql')) {
-      if (file.includes('pg_')) {
+      if (isPg) {
         const pgDb = db || 'postgres';
         script += `psql -U postgres "${pgDb}" < "${file}"`;
       } else {
@@ -255,7 +273,7 @@ export async function restoreBackup(
     script += `mkdir -p "${dest}" && tar -xzf "${file}" -C "${dest}"`;
   }
 
-  const res = await executeCommand(target, script);
+  const res = await executeCommand(target, `bash -c ${sq(script)}`, BACKUP_TIMEOUT_MS);
   const durationMs = Date.now() - start;
 
   return {
@@ -276,7 +294,7 @@ export async function deleteBackupFile(target: ServerCredentials, filepath: stri
   }
 
   const lower = clean.toLowerCase();
-  const validExts = ['.sql', '.sql.gz', '.tar.gz', '.tgz', '.zip', '.dump', '.rdb', '.sqlite'];
+  const validExts = ['.sql', '.sql.gz', '.tar.gz', '.archive.gz', '.tgz', '.zip', '.dump', '.rdb', '.sqlite'];
   const hasValidExt = validExts.some((ext) => lower.endsWith(ext));
 
   if (!hasValidExt) {

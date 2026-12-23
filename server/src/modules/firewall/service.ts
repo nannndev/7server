@@ -1,79 +1,128 @@
+import { isIP } from 'node:net';
 import { ServerCredentials } from '../servers/types.js';
 import { executeCommand } from '../../infra/ssh.js';
+import { sq } from '../../databases/shell.js';
+import { badRequest } from '../../http/errors.js';
 import { FirewallRule, FirewallStatus, RulePreview } from './types.js';
+
+type RuleAction = 'allow' | 'deny';
+type Proto = 'tcp' | 'udp' | 'any';
+
+/** True when the "To" column of a rule covers `port` over TCP: "22/tcp", "2200:2300/tcp", "80,443/tcp", "OpenSSH", "Anywhere". */
+export function ruleCoversPort(to: string, port: number): boolean {
+  const spec = to.replace(/\(v6\)/gi, '').replace(/\s+on\s+\S+/i, '').trim();
+  if (/^anywhere$/i.test(spec)) return true;
+  if (/^openssh$/i.test(spec)) return port === 22; // the profile is always 22, whatever sshd listens on
+  // An address can precede the port: "10.0.0.5 22/tcp".
+  const m = (spec.split(/\s+/).pop() || '').match(/^([\d:,]+)(?:\/(tcp|udp))?$/i);
+  if (!m || m[2]?.toLowerCase() === 'udp') return false;
+  return m[1].split(',').some((part) => {
+    const [from, end = from] = part.split(':').map(Number);
+    return port >= from && port <= end;
+  });
+}
+
+const letsIn = (r: Pick<FirewallRule, 'action'>) => /^(ALLOW|LIMIT)/i.test(r.action);
+
+/** Rules 7Server's own SSH connection depends on. IPv4 and IPv6 rules are separate: a v6 rule doesn't let IPv4 in. */
+export function sshRules(rules: FirewallRule[], server: Pick<ServerCredentials, 'host' | 'port'>): FirewallRule[] {
+  const v6 = isIP(server.host) === 6;
+  return rules.filter((r) => letsIn(r) && !!r.isV6 === v6 && ruleCoversPort(r.to, server.port || 22));
+}
+
+/** Parses `ufw status numbered`, e.g. "[ 1] 22/tcp      ALLOW IN    Anywhere       # comment". */
+export function parseUfwRules(raw: string, sshPort: number): FirewallRule[] {
+  const rules: FirewallRule[] = [];
+  for (const line of raw.split('\n')) {
+    const m = line.match(/^\s*\[\s*(\d+)\]\s+(.*?)\s+((?:ALLOW|DENY|REJECT|LIMIT)(?: (?:IN|FWD))?)\s+(.*?)(?:\s+#\s*(.*))?$/i);
+    if (!m) continue;
+    const to = m[2].trim();
+    const from = m[4].trim();
+    rules.push({
+      number: parseInt(m[1], 10),
+      to,
+      action: m[3].trim().toUpperCase(),
+      from,
+      comment: m[5]?.trim(),
+      isV6: to.includes('(v6)') || from.includes('(v6)'),
+      isSsh: ruleCoversPort(to, sshPort)
+    });
+  }
+  return rules;
+}
+
+/** Runs a ufw command as root with the saved sudo password. Throws when it fails, so an error is never shown as success. */
+async function ufw(server: ServerCredentials, script: string): Promise<string> {
+  const pass = server.sudoPassword || (server.authType === 'password' ? server.password : undefined);
+  // PATH: /usr/sbin is missing from it for non-root SSH users. LC_ALL: the output is parsed.
+  const body = sq(`export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin"; ${script}`);
+  const cmd = `PATH="$PATH:/usr/sbin:/sbin"
+command -v ufw >/dev/null 2>&1 || { echo UFW_NOT_INSTALLED; exit 0; }
+if [ "$(id -u)" -eq 0 ]; then sh -c ${body}; else sudo ${pass ? "-k -S -p ''" : '-n'} sh -c ${body}; fi`;
+  const r = await executeCommand(server, cmd, 25000, pass ? { stdin: `${pass}\n` } : {});
+  if (r.code !== 0) {
+    const msg = `${r.stderr}\n${r.stdout}`.trim();
+    if (/password is required|terminal is required|incorrect password|try again/i.test(msg)) {
+      throw badRequest('Could not run ufw: sudo needs a password. Save it in Edit server → Sudo password.');
+    }
+    throw badRequest(msg || `ufw failed (exit ${r.code})`);
+  }
+  return r.stdout;
+}
+
+const assertInstalled = (out: string) => {
+  if (out.includes('UFW_NOT_INSTALLED')) throw badRequest('UFW is not installed on this server');
+  return out;
+};
 
 export async function getFirewallStatus(server: ServerCredentials): Promise<FirewallStatus> {
   const sshPort = server.port || 22;
-  const cmd = `if command -v ufw >/dev/null 2>&1; then sudo ufw status numbered; else echo "UFW_NOT_INSTALLED"; fi`;
-  const result = await executeCommand(server, cmd);
-  const raw = result.stdout || '';
-
-  if (raw.includes('UFW_NOT_INSTALLED')) {
-    return {
-      active: false,
-      raw: 'UFW tidak terpasang di server ini',
-      defaultIncoming: 'allow',
-      defaultOutgoing: 'allow',
-      rules: [],
-      sshPort,
-      sshProtected: false
-    };
-  }
-
-  const active = raw.toLowerCase().includes('status: active');
-  const rules: FirewallRule[] = [];
-  let sshProtected = false;
-
-  // Parse lines like: [ 1] 22/tcp                     ALLOW IN    Anywhere
-  const lines = raw.split('\n');
-  for (const line of lines) {
-    const match = line.match(/^\s*\[\s*(\d+)\]\s+(.*?)\s+(ALLOW IN|DENY IN|REJECT IN|LIMIT IN|ALLOW|DENY|REJECT|LIMIT)\s+(.*?)(?:\s+#\s*(.*))?$/i);
-    if (match) {
-      const num = parseInt(match[1], 10);
-      const to = match[2].trim();
-      const action = match[3].trim().toUpperCase();
-      const from = match[4].trim();
-      const comment = match[5]?.trim();
-      const isV6 = to.includes('(v6)') || from.includes('(v6)');
-
-      // Check if this rule protects active SSH port
-      if ((to.startsWith(String(sshPort)) || to.startsWith('22/')) && action.includes('ALLOW')) {
-        sshProtected = true;
-      }
-
-      rules.push({
-        number: num,
-        to,
-        action,
-        from,
-        comment,
-        isV6
-      });
-    }
-  }
-
+  const raw = await ufw(server, 'ufw status numbered');
+  const installed = !raw.includes('UFW_NOT_INSTALLED');
+  const enabled = /status: active/i.test(raw);
+  if (installed && !enabled && !/status: inactive/i.test(raw)) throw badRequest(`Could not read the UFW status: ${raw.trim() || 'no output'}`);
+  const rules = parseUfwRules(raw, sshPort);
   return {
-    active,
-    raw,
+    installed,
+    enabled,
     defaultIncoming: 'deny (default)',
     defaultOutgoing: 'allow (default)',
     rules,
     sshPort,
-    sshProtected
+    // ufw lists no rules while it is off; turning it on through 7Server adds the SSH rule first.
+    sshSafe: !enabled || sshRules(rules, server).length > 0
   };
+}
+
+/** Everything here ends up in a root shell command, so only known-good values pass. */
+export function buildRuleCommand(action: unknown, port: unknown, proto: unknown = 'tcp', fromIp?: unknown, comment?: unknown): string {
+  if (action !== 'allow' && action !== 'deny') throw badRequest('Action must be allow or deny');
+  const p = Number(port);
+  if (!Number.isInteger(p) || p < 1 || p > 65535) throw badRequest('Port must be a number from 1 to 65535');
+  if (proto !== 'tcp' && proto !== 'udp' && proto !== 'any') throw badRequest('Protocol must be tcp, udp or any');
+  const from = String(fromIp ?? '').trim();
+  if (from) {
+    const [ip, mask, extra] = from.split('/');
+    const v = isIP(ip);
+    if (!v || extra !== undefined || (mask !== undefined && !(/^\d{1,3}$/.test(mask) && Number(mask) <= (v === 6 ? 128 : 32)))) {
+      throw badRequest('Source must be an IP address or CIDR range');
+    }
+  }
+  const note = String(comment ?? '').replace(/['\r\n]/g, '').trim().slice(0, 200); // ufw rejects single quotes in comments
+  const rule = from ? `proto ${proto} from ${from} to any port ${p}` : `${p}${proto === 'any' ? '' : `/${proto}`}`;
+  return `ufw ${action} ${rule}${note ? ` comment ${sq(note)}` : ''}`;
 }
 
 export function previewRuleChange(
   server: ServerCredentials,
-  action: 'allow' | 'deny' | 'delete',
-  port?: number,
-  proto: 'tcp' | 'udp' | 'any' = 'tcp',
+  action: RuleAction | 'delete',
+  port?: number | string,
+  proto: Proto = 'tcp',
   fromIp?: string
 ): RulePreview {
   const activeSshPort = server.port || 22;
-
-  // Safeguard 1: Blocking or denying the active SSH port
-  if (port === activeSshPort && action === 'deny') {
+  // Number(): the port may arrive as a string.
+  if (action === 'deny' && Number(port) === activeSshPort) {
     return {
       allowed: false,
       reason: `Pengaman 7Server: Tidak dapat memblokir port SSH aktif (${activeSshPort}) karena akan memutus akses dashboard ke server ini!`,
@@ -82,93 +131,62 @@ export function previewRuleChange(
       willBlockSsh: true
     };
   }
-
-  let command = '';
-  const protoSuffix = proto === 'any' ? '' : `/${proto}`;
-
-  if (action === 'delete') {
-    command = `sudo ufw delete <rule-number>`;
-  } else if (fromIp && fromIp.trim()) {
-    command = `sudo ufw ${action} proto ${proto === 'any' ? 'any' : proto} from ${fromIp.trim()} to any port ${port}`;
-  } else {
-    command = `sudo ufw ${action} ${port}${protoSuffix}`;
-  }
-
-  return {
-    allowed: true,
-    command,
-    activeSshPort,
-    willBlockSsh: false
-  };
+  const command = action === 'delete' ? 'ufw delete <rule-number>' : buildRuleCommand(action, port, proto, fromIp);
+  return { allowed: true, command: `sudo ${command}`, activeSshPort, willBlockSsh: false };
 }
 
 export async function addFirewallRule(
   server: ServerCredentials,
-  action: 'allow' | 'deny',
-  port: number,
-  proto: 'tcp' | 'udp' | 'any' = 'tcp',
+  action: RuleAction,
+  port: number | string,
+  proto: Proto = 'tcp',
   fromIp?: string,
   comment?: string
-): Promise<{ success: boolean; output: string }> {
+): Promise<FirewallStatus> {
   const preview = previewRuleChange(server, action, port, proto, fromIp);
-  if (!preview.allowed) {
-    throw new Error(preview.reason);
-  }
-
-  const commentSuffix = comment ? ` comment "${comment.replace(/"/g, '')}"` : '';
-  const protoSuffix = proto === 'any' ? '' : `/${proto}`;
-  let cmd = '';
-
-  if (fromIp && fromIp.trim()) {
-    cmd = `sudo ufw ${action} proto ${proto === 'any' ? 'any' : proto} from ${fromIp.trim()} to any port ${port}${commentSuffix}`;
-  } else {
-    cmd = `sudo ufw ${action} ${port}${protoSuffix}${commentSuffix}`;
-  }
-
-  const res = await executeCommand(server, cmd);
-  return { success: true, output: res.stdout || res.stderr };
+  if (!preview.allowed) throw badRequest(preview.reason!);
+  assertInstalled(await ufw(server, buildRuleCommand(action, port, proto, fromIp, comment)));
+  return getFirewallStatus(server);
 }
 
-export async function deleteFirewallRule(
-  server: ServerCredentials,
-  ruleNumber: number
-): Promise<{ success: boolean; output: string }> {
-  // Check if deleting this rule deletes the only SSH rule
+export async function deleteFirewallRule(server: ServerCredentials, ruleNumber: number): Promise<FirewallStatus> {
   const status = await getFirewallStatus(server);
-  const targetRule = status.rules.find((r) => r.number === ruleNumber);
-  const activeSshPort = server.port || 22;
-
-  if (targetRule && (targetRule.to.startsWith(String(activeSshPort)) || targetRule.to.startsWith('22/'))) {
-    // Check if there are other allow rules for SSH
-    const otherSshRules = status.rules.filter((r) => r.number !== ruleNumber && (r.to.startsWith(String(activeSshPort)) || r.to.startsWith('22/')) && r.action.includes('ALLOW'));
-    if (otherSshRules.length === 0) {
-      throw new Error(`Pengaman 7Server: Tidak dapat menghapus aturan SSH #${ruleNumber}. Harus ada minimal 1 aturan ALLOW untuk port SSH (${activeSshPort}) sebelum menghapus aturan ini!`);
-    }
+  if (!status.rules.some((r) => r.number === ruleNumber)) throw badRequest(`Rule #${ruleNumber} does not exist`);
+  const ssh = sshRules(status.rules, server);
+  if (ssh.length === 1 && ssh[0].number === ruleNumber) {
+    throw badRequest(`Pengaman 7Server: Tidak dapat menghapus aturan SSH #${ruleNumber}. Harus ada minimal 1 aturan ALLOW untuk port SSH (${status.sshPort}) sebelum menghapus aturan ini!`);
   }
-
-  const cmd = `echo "y" | sudo ufw delete ${ruleNumber}`;
-  const res = await executeCommand(server, cmd);
-  return { success: true, output: res.stdout || res.stderr };
+  await ufw(server, `ufw --force delete ${ruleNumber}`);
+  return getFirewallStatus(server);
 }
 
-export async function toggleFirewallState(
-  server: ServerCredentials,
-  enable: boolean
-): Promise<{ success: boolean; output: string }> {
-  const activeSshPort = server.port || 22;
-
-  if (enable) {
-    // Safeguard: Ensure SSH is allowed before enabling UFW
-    const preCheck = await getFirewallStatus(server);
-    if (!preCheck.sshProtected) {
-      // Auto-allow SSH before enabling so connection is never severed!
-      await executeCommand(server, `sudo ufw allow ${activeSshPort}/tcp comment "7Server SSH access protection"`);
-    }
-    const res = await executeCommand(server, 'echo "y" | sudo ufw enable');
-    return { success: true, output: res.stdout || res.stderr };
-  } else {
-    const res = await executeCommand(server, 'sudo ufw disable');
-    return { success: true, output: res.stdout || res.stderr };
-  }
+/** Deny rules saved while UFW is off that would cut SSH once it is on. Input: `ufw show added`. */
+export function blockingSshRules(added: string, port: number): string[] {
+  return added.split('\n').map((l) => l.trim()).filter((l) => {
+    const m = l.match(/^ufw (?:deny|reject) (?:in )?(.*)$/i);
+    if (!m || /^out\b/i.test(m[1])) return false;
+    const rest = m[1].replace(/\s+comment\s+.*$/i, '');
+    if (/\bproto udp\b/i.test(rest)) return false;
+    if (/\bfrom (?!any\b)\S+/i.test(rest)) return false; // blocks one source, not everyone
+    const explicit = rest.match(/\bport (\S+)(?!.*\bport\b)/i);
+    if (explicit) return ruleCoversPort(explicit[1], port);
+    return /\bfrom any\b/i.test(rest) || ruleCoversPort(rest, port);
+  });
 }
 
+export async function toggleFirewallState(server: ServerCredentials, enable: boolean): Promise<FirewallStatus> {
+  if (!enable) {
+    assertInstalled(await ufw(server, 'ufw disable'));
+    return getFirewallStatus(server);
+  }
+  const port = server.port || 22;
+  const before = await getFirewallStatus(server);
+  if (!before.installed) throw badRequest('UFW is not installed on this server');
+  if (!before.enabled) {
+    const blocking = blockingSshRules(await ufw(server, 'ufw show added'), port);
+    if (blocking.length) throw badRequest(`Remove this rule first, it blocks SSH port ${port}: ${blocking[0]}`);
+  }
+  // && : UFW is only turned on once the SSH rule is in place.
+  await ufw(server, `ufw allow ${port}/tcp comment '7Server SSH access protection' && ufw --force enable`);
+  return getFirewallStatus(server);
+}

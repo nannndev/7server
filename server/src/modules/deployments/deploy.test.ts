@@ -293,3 +293,64 @@ console.log('nginx reload fallback ok');
   }
   console.log('deploy lifecycle ok');
 }
+
+// Point Domain: the file Nginx reads must hold real variables, not "\$host".
+{
+  const { buildPointDomainScript } = await import('./deploy.js');
+  const full = buildPointDomainScript({ appName: 'my-app', domain: 'app.example.com', port: 3000, enableSsl: false });
+  const heredoc = full.slice(full.indexOf('cat > "/etc/nginx'), full.indexOf('\nNGINX_EOF\n') + 11).replace(/cat > "[^"]+"/, 'cat');
+  const conf = execFileSync('bash', ['-c', heredoc], { encoding: 'utf8' });
+  assert.ok(!conf.includes('\\'), conf);
+  for (const l of ['Host $host;', 'X-Forwarded-Proto $scheme;', 'Upgrade $http_upgrade;']) assert.ok(conf.includes(l), l);
+}
+// Containers are matched by exact name or compose folder, never by part of a name.
+{
+  const { buildRemoveScript } = await import('./deploy.js');
+  const docker = buildDeployScript(parseDeploySpec({ ...base, appName: 'shop', engine: 'docker' }));
+  const filters = [...docker.matchAll(/name=\^\/7server-shop(.)/g)].map((m) => m[1]);
+  assert.ok(filters.length >= 3 && filters.every((c) => c === '$'), `prefix filter left: ${filters}`);
+
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vpshub-remove-'));
+  // Fake docker: "id|name|project|working_dir" rows, removals are logged.
+  fs.writeFileSync(path.join(tmp, 'rows'), [
+    'c1|7server-shop||', 'c2|7server-shop-admin||', 'c3|myshop||', 'c4|shop-web-1|shop|/var/www/shop',
+    'c5|x-web-1|7server-shop|/var/www/shop/deploy', 'c6|other-web-1|shop|/opt/shop', 'c7|y|7server-shop-admin|/var/www/shop-admin'
+  ].join('\n') + '\n');
+  fs.writeFileSync(path.join(tmp, 'docker'), `#!/bin/bash
+cd ${tmp}
+live() { while IFS='|' read -r i n p w; do grep -qx "$i" removed 2>/dev/null || echo "$i|$n|$p|$w"; done < rows; }
+case "$1" in
+  ps) f="\${@: -1}"; case "$f" in
+      label=*project=*) live | awk -F'|' -v p="\${f##*=}" '$3==p{print $1}' ;;
+      label=*) live | awk -F'|' '$3!=""{print $1}' ;;
+      *) echo "unexpected filter $f" >> bad ;; esac ;;
+  inspect) awk -F'|' -v i="$4" -v wd="$([[ "$3" == *working_dir* ]] && echo 1)" '$1==i{print wd?$4:$3}' rows ;;
+  rm) for t in "\${@:3}"; do awk -F'|' -v t="$t" '$1==t||$2==t{print $1}' rows >> removed; done ;;
+esac
+exit 0
+`, { mode: 0o755 });
+  const full = buildRemoveScript('shop');
+  const section = full.slice(full.indexOf('echo "==> Docker"'), full.indexOf('echo "==> Nginx"'));
+  execFileSync('bash', ['-c', `set -o pipefail\nDIR=/var/www/shop\n${section}`], { env: { ...process.env, PATH: `${tmp}:${process.env.PATH}` } });
+  assert.ok(!fs.existsSync(path.join(tmp, 'bad')), 'only label filters are used');
+  assert.deepEqual([...new Set(fs.readFileSync(path.join(tmp, 'removed'), 'utf8').trim().split('\n'))].sort(), ['c1', 'c4', 'c5']);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+// Webhook: only pushes to the watched branch deploy. The server doesn't exist, so an accepted event ends in 404 "Server not found".
+{
+  const { handleDeployWebhook } = await import('./runner.js');
+  const sid = '__test_webhook__';
+  const cfg = saveDeployConfig(sid, parseDeploySpec({ ...base, appName: 'hook-app' }), { autoDeploy: true });
+  const hook = (body: any, event?: string) => handleDeployWebhook(sid, 'hook-app', JSON.stringify(body), body, undefined, cfg.webhookSecret, event);
+  const push = { ref: 'refs/heads/main', after: 'a'.repeat(40) };
+  assert.equal(hook(push, 'push').payload.error, 'Server not found');
+  assert.equal(hook(push, 'Push Hook').payload.error, 'Server not found');
+  assert.equal(hook({}).payload.error, 'Server not found', 'manual call with the token still works');
+  for (const [body, event] of [
+    [{ zen: 'x' }, 'ping'], [{}, 'push'], [{ ...push, deleted: true }, 'push'], [{ ...push, after: '0'.repeat(40) }, 'Push Hook'],
+    [{ ...push, ref: 'refs/tags/v1' }, 'push'], [{ ...push, ref: 'refs/heads/dev' }, 'push'], [push, 'Tag Push Hook'], [push, 'pull_request']
+  ] as const) assert.equal(hook(body, event).payload.ignored, true, `${event} ${JSON.stringify(body)}`);
+  deleteDeployConfig(sid, 'hook-app');
+}
+console.log('deploy safety ok');

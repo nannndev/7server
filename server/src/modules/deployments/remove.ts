@@ -17,7 +17,7 @@ export function buildRemoveScript(rawName: unknown): string {
   return `set -o pipefail
 export PATH="$PATH:/usr/local/bin"
 DIR=${sq(dir)}
-[ -d "$DIR" ] || { echo "$DIR does not exist"; exit 1; }
+[ -d "$DIR" ] || echo "$DIR does not exist: cleaning up what is left"
 BACKUP="${backup}"
 mkdir -p "$BACKUP"
 
@@ -31,13 +31,24 @@ fi
 
 echo "==> Docker"
 if command -v docker >/dev/null 2>&1; then
-  find "$DIR" -maxdepth 2 \\( -name docker-compose.yml -o -name docker-compose.yaml -o -name compose.yml -o -name compose.yaml -o -name docker-compose.prod.yml -o -name docker-compose.production.yml \\) 2>/dev/null | while read -r f; do
-    for cn in $(grep -E '^[[:space:]]*container_name:' "$f" 2>/dev/null | awk '{gsub(/[\\x22\\x27]/, ""); print $NF}'); do
-      docker rm -f "$cn" >/dev/null 2>&1 || true
-    done
-    (cd "$(dirname "$f")" && docker compose down -v --remove-orphans) && echo "stopped compose stack $f"
+  # Compose labels every container with its project and folder. Matching on those, never on part of a name,
+  # keeps other apps' containers safe.
+  PROJECTS=${sq(site)}
+  for id in $(docker ps -aq --filter "label=com.docker.compose.project" 2>/dev/null); do
+    wd=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id" 2>/dev/null)
+    case "$wd" in "$DIR"|"$DIR"/*) ;; *) continue ;; esac
+    PROJECTS="$PROJECTS $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id" 2>/dev/null)"
+    docker rm -f "$id" >/dev/null 2>&1 && echo "removed compose container $id"
   done
-  docker ps -a --filter "name=${appName}" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter "label=com.docker.compose.project=${site}" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  for p in $(echo "$PROJECTS" | tr ' ' '\\n' | sort -u); do
+    # Another folder can use the same project name: its network stays while its containers exist.
+    [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$p")" ] || continue
+    docker network ls -q --filter "label=com.docker.compose.project=$p" | xargs -r docker network rm >/dev/null 2>&1 || true
+    for v in $(docker volume ls -q --filter "label=com.docker.compose.project=$p"); do
+      echo "kept volume $v (may hold data; delete it from the Docker tab)"
+    done
+  done
   docker rm -f ${sq(site)} >/dev/null 2>&1 && echo "removed container ${site}"
   docker rmi ${sq(site)} >/dev/null 2>&1 || true
 fi
@@ -180,6 +191,7 @@ echo "==> Files"
 [ -f "$DIR/.env" ] && cp "$DIR/.env" "$BACKUP/.env" && echo ".env backed up to $BACKUP"
 rm -rf -- "$DIR" && echo "deleted $DIR"
 rmdir "$BACKUP" 2>/dev/null || true
+[ -e "$DIR" ] && { echo "Could not delete $DIR"; exit 1; }
 echo "App ${appName} removed"
 `;
 }

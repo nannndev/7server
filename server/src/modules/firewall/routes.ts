@@ -18,21 +18,18 @@ firewallRoutes.get('/servers/:id/firewall', need('server.read'), withServer(asyn
 
 // Preview rule change with safeguards
 firewallRoutes.post('/servers/:id/firewall/preview', need('firewall.manage'), withServer(async (target, req) => {
-  const { action, port, proto, fromIp } = req.body || {};
-  return previewRuleChange(target, action, port, proto, fromIp);
+  const { action, port, protocol, fromIp } = req.body || {};
+  return previewRuleChange(target, action, port, protocol, fromIp);
 }));
 
 // Add firewall rule
-firewallRoutes.post('/servers/:id/firewall/rule', need('firewall.manage'), withServer(async (target, req) => {
-  const { action, port, proto, fromIp, comment } = req.body || {};
-  if (!action || !port) {
-    throw new Error('Action (allow/deny) and port number are required');
-  }
-  return await addFirewallRule(target, action, port, proto, fromIp, comment);
+firewallRoutes.post('/servers/:id/firewall/rules', need('firewall.manage'), withServer(async (target, req) => {
+  const { action, port, protocol, fromIp, comment } = req.body || {};
+  return await addFirewallRule(target, action, port, protocol, fromIp, comment);
 }));
 
 // Delete firewall rule
-firewallRoutes.delete('/servers/:id/firewall/rule/:num', need('firewall.manage'), withServer(async (target, req) => {
+firewallRoutes.delete('/servers/:id/firewall/rules/:num', need('firewall.manage'), withServer(async (target, req) => {
   const num = parseInt(req.params.num as string, 10);
   if (isNaN(num)) throw new Error('Rule number is invalid');
   return await deleteFirewallRule(target, num);

@@ -30,10 +30,14 @@ softwareRoutes.post(
 );
 
 /** Runs a script with sudo handling; streams SSE chunks when the client asks for it (?stream=1). */
-export async function runScript(t: ServerCredentials, req: Request, res: Response, script: string, timeoutMs?: number) {
+export async function runScript(t: ServerCredentials, req: Request, res: Response, script: string, timeoutMs?: number, onSuccess?: () => void) {
   const isStream = req.query.stream === '1' || req.headers.accept?.includes('text/event-stream');
   const sudoPassword = req.body?.sudoPassword ? String(req.body.sudoPassword) : undefined;
-  if (!isStream) return executeSoftwareScript(t, script, sudoPassword, undefined, timeoutMs);
+  if (!isStream) {
+    const r = await executeSoftwareScript(t, script, sudoPassword, undefined, timeoutMs);
+    if (r.ok) onSuccess?.();
+    return r;
+  }
 
   res.status(200).set({
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -51,7 +55,9 @@ export async function runScript(t: ServerCredentials, req: Request, res: Respons
     if (typeof (res as any).flush === 'function') (res as any).flush();
   };
   try {
-    send('done', await executeSoftwareScript(t, script, sudoPassword, (chunk) => send('chunk', { chunk }), timeoutMs, ac.signal));
+    const r = await executeSoftwareScript(t, script, sudoPassword, (chunk) => send('chunk', { chunk }), timeoutMs, ac.signal);
+    if (r.ok) onSuccess?.();
+    send('done', r);
   } catch (err: any) {
     if (!ac.signal.aborted) {
       send('error', { error: err.message || 'Execution failed' });
