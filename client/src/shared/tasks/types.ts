@@ -11,6 +11,8 @@ export interface BackgroundTask {
   startedAt: number;
   finishedAt?: number;
   durationSec: number;
+  /** The deploy job on the server; it doesn't stop with this page. */
+  jobId?: string;
   logs: string[];
   /** "@@STAGE <id>" markers seen in the output, in order (never trimmed) */
   stages?: string[];
@@ -26,5 +28,32 @@ export interface StartTaskParams {
   category: TaskCategory;
   initialLog?: string;
   metadata?: Record<string, any>;
+  startedAt?: number;
+}
+
+export interface StreamTaskParams {
+  id?: string;
+  serverId: string;
+  serverName?: string;
+  title: string;
+  category: TaskCategory;
+  url: string;
+  /** The URL starts a deploy job: it goes on when this page leaves, and is cancelled by its id. */
+  isJob?: boolean;
+  body?: any;
+  metadata?: Record<string, any>;
+  onDone?: (res: any) => void;
+  onError?: (err: any) => void;
+}
+
+/** A deploy on the server that this page may not have started. */
+export interface ServerJob {
+  jobId: string;
+  serverId: string;
+  serverName?: string;
+  title: string;
+  category: TaskCategory;
+  startedAt: number;
+  finished: boolean;
 }
 

@@ -1,7 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import type { BackgroundTask, StartTaskParams, TaskCategory } from './types';
+import type { BackgroundTask, ServerJob, StartTaskParams, StreamTaskParams } from './types';
 import { toast } from '@/shared/ui/toast';
-import { apiFetch } from '@/shared/api/client';
+import { API_BASE, apiFetch, unwrap } from '@/shared/api/client';
+import { readTaskStream } from './stream';
+
+/** Every followed job holds a connection, and browsers allow about six per site. The others follow when one ends. */
+const MAX_FOLLOWED = 2;
 
 interface TaskContextType {
   tasks: BackgroundTask[];
@@ -16,18 +20,9 @@ interface TaskContextType {
   selectedTaskId: string | null;
   setSelectedTaskId: (id: string | null) => void;
   viewTaskLogs: (id: string) => void;
-  runStreamTask: (params: {
-    id?: string;
-    serverId: string;
-    serverName?: string;
-    title: string;
-    category: TaskCategory;
-    url: string;
-    body?: any;
-    metadata?: Record<string, any>;
-    onDone?: (res: any) => void;
-    onError?: (err: any) => void;
-  }) => Promise<void>;
+  runStreamTask: (params: StreamTaskParams) => Promise<void>;
+  /** Shows deploys that run on the server and are not in the list yet. */
+  followJobs: (jobs: ServerJob[]) => void;
 }
 
 const TaskContext = createContext<TaskContextType | null>(null);
@@ -38,6 +33,13 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const activeCountRef = useRef(0);
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
+  // Deploys are jobs on the server: task id -> URL of its job, jobs already shown once, and tasks still being sent.
+  const jobUrlsRef = useRef<Map<string, string>>(new Map());
+  const seenJobsRef = useRef<Set<string>>(new Set());
+  const startingRef = useRef<Set<string>>(new Set());
+  /** Jobs whose id has not arrived yet -> cancel them as soon as it does. */
+  const cancelEarlyRef = useRef<Map<string, boolean>>(new Map());
+  const jobsLoadedRef = useRef(false);
 
   // Update elapsed seconds ticker for active tasks
   useEffect(() => {
@@ -59,12 +61,14 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
       );
     }, 1000);
 
+    // Deploys go on without this page; other tasks stop with it.
+    const stopsWithPage = tasks.some((t) => t.status === 'running' && !t.jobId);
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
-      e.returnValue = 'A server task or deployment is currently running. Reloading will interrupt progress.';
+      e.returnValue = 'A server task is currently running. Reloading will interrupt progress.';
       return e.returnValue;
     };
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    if (stopsWithPage) window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
       clearInterval(interval);
@@ -81,7 +85,7 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
       title: params.title,
       category: params.category,
       status: 'running',
-      startedAt: Date.now(),
+      startedAt: params.startedAt ?? Date.now(),
       durationSec: 0,
       logs: params.initialLog ? [params.initialLog] : [],
       metadata: params.metadata
@@ -130,7 +134,23 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
     );
   }, []);
 
+  // The job answers with a "cancelled" event, here and on every other page that follows it.
+  const cancelJob = useCallback((jobUrl: string) => {
+    apiFetch(`${jobUrl}/cancel`, { method: 'POST' })
+      .then((res) => unwrap(res, 'Failed to cancel'))
+      .catch((err) => toast.error(err.message));
+  }, []);
+
   const cancelTask = useCallback((id: string) => {
+    const jobUrl = jobUrlsRef.current.get(id);
+    if (jobUrl) {
+      cancelJob(jobUrl);
+      return;
+    }
+    if (cancelEarlyRef.current.has(id)) {
+      cancelEarlyRef.current.set(id, true);
+      return;
+    }
     const ac = controllersRef.current.get(id);
     if (ac) {
       ac.abort();
@@ -139,7 +159,7 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
       appendTaskLog(id, '\nCancelled by user');
       finishTask(id, { ok: false, error: 'Cancelled by user' });
     }
-  }, [appendTaskLog, finishTask]);
+  }, [appendTaskLog, finishTask, cancelJob]);
 
   const clearFinishedTasks = useCallback(() => {
     setTasks((prev) => prev.filter((t) => t.status === 'running'));
@@ -154,19 +174,70 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
     setIsDrawerOpen(true);
   }, []);
 
+  /** Reads a started task to its end and reports the result. */
+  const track = useCallback(
+    async (taskId: string, params: Pick<StreamTaskParams, 'serverId' | 'title' | 'onDone' | 'onError'>, source: { open?: () => Promise<Response>; jobId?: string }, signal: AbortSignal) => {
+      const jobUrl = (jobId: string) => `${API_BASE}/servers/${encodeURIComponent(params.serverId)}/deploys/${jobId}`;
+      const onJob = (jobId: string) => {
+        seenJobsRef.current.add(jobId);
+        jobUrlsRef.current.set(taskId, jobUrl(jobId));
+        setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, jobId } : t)));
+        const cancelNow = cancelEarlyRef.current.get(taskId);
+        cancelEarlyRef.current.delete(taskId);
+        if (cancelNow) cancelJob(jobUrl(jobId));
+      };
+      const aborted = (text: string, message: string, inLog = false) => {
+        if (!inLog) appendTaskLog(taskId, `\n${text}`);
+        finishTask(taskId, { ok: false, error: text });
+        toast.info(message);
+        const err: any = new Error(text);
+        err.name = 'AbortError';
+        err.cancelled = true;
+        params.onError?.(err);
+      };
+      if (source.jobId) onJob(source.jobId);
+      try {
+        const r = await readTaskStream({
+          ...source,
+          resume: (jobId, after) => apiFetch(`${jobUrl(jobId)}/log?after=${after}`, { signal }),
+          onChunk: (chunk) => appendTaskLog(taskId, chunk),
+          onJob,
+          signal
+        });
+        // The job's own log already says who cancelled it.
+        if (r.reason === 'cancelled') return aborted('Cancelled by user', `${params.title} cancelled`, true);
+        if (r.reason === 'skipped') return aborted(r.error!, `${params.title}: ${r.error}`);
+        if (r.error && r.exitCode === undefined) appendTaskLog(taskId, `\nError: ${r.error}`);
+        finishTask(taskId, { ok: r.ok, error: r.error });
+        if (r.ok) {
+          toast.success(`${params.title} completed successfully!`);
+          params.onDone?.({ ok: true, output: r.output, exitCode: 0 });
+          return;
+        }
+        // The caller asks for the sudo password instead, when there is one.
+        if (!r.sudoRequired || !params.onError) toast.error(`${params.title} failed: ${r.error || 'Check logs for details'}`);
+        const err: any = new Error(r.error || 'Task failed');
+        err.output = r.output;
+        err.sudoRequired = !!r.sudoRequired;
+        err.exitCode = r.exitCode ?? (r.sudoRequired ? 126 : 1);
+        params.onError?.(err);
+      } catch (err: any) {
+        if (signal.aborted || err?.name === 'AbortError') return aborted('Cancelled by user', `${params.title} cancelled`);
+        appendTaskLog(taskId, `\nFatal Exception: ${err.message || 'Execution error'}`);
+        finishTask(taskId, { ok: false, error: err.message });
+        toast.error(`${params.title} failed: ${err.message}`);
+        params.onError?.(err);
+      } finally {
+        controllersRef.current.delete(taskId);
+        jobUrlsRef.current.delete(taskId);
+        cancelEarlyRef.current.delete(taskId);
+      }
+    },
+    [appendTaskLog, finishTask, cancelJob]
+  );
+
   const runStreamTask = useCallback(
-    async (params: {
-      id?: string;
-      serverId: string;
-      serverName?: string;
-      title: string;
-      category: TaskCategory;
-      url: string;
-      body?: any;
-      metadata?: Record<string, any>;
-      onDone?: (res: any) => void;
-      onError?: (err: any) => void;
-    }) => {
+    async (params: StreamTaskParams) => {
       const taskId = startTask({
         id: params.id,
         serverId: params.serverId,
@@ -176,135 +247,52 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
         metadata: params.metadata,
         initialLog: `Starting: ${params.title}...`
       });
-
       const ac = new AbortController();
       controllersRef.current.set(taskId, ac);
-
-      try {
-        const response = await apiFetch(params.url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'text/event-stream'
-          },
-          body: params.body ? JSON.stringify(params.body) : undefined,
-          signal: ac.signal
-        });
-
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.error || `HTTP ${response.status}: Failed to execute task`);
+      startingRef.current.add(taskId);
+      if (params.isJob) cancelEarlyRef.current.set(taskId, false);
+      const open = async () => {
+        try {
+          return await apiFetch(params.url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream'
+            },
+            body: params.body ? JSON.stringify(params.body) : undefined,
+            signal: ac.signal
+          });
+        } finally {
+          // The "job" event is the first thing in the response; leave it a moment to arrive.
+          setTimeout(() => startingRef.current.delete(taskId), 2000);
         }
+      };
+      await track(taskId, params, { open }, ac.signal);
+    },
+    [startTask, track]
+  );
 
-        const reader = response.body?.getReader();
-        if (!reader) {
-          throw new Error('Streaming response body is unavailable');
+  const followJobs = useCallback(
+    (jobs: ServerJob[]) => {
+      // One of them may be the deploy this page is just starting, whose id has not arrived yet.
+      if (startingRef.current.size) return;
+      const first = !jobsLoadedRef.current;
+      jobsLoadedRef.current = true;
+      for (const job of jobs) {
+        if (seenJobsRef.current.has(job.jobId)) continue;
+        // Ended before this page was opened: that is what the deploy history is for.
+        if (first && job.finished) {
+          seenJobsRef.current.add(job.jobId);
+          continue;
         }
-
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
-        let lastOutput = '';
-        let taskOk = true;
-        let taskError: string | undefined;
-
-        let taskExitCode: number | undefined;
-        let taskSudoRequired = false;
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const parts = buffer.split('\n\n');
-          buffer = parts.pop() || '';
-
-          for (const part of parts) {
-            const line = part.trim();
-            if (!line.startsWith('data:')) continue;
-            try {
-              const payload = JSON.parse(line.slice(5).trim());
-              if (payload.type === 'chunk' && payload.chunk) {
-                appendTaskLog(taskId, payload.chunk);
-                lastOutput += payload.chunk;
-              } else if (payload.type === 'error') {
-                taskOk = false;
-                taskError = payload.error || 'Task failed';
-                appendTaskLog(taskId, `\nError: ${taskError}`);
-              } else if (payload.type === 'done') {
-                if (payload.output) {
-                  lastOutput = payload.output;
-                }
-                if (payload.exitCode !== undefined) taskExitCode = payload.exitCode;
-                else if (payload.code !== undefined) taskExitCode = payload.code;
-
-                if (payload.sudoRequired) taskSudoRequired = true;
-
-                if (payload.ok === false) {
-                  taskOk = false;
-                  const isSudo =
-                    taskSudoRequired ||
-                    taskExitCode === 126 ||
-                    /sudo:.*(password|terminal|askpass)/i.test(lastOutput || '') ||
-                    /a terminal is required/i.test(lastOutput || '') ||
-                    /a password is required/i.test(lastOutput || '');
-
-                  if (isSudo) {
-                    taskSudoRequired = true;
-                    taskError = 'Sudo authentication required';
-                  } else {
-                    taskError = payload.error || `Exit code ${taskExitCode ?? 1}`;
-                  }
-                }
-              }
-            } catch {
-              // Plain text fallback
-              appendTaskLog(taskId, line);
-            }
-          }
-        }
-
-        const isSudoFinal =
-          taskSudoRequired ||
-          taskExitCode === 126 ||
-          /sudo:.*(password|terminal|askpass)/i.test(lastOutput || '') ||
-          /a terminal is required/i.test(lastOutput || '') ||
-          /a password is required/i.test(lastOutput || '');
-
-        finishTask(taskId, { ok: taskOk, error: taskError });
-
-        if (taskOk) {
-          toast.success(`${params.title} completed successfully!`);
-          params.onDone?.({ ok: true, output: lastOutput, exitCode: 0 });
-        } else {
-          if (!isSudoFinal) {
-            toast.error(`${params.title} failed: ${taskError || 'Check logs for details'}`);
-          }
-          const errWithDetails: any = new Error(taskError || 'Task failed');
-          errWithDetails.output = lastOutput;
-          errWithDetails.sudoRequired = isSudoFinal;
-          errWithDetails.exitCode = taskExitCode ?? (isSudoFinal ? 126 : 1);
-          params.onError?.(errWithDetails);
-        }
-      } catch (err: any) {
-        if (ac.signal.aborted || err?.name === 'AbortError') {
-          appendTaskLog(taskId, '\nCancelled by user');
-          finishTask(taskId, { ok: false, error: 'Cancelled by user' });
-          toast.info(`${params.title} cancelled`);
-          const cancelErr: any = new Error('Cancelled by user');
-          cancelErr.name = 'AbortError';
-          cancelErr.cancelled = true;
-          params.onError?.(cancelErr);
-        } else {
-          appendTaskLog(taskId, `\nFatal Exception: ${err.message || 'Execution error'}`);
-          finishTask(taskId, { ok: false, error: err.message });
-          toast.error(`${params.title} failed: ${err.message}`);
-          params.onError?.(err);
-        }
-      } finally {
-        controllersRef.current.delete(taskId);
+        if (jobUrlsRef.current.size >= MAX_FOLLOWED) continue;
+        const taskId = startTask({ ...job, id: `job_${job.jobId}` });
+        const ac = new AbortController();
+        controllersRef.current.set(taskId, ac);
+        track(taskId, job, { jobId: job.jobId }, ac.signal);
       }
     },
-    [startTask, appendTaskLog, finishTask]
+    [startTask, track]
   );
 
   const activeTasks = tasks.filter((t) => t.status === 'running');
@@ -324,7 +312,8 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
         selectedTaskId,
         setSelectedTaskId,
         viewTaskLogs,
-        runStreamTask
+        runStreamTask,
+        followJobs
       }}
     >
       {children}

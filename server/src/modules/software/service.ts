@@ -350,7 +350,8 @@ export async function executeSoftwareScript(
           hasSudoPass ? { stdin: `${sudoPass}\n` } : {}
         );
   } catch (err: any) {
-    if (signal?.aborted || err?.name === 'AbortError') {
+    // Closing the SSH connection does not stop the script on the server.
+    if (signal?.aborted || err?.name === 'AbortError' || err?.name === 'TimeoutError') {
       const killScript = stopScript(remoteFile); // best effort
       const killCmd = hasSudoPass
         ? `sudo -S -p '' bash -c '${killScript}' 2>/dev/null || bash -c '${killScript}'`
@@ -363,7 +364,11 @@ export async function executeSoftwareScript(
   const combined = `${r.stdout || ''}${r.stderr ? `\n${r.stderr}` : ''}`;
   const isSudoRequired = combined.includes('__7SERVER_SUDO_REQUIRED__');
   const match = combined.match(/__7SERVER_EXIT_CODE:(\d+)/);
-  const exitCode = match ? parseInt(match[1], 10) : (isSudoRequired ? 126 : r.code ?? 0);
+  // The wrapper always ends with its exit code. Without it the connection broke, and SSH then reports no exit code at all.
+  if (!match && !isSudoRequired) {
+    throw new Error('The SSH connection was lost before the script finished. It may still be running on the server.');
+  }
+  const exitCode = match ? parseInt(match[1], 10) : 126;
   const cleanOutput = combined
     .replace('__7SERVER_SUDO_REQUIRED__', '')
     .replace(/__7SERVER_EXIT_CODE:\d+\s*$/, '')

@@ -9,7 +9,7 @@
 
 ## Overview
 
-Deploys are started from the **Apps** tab of a server (**Deploy New App**) and run through a 3-step wizard: **Select Repository → Configure & Build → Live Deployment**. The deploy runs as a background task, so you can leave the page and come back to the live log.
+Deploys are started from the **Apps** tab of a server (**Deploy New App**) and run through a 3-step wizard: **Select Repository → Configure & Build → Live Deployment**. The deploy runs on 7Server itself, not in your browser: you can reload, close the tab, or lose the connection, and it goes on. Deploys that are running appear in **Background Tasks** with their live log and a cancel button, also when they were started by a push, another user, or another device. When 7Server itself restarts, a running deploy is marked as failed in the history. A deploy that takes longer than 30 minutes is stopped on the server.
 
 ```mermaid
 flowchart LR

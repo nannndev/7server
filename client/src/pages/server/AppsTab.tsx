@@ -636,6 +636,7 @@ export default function AppsTab() {
                                 title: `Redeploy ${app.name}`,
                                 category: 'git',
                                 url: `/api/servers/${server.id}/webapps/${encodeURIComponent(app.name)}/redeploy?stream=1`,
+                                isJob: true,
                                 body: {},
                                 onDone: () => loadWebAppsData(true)
                               });
@@ -777,6 +778,7 @@ export default function AppsTab() {
               title: `Rollback ${target} → ${rec.commit!.slice(0, 7)}`,
               category: 'git',
               url: `/api/servers/${server.id}/webapps/${encodeURIComponent(target)}/redeploy?stream=1`,
+              isJob: true,
               body: { historyId: rec.id, ...options },
               onDone: () => loadWebAppsData(true)
             });
