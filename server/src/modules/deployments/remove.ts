@@ -1,6 +1,7 @@
 import { badRequest } from '../../http/errors.js';
 import { sq } from '../../databases/shell.js';
 import { str } from './types.js';
+import { parkedContainer, snapshotDir } from './rollback.js';
 
 /**
  * Removes an app and everything a deploy set up for it: PM2 processes running from its folder, its Docker
@@ -50,6 +51,7 @@ if command -v docker >/dev/null 2>&1; then
     done
   done
   docker rm -f ${sq(site)} >/dev/null 2>&1 && echo "removed container ${site}"
+  docker rm -f ${sq(parkedContainer(appName))} >/dev/null 2>&1 || true
   docker rmi ${sq(site)} >/dev/null 2>&1 || true
 fi
 
@@ -190,6 +192,7 @@ fi
 echo "==> Files"
 [ -f "$DIR/.env" ] && cp "$DIR/.env" "$BACKUP/.env" && echo ".env backed up to $BACKUP"
 rm -rf -- "$DIR" && echo "deleted $DIR"
+rm -rf -- ${sq(snapshotDir(appName))}
 rmdir "$BACKUP" 2>/dev/null || true
 [ -e "$DIR" ] && { echo "Could not delete $DIR"; exit 1; }
 echo "App ${appName} removed"

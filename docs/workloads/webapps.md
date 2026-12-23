@@ -133,6 +133,8 @@ Details that keep small servers and odd repos working:
 
 ### When it finishes
 
+**Redeploys keep the live version safe.** Before a redeploy changes anything, 7Server saves the current commit, build output, `.env` files, process or containers, and Nginx site. If the install or build fails, the running app is not stopped. If the new version fails to start or fails its health check, the previous version is started again. The copy is removed afterwards. It needs free disk space for the build output plus 1 GB; without it the log shows a warning. Database migrations run by a deploy are not undone.
+
 A successful deploy shows **Visit App**. A failed one stops at the stage that broke, keeps the full log, and offers **Retry Deploy**, **Back to Configuration** and **Fix with AI Copilot**.
 
 <img class="only-light" src="/screenshots/deploy-success-light.png" alt="Deployment successful with all stages done">

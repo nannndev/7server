@@ -1,0 +1,246 @@
+// Runs the real deploy script against a temporary folder, a local git repo and fake pm2/docker/nginx/curl commands.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { buildDeployScript, parseDeploySpec } from './deploy.js';
+
+if (process.platform !== 'linux') {
+  console.log('rollback skipped (needs Linux)');
+  process.exit(0);
+}
+
+const PORT = 39471;
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vpshub-rollback-'));
+const at = (...p: string[]) => path.join(tmp, ...p);
+const read = (...p: string[]) => fs.readFileSync(at(...p), 'utf8');
+for (const d of ['www', 'nginx/sites-available', 'nginx/sites-enabled', 'bin', 'repo']) fs.mkdirSync(at(d), { recursive: true });
+const bin = (name: string, body: string) => fs.writeFileSync(at('bin', name), body, { mode: 0o755 });
+
+// Never reach the real machine: everything that touches the system is replaced.
+for (const c of ['certbot', 'cloudflared', 'systemctl', 'ufw', 'nginx', 'swapon', 'dmesg', 'ss', 'nsenter', 'sudo', 'chown']) bin(c, '#!/bin/bash\nexit 0\n');
+bin('free', '#!/bin/bash\necho "Mem: 8000 1 1 1 1 8000"; echo "Swap: 2000 0 2000"\n');
+bin('sleep', '#!/bin/bash\n[ "$1" -ge 30 ] && exec /bin/sleep "$1"\nexit 0\n');
+// The app answers when what is running was built from a commit whose app.txt is not "broken".
+bin('curl', `#!/usr/bin/env node
+const fs = require('fs'); const s = JSON.parse(fs.readFileSync('${at('state.json')}'));
+const up = [...Object.values(s.pm2), ...Object.values(s.containers)].some((x) => x.running && x.version !== 'broken');
+process.stdout.write(up ? '200' : '000');
+`);
+bin('pm2', `#!/usr/bin/env node
+const fs = require('fs'); const F = '${at('state.json')}'; const s = JSON.parse(fs.readFileSync(F)); const a = process.argv.slice(2);
+const opt = (k) => a[a.indexOf(k) + 1];
+if (a[0] !== 'jlist') s.log.push('pm2 ' + a.slice(0, 2).join(' '));
+if (a[0] === 'jlist') { console.log('[PM2] Spawning daemon'); console.log(JSON.stringify(Object.entries(s.pm2).map(([name, p]) => ({ name, pm2_env: { pm_cwd: p.cwd, pm_exec_path: p.script, exec_interpreter: 'bash', status: 'online', args: [] } })))); }
+if (a[0] === 'delete') delete s.pm2[a[1]];
+if (a[0] === 'start') { const cwd = opt('--cwd'); s.pm2[opt('--name')] = { cwd, script: require('path').resolve(cwd, a[1]), running: true, version: fs.readFileSync(cwd + '/dist/app.txt', 'utf8').trim() }; }
+fs.writeFileSync(F, JSON.stringify(s));
+`);
+bin('docker', `#!/usr/bin/env node
+const fs = require('fs'); const F = '${at('state.json')}'; const s = JSON.parse(fs.readFileSync(F)); const a = process.argv.slice(2);
+const save = () => fs.writeFileSync(F, JSON.stringify(s)); const fail = (m) => { save(); console.error(m); process.exit(1); };
+const C = s.containers; const src = () => fs.readFileSync('app.txt', 'utf8').trim();
+const build = (tag) => { const v = src(); if (v === 'nobuild') fail('build failed'); s.images[tag] = 'sha-' + v; };
+const run = (name, tag, labels) => { C[name] = { image: s.images[tag], tag, version: s.images[tag].slice(4), running: s.images[tag] !== 'sha-broken', labels }; };
+if (!['inspect', 'ps', 'image', 'container', 'logs'].includes(a[0])) s.log.push('docker ' + a.join(' '));
+if (a[0] === 'container' || a[0] === 'inspect') {
+  const c = C[a.at(-1)]; if (!c) fail('No such container');
+  const f = a.includes('-f') ? a[a.indexOf('-f') + 1] : '';
+  if (f === '{{.Image}}') console.log(c.image);
+  else if (f.includes('working_dir')) console.log([...['project', 'project.working_dir', 'service', 'project.config_files', 'project.environment_file'].map((k) => c.labels?.[k] || ''), c.image, c.tag].join('|'));
+  else if (f.includes('State.Status}}|')) console.log((c.running ? 'running|0' : 'exited|1') + '|0|false');
+} else if (a[0] === 'ps') {
+  const f = a.includes('--filter') ? a[a.indexOf('--filter') + 1] : '';
+  for (const [n, c] of Object.entries(C)) {
+    if (!a.includes('-a') && !a.includes('-aq') && !c.running) continue;
+    if (f.startsWith('name=') && !new RegExp(f.slice(5).replace('^/', '^')).test(n)) continue;
+    if (f.startsWith('label=') && !(f.split('=').length === 2 ? c.labels : c.labels?.project === f.split('=')[2])) continue;
+    console.log(n);
+  }
+} else if (a[0] === 'build') build(a[a.indexOf('-t') + 1]);
+else if (a[0] === 'run') run(a[a.indexOf('--name') + 1], a.at(-1));
+else if (a[0] === 'stop') { if (C[a[1]]) C[a[1]].running = false; }
+else if (a[0] === 'start') { if (!C[a[1]]) fail('No such container'); C[a[1]].running = true; }
+else if (a[0] === 'rename') { if (!C[a[1]] || C[a[2]]) fail('rename conflict'); C[a[2]] = C[a[1]]; delete C[a[1]]; }
+else if (a[0] === 'rm') { for (const n of a.slice(1)) delete C[n]; }
+else if (a[0] === 'tag') s.images[a[2]] = a[1];
+else if (a[0] === 'compose') {
+  const p = a.includes('-p') ? a[a.indexOf('-p') + 1] : 'default'; const file = a[a.indexOf('-f') + 1]; const n = p + '-web-1'; const tag = p + '-web';
+  if (a.includes('build')) build(tag);
+  if (a.includes('down')) delete C[n];
+  if (a.includes('up')) {
+    if (!a.includes('--no-build')) build(tag);
+    run(n, tag, { project: p, 'project.working_dir': process.cwd(), service: 'web', 'project.config_files': require('path').resolve(file) });
+    if (src() === 'broken') fail('up failed');
+  }
+}
+save();
+`);
+
+const git = (...a: string[]) => execFileSync('git', ['-C', at('repo'), '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+git('init', '-q', '-b', 'main');
+const commit = (version: string, files: Record<string, string> = {}) => {
+  for (const [f, c] of Object.entries({ 'app.txt': version, '.gitignore': 'dist\nnode_modules\n.env\n', ...files })) fs.writeFileSync(at('repo', f), c);
+  git('add', '-A');
+  git('commit', '-q', '--allow-empty', '-m', version);
+  return git('rev-parse', 'HEAD');
+};
+const env = {
+  ...process.env, PATH: `${at('bin')}:${process.env.PATH}`, SUDO_USER: '',
+  GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.file://${at('repo')}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/acme/web.git'
+};
+const state = () => JSON.parse(read('state.json'));
+const reset = () => {
+  fs.rmSync(at('www'), { recursive: true, force: true });
+  fs.mkdirSync(at('www'));
+  for (const d of ['sites-available', 'sites-enabled']) for (const f of fs.readdirSync(at('nginx', d))) fs.rmSync(at('nginx', d, f));
+  fs.writeFileSync(at('state.json'), JSON.stringify({ pm2: {}, containers: {}, images: {}, log: [] }));
+};
+const clearLog = () => fs.writeFileSync(at('state.json'), JSON.stringify({ ...state(), log: [] }));
+const scriptFor = (over: object = {}) => {
+  const s = buildDeployScript(parseDeploySpec({
+    appName: 'shop', repo: 'acme/web', branch: 'main', port: PORT, domain: 'shop.example.com', engine: 'native_node', startCmd: 'node server.js',
+    installCmd: 'rm -rf node_modules; mkdir node_modules; cp app.txt node_modules/dep.txt',
+    buildCmd: 'rm -rf dist; mkdir dist; cp app.txt dist/app.txt; ! grep -q nobuild app.txt', ...over
+  })).replaceAll('/var/www', at('www')).replaceAll('/etc/nginx', at('nginx'));
+  fs.writeFileSync(at('deploy.sh'), s);
+  return at('deploy.sh');
+};
+const deploy = (over: object = {}) => {
+  const file = scriptFor(over);
+  try { return { ok: true, out: execFileSync('bash', ['-c', `bash ${file} 2>&1`], { env, encoding: 'utf8' }) }; }
+  catch (e: any) { return { ok: false, out: String(e.stdout) }; }
+};
+const envVar = (v: string) => ({ env: [{ key: 'MODE', value: v }] });
+const site = () => read('nginx/sites-available/7server-shop');
+const leftovers = () => fs.readdirSync(at('www')).filter((f) => f !== 'shop');
+const assertFiles = (sha: string, version: string, mode: string, out: string) => {
+  assert.equal(execFileSync('git', ['-C', at('www/shop'), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), sha, out);
+  assert.equal(read('www/shop/dist/app.txt'), version, 'build output');
+  assert.equal(read('www/shop/node_modules/dep.txt'), version, 'dependencies');
+  assert.match(read('www/shop/.env'), new RegExp(`^MODE=${mode}$`, 'm'));
+  assert.deepEqual(leftovers(), [], 'saved copy removed');
+};
+
+try {
+  // --- PM2 ---
+  reset();
+  commit('broken');
+  let r = deploy(envVar('one'));
+  assert.ok(!r.ok && r.out.includes('Nothing is answering'), r.out);
+  assert.deepEqual(state().pm2, {}, 'a failed first deploy is removed');
+  assert.deepEqual(fs.readdirSync(at('nginx/sites-enabled')), [], 'and so is its Nginx site');
+  assert.ok(!r.out.includes('Restoring'), r.out);
+
+  const v1 = commit('v1');
+  r = deploy(envVar('one'));
+  assert.ok(r.ok, r.out);
+  assert.equal(state().pm2.shop.version, 'v1');
+  assert.deepEqual(leftovers(), []);
+  // A manual Nginx edit must survive a failed deploy, and so must user data.
+  fs.appendFileSync(at('nginx/sites-available/7server-shop'), '# edited by hand\n');
+  const nginxV1 = site();
+  fs.mkdirSync(at('www/shop/uploads'));
+  fs.writeFileSync(at('www/shop/uploads/photo'), 'mine');
+
+  commit('nobuild');
+  clearLog();
+  r = deploy(envVar('two'));
+  assert.ok(!r.ok && r.out.includes('keeps running'), r.out);
+  assert.deepEqual(state().log, [], 'a failed build never touches the process');
+  assertFiles(v1, 'v1', 'one', r.out);
+  assert.equal(site(), nginxV1);
+
+  commit('broken');
+  r = deploy(envVar('three'));
+  assert.ok(!r.ok && r.out.includes('is running again'), r.out);
+  assert.equal(state().pm2.shop.version, 'v1');
+  assertFiles(v1, 'v1', 'one', r.out);
+  assert.equal(site(), nginxV1);
+
+  // Cancelled in the middle of the build.
+  const file = scriptFor({ ...envVar('four'), buildCmd: `rm -rf dist; touch ${at('building')}; /bin/sleep 20` });
+  clearLog();
+  const child = spawn('bash', [file], { env, stdio: 'ignore' });
+  while (!fs.existsSync(at('building'))) await new Promise((ok) => setTimeout(ok, 50));
+  execFileSync('bash', ['-c', `pkill -TERM -P ${child.pid}; kill -TERM ${child.pid}`]);
+  await new Promise((ok) => child.on('exit', ok));
+  assert.deepEqual(state().log, []);
+  assertFiles(v1, 'v1', 'one', 'cancelled');
+  assert.equal(read('www/shop/uploads/photo'), 'mine');
+
+  // Killed outright after the old process was replaced: the next failing deploy still goes back to v1.
+  commit('v4');
+  const killed = spawn('bash', [scriptFor({ ...envVar('killed'), postDeployCmd: `touch ${at('swapped')}; exec /bin/sleep 5` })], { env, stdio: 'ignore' });
+  while (!fs.existsSync(at('swapped'))) await new Promise((ok) => setTimeout(ok, 50));
+  killed.kill('SIGKILL');
+  await new Promise((ok) => killed.on('exit', ok));
+  assert.equal(state().pm2.shop.version, 'v4');
+  commit('nobuild');
+  r = deploy(envVar('five'));
+  assert.ok(!r.ok && r.out.includes('is running again'), r.out);
+  assert.equal(state().pm2.shop.version, 'v1');
+  assertFiles(v1, 'v1', 'one', r.out);
+
+  const v5 = commit('v5');
+  r = deploy(envVar('five'));
+  assert.ok(r.ok, r.out);
+  assert.equal(state().pm2.shop.version, 'v5');
+  assertFiles(v5, 'v5', 'five', r.out);
+  console.log('rollback pm2 ok');
+
+  // --- One container ---
+  const docker = { engine: 'docker', installCmd: '', buildCmd: '', startCmd: '' };
+  const dockerfile = { Dockerfile: 'FROM scratch\nCOPY . .\n' };
+  reset();
+  commit('v1', dockerfile);
+  r = deploy(docker);
+  assert.ok(r.ok, r.out);
+  const live = state().containers['7server-shop'];
+  assert.equal(live.version, 'v1');
+
+  commit('nobuild');
+  clearLog();
+  r = deploy(docker);
+  assert.ok(!r.ok && r.out.includes('keeps running'), r.out);
+  assert.ok(!state().log.some((l: string) => /^docker (stop|rm|rename)/.test(l)), `container left alone: ${state().log}`);
+
+  commit('broken');
+  r = deploy(docker);
+  assert.ok(!r.ok && r.out.includes('is running again'), r.out);
+  assert.deepEqual(state().containers, { '7server-shop': live }, 'the same container is back');
+  assert.equal(state().images['7server-shop'], 'sha-v1', 'the image name points at the live image again');
+
+  commit('v2');
+  r = deploy(docker);
+  assert.ok(r.ok, r.out);
+  assert.deepEqual(Object.keys(state().containers), ['7server-shop'], 'the old container is removed after success');
+  assert.equal(state().containers['7server-shop'].version, 'v2');
+  console.log('rollback container ok');
+
+  // --- Compose ---
+  const compose = { 'docker-compose.yml': 'services:\n  web:\n    build: .\n    ports:\n      - "8080:8080"\n' };
+  reset();
+  commit('v1', compose);
+  r = deploy(docker);
+  assert.ok(r.ok, r.out);
+  const yml = read('www/shop/docker-compose.yml');
+  assert.ok(yml.includes(`:${PORT}:8080`), 'deploy rewrites the port');
+
+  commit('nobuild');
+  clearLog();
+  r = deploy(docker);
+  assert.ok(!r.ok && r.out.includes('keeps running'), r.out);
+  assert.ok(!state().log.some((l: string) => / down | up /.test(l)), `stack left alone: ${state().log}`);
+
+  commit('broken');
+  r = deploy(docker);
+  assert.ok(!r.ok && r.out.includes('is running again'), r.out);
+  assert.equal(state().containers['7server-shop-web-1'].version, 'v1');
+  assert.equal(read('www/shop/docker-compose.yml'), yml, 'the rewritten compose file is back');
+  assert.deepEqual(leftovers(), []);
+  console.log('rollback compose ok');
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
