@@ -29,6 +29,23 @@ export function formatDotenvValue(val: string): string {
   return val;
 }
 
+/** The checkout is a shallow clone of one branch, so a rollback or a push to another branch has to fetch its commit. */
+function checkoutCommit(sha: string, repo: string, appDir: string, auth: string, created: boolean): string {
+  const git = `git -C ${sq(appDir)}`;
+  const found = `${git} rev-parse -q --verify ${sq(`${sha}^{commit}`)} >/dev/null`;
+  // GitHub only serves a commit by its full SHA. Older history records hold a short one: look that up in all branches.
+  const fetch = sha.length === 40
+    ? `git ${auth}-C ${sq(appDir)} fetch --depth=1 origin ${sq(sha)} || true`
+    : `echo "Looking up commit ${sha} in the full history"
+    unshallow=""; if [ "$(${git} rev-parse --is-shallow-repository)" = true ]; then unshallow=--unshallow; fi
+    git ${auth}-C ${sq(appDir)} fetch $unshallow origin '+refs/heads/*:refs/remotes/origin/*' || true`;
+  return `if ! ${found}; then
+    ${fetch}
+  fi
+  ${found} || { echo "Commit ${sha} could not be fetched from ${repo}. It may have been removed by a force push, or the server cannot reach GitHub."; ${created ? `rm -rf ${sq(appDir)}; ` : ''}exit 1; }
+  ${git} checkout -f ${sq(sha)}`;
+}
+
 /** Lines starting with "@@STAGE <id>" let the UI move its pipeline stages; the rest is plain build output. */
 export function buildDeployScript(s: DeploySpec, token?: string): string {
   const appDir = `/var/www/${s.appName}`;
@@ -178,18 +195,18 @@ mkdir -p /var/www
 if [ -d ${sq(appDir)}/.git ]; then
   echo "Updating existing checkout in ${appDir}"
   ${s.commitSha
-    ? `git ${auth}-C ${sq(appDir)} fetch origin
-  git -C ${sq(appDir)} checkout -f ${sq(s.commitSha)}`
+    ? checkoutCommit(s.commitSha, s.repo, appDir, auth, false)
     : `git ${auth}-C ${sq(appDir)} fetch --depth=1 origin ${sq(s.branch)}
   git -C ${sq(appDir)} reset --hard FETCH_HEAD`}
 else
   if [ -e ${sq(appDir)} ]; then echo "${appDir} exists and is not a git checkout; refusing to overwrite it"; exit 1; fi
   ${s.commitSha
-    ? `git ${auth}clone --branch ${sq(s.branch)} ${sq(url)} ${sq(appDir)}
-  git -C ${sq(appDir)} checkout -f ${sq(s.commitSha)}`
+    ? `git init -q ${sq(appDir)}
+  git -C ${sq(appDir)} remote add origin ${sq(url)}
+  ${checkoutCommit(s.commitSha, s.repo, appDir, auth, true)}`
     : `git ${auth}clone --depth=1 --branch ${sq(s.branch)} ${sq(url)} ${sq(appDir)}`}
 fi
-echo "Commit: $(git -C ${sq(appDir)} rev-parse --short HEAD)"
+echo "Commit: $(git -C ${sq(appDir)} rev-parse HEAD)"
 touch ${sq(appDir)}/.7server-deploying 2>/dev/null || true
 
 step env

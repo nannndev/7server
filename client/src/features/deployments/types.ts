@@ -74,4 +74,5 @@ export interface DeployHistoryRecord {
   finishedAt?: string;
   durationMs?: number;
   logSnippet?: string;
+  hasConfig?: boolean;
 }

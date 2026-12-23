@@ -24,14 +24,30 @@ export interface TrackedDeployOpts {
   preScript?: string;
   sudoPassword?: string;
   onChunk?: (chunk: string, isStderr: boolean) => void;
-  persistSpec?: boolean;
+  /** "on-success": the settings only become the app's settings once they are live. */
+  persistSpec?: boolean | 'on-success';
+  /** Rollback: turn auto-deploy off so the next push doesn't undo it. Turned on again if the deploy fails. */
+  pauseAutoDeploy?: boolean;
   signal?: AbortSignal;
   /** Reads the spec again when the deploy's turn comes, so settings changed while it waited are used. */
   currentSpec?: () => DeploySpec;
 }
 
+export async function executeTrackedDeploy(server: ServerCredentials, spec: DeploySpec, opts: TrackedDeployOpts) {
+  const pause = !!opts.pauseAutoDeploy && !!getDeployConfig(server.id, spec.appName)?.autoDeploy;
+  if (pause) updateDeployMeta(server.id, spec.appName, { autoDeploy: false });
+  let live = false;
+  try {
+    const result = await queueDeploy(server, spec, opts);
+    live = result.ok;
+    return result;
+  } finally {
+    if (pause && !live) updateDeployMeta(server.id, spec.appName, { autoDeploy: true });
+  }
+}
+
 /** Waits for its turn (one deploy per app at a time), then runs the deploy. The history shows both states. */
-export async function executeTrackedDeploy(
+async function queueDeploy(
   server: ServerCredentials,
   spec: DeploySpec,
   opts: TrackedDeployOpts
@@ -77,7 +93,7 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
   let spec = queuedSpec;
   try {
     if (opts.currentSpec) spec = opts.currentSpec();
-    if (opts.persistSpec !== false) saveDeployConfig(server.id, spec);
+    if (opts.persistSpec !== false && opts.persistSpec !== 'on-success') saveDeployConfig(server.id, spec);
 
     const integration = getActiveIntegration('github');
     const token = integration ? getDecryptedAccessToken(integration) : undefined;
@@ -99,7 +115,8 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
     const fullLog = result.output || accLog;
     const commit = extractCommitFromOutput(fullLog) || spec.commitSha;
     const status = result.ok ? 'success' : 'failed';
-    finishDeployRecord(rec.id, { status, commit, log: fullLog });
+    finishDeployRecord(rec.id, { status, commit, log: fullLog, ...(result.ok ? { spec } : {}) });
+    if (result.ok && opts.persistSpec === 'on-success') saveDeployConfig(server.id, spec);
     updateDeployMeta(server.id, spec.appName, {
       lastDeployAt: new Date().toISOString(),
       lastCommit: commit,
@@ -107,6 +124,10 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
     });
     return result;
   } catch (err: any) {
+    if (err instanceof DeploySkipped) {
+      finishDeployRecord(rec.id, { status: 'skipped', log: err.message });
+      throw err;
+    }
     const errLog = `${accLog}\n${err?.message || 'Deploy failed'}`;
     finishDeployRecord(rec.id, { status: 'failed', log: errLog });
     updateDeployMeta(server.id, spec.appName, {
@@ -246,6 +267,8 @@ export function handleDeployWebhook(
       currentSpec: () => {
         const now = getDeployConfig(serverId, appName);
         if (!now) throw new Error('The app was removed while this deploy was waiting');
+        // Turned off, or paused by a rollback, since the push arrived.
+        if (!now.autoDeploy) throw new DeploySkipped('auto-deploy was turned off while this push was waiting');
         // Its branch was switched while waiting: the pushed commit no longer applies.
         return { ...now.spec, ...(commitSha && now.spec.branch === cfg.spec.branch ? { commitSha } : {}) };
       }

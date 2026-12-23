@@ -5,8 +5,8 @@ export const MAX_DEPLOYS_PER_SERVER = 2;
 
 /** The deploy never ran because a newer push to the same app took its place. */
 export class DeploySkipped extends Error {
-  constructor() {
-    super('Skipped: a newer push to this app replaced it');
+  constructor(reason = 'a newer push to this app replaced it') {
+    super(`Skipped: ${reason}`);
   }
 }
 

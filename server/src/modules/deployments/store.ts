@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getKv, setKv } from '../../infra/db.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
+import { badRequest } from '../../http/errors.js';
 import type { DeploySpec } from './types.js';
 
 const CONFIGS_KEY = 'deploy_configs';
@@ -34,7 +35,12 @@ export interface DeployHistoryRecord {
   finishedAt?: string;
   durationMs?: number;
   logSnippet?: string;
+  /** The settings of a successful deploy, env values encrypted. Never leaves the server: see hasConfig. */
+  spec?: DeploySpec;
 }
+
+/** What the API returns: viewers may read the history. */
+export type DeployHistoryItem = Omit<DeployHistoryRecord, 'spec'> & { hasConfig: boolean };
 
 function readConfigs(): SavedDeployConfig[] {
   try {
@@ -52,6 +58,7 @@ function encryptSpecEnv(spec: DeploySpec): DeploySpec {
   return {
     ...spec,
     commitSha: undefined,
+    autoDeploy: undefined, // lives next to the spec; a copy in here would switch it back on after a user turned it off
     env: (spec.env || []).map((e) => ({
       key: e.key,
       value: e.value ? encrypt(e.value) : ''
@@ -62,6 +69,7 @@ function encryptSpecEnv(spec: DeploySpec): DeploySpec {
 function decryptSpecEnv(spec: DeploySpec): DeploySpec {
   return {
     ...spec,
+    autoDeploy: undefined,
     env: (spec.env || []).map((e) => ({
       key: e.key,
       value: e.value ? decrypt(e.value) : ''
@@ -120,6 +128,8 @@ export function listDeployConfigs(serverId: string): Omit<SavedDeployConfig, 'we
 export function deleteDeployConfig(serverId: string, appName: string) {
   const id = `${serverId}:${appName}`;
   writeConfigs(readConfigs().filter((c) => c.id !== id));
+  // The history stays, but the env values of a removed app don't.
+  writeHistory(readHistory().map((r) => (r.serverId === serverId && r.appName === appName ? { ...r, spec: undefined } : r)));
 }
 
 export function updateDeployMeta(
@@ -196,7 +206,7 @@ export function failInterruptedDeploys() {
 
 export function finishDeployRecord(
   id: string,
-  outcome: { status: 'success' | 'failed' | 'skipped'; commit?: string; log?: string }
+  outcome: { status: 'success' | 'failed' | 'skipped'; commit?: string; log?: string; spec?: DeploySpec }
 ): DeployHistoryRecord | null {
   const list = readHistory();
   const rec = list.find((r) => r.id === id);
@@ -206,6 +216,7 @@ export function finishDeployRecord(
   rec.finishedAt = finishedAt;
   rec.durationMs = Math.max(0, Date.parse(finishedAt) - Date.parse(rec.startedAt));
   if (outcome.commit) rec.commit = outcome.commit;
+  if (outcome.spec) rec.spec = encryptSpecEnv(outcome.spec);
   if (outcome.log) {
     rec.logSnippet = outcome.log.length > MAX_LOG_CHARS ? outcome.log.slice(-MAX_LOG_CHARS) : outcome.log;
   }
@@ -213,10 +224,28 @@ export function finishDeployRecord(
   return rec;
 }
 
-export function listDeployHistory(serverId: string, appName?: string, limit = 30): DeployHistoryRecord[] {
+export function listDeployHistory(serverId: string, appName?: string, limit = 30): DeployHistoryItem[] {
   return readHistory()
     .filter((r) => r.serverId === serverId && (!appName || r.appName === appName))
-    .slice(0, limit);
+    .slice(0, limit)
+    .map(({ spec, ...rec }) => ({ ...rec, hasConfig: !!spec }));
+}
+
+export function getDeployRecord(serverId: string, appName: string, id: string): DeployHistoryRecord | null {
+  return readHistory().find((r) => r.id === id && r.serverId === serverId && r.appName === appName) ?? null;
+}
+
+/**
+ * The current settings with the commands, env and health check a past deploy ran with. Domain, port, branch and
+ * repository stay as they are now: they decide where the app is reached and what auto-deploy watches.
+ */
+export function withRecordedConfig(current: DeploySpec, rec: DeployHistoryRecord): DeploySpec {
+  if (!rec.spec) throw badRequest('No settings were saved with this deploy');
+  const old = decryptSpecEnv(rec.spec);
+  // decrypt() returns "" when the key does not fit; an app started with empty secrets would be worse than an error.
+  if (old.env.some((e, i) => !e.value && rec.spec!.env[i].value)) throw badRequest('The saved env values cannot be decrypted (was the encryption key changed?)');
+  const { appName, repo, branch, port, domain, exposure, tunnelName, autoSsl } = current;
+  return { ...old, appName, repo, branch, port, domain, exposure, tunnelName, autoSsl };
 }
 
 export function extractCommitFromOutput(output: string): string | undefined {

@@ -16,18 +16,23 @@ import type { DeployHistoryRecord } from '../types';
 export function DeployHistoryModal({
   serverId,
   appName,
+  autoDeploy,
   onClose,
   onRollback
 }: {
   serverId: string;
   appName: string;
+  autoDeploy: boolean;
   onClose: () => void;
-  onRollback: (commitSha: string) => void;
+  onRollback: (rec: DeployHistoryRecord, options: { restoreConfig: boolean; pauseAutoDeploy: boolean }) => void;
 }) {
   const t = useT();
   const [items, setItems] = useState<DeployHistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [rollbackId, setRollbackId] = useState<string | null>(null);
+  const [restoreConfig, setRestoreConfig] = useState(false);
+  const [pauseAutoDeploy, setPauseAutoDeploy] = useState(true);
 
   const load = () => {
     setLoading(true);
@@ -102,8 +107,9 @@ export function DeployHistoryModal({
                         variant="outline"
                         size="sm"
                         onClick={() => {
-                          onClose();
-                          onRollback(rec.commit!);
+                          setRestoreConfig(false);
+                          setPauseAutoDeploy(true);
+                          setRollbackId(rollbackId === rec.id ? null : rec.id);
                         }}
                         className="h-6 px-2 text-[10.5px] gap-1"
                       >
@@ -123,6 +129,46 @@ export function DeployHistoryModal({
                     )}
                   </div>
                 </div>
+                {rollbackId === rec.id && (
+                  <div className="rounded-lg border border-[var(--border)] p-3 space-y-2.5">
+                    {rec.hasConfig ? (
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input type="checkbox" checked={restoreConfig} onChange={(e) => setRestoreConfig(e.target.checked)} className="mt-0.5" />
+                        <span>
+                          {t('deploy.rollbackConfig')}
+                          <span className="block text-[11px] text-[var(--muted-foreground)]">{t('deploy.rollbackConfigHint')}</span>
+                        </span>
+                      </label>
+                    ) : (
+                      <p className="text-[11px] text-[var(--muted-foreground)]">{t('deploy.rollbackNoConfig')}</p>
+                    )}
+                    {autoDeploy && (
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input type="checkbox" checked={pauseAutoDeploy} onChange={(e) => setPauseAutoDeploy(e.target.checked)} className="mt-0.5" />
+                        <span>
+                          {t('deploy.rollbackPause')}
+                          <span className="block text-[11px] text-[var(--muted-foreground)]">{t('deploy.rollbackPauseHint')}</span>
+                        </span>
+                      </label>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <Button variant="ghost" size="sm" onClick={() => setRollbackId(null)} className="h-7 px-2.5 text-xs">
+                        {t('common.cancel')}
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          onClose();
+                          onRollback(rec, { restoreConfig, pauseAutoDeploy: autoDeploy && pauseAutoDeploy });
+                        }}
+                        className="h-7 px-2.5 text-xs gap-1"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        {t('deploy.rollbackTo', { commit: rec.commit!.slice(0, 7) })}
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {expandedId === rec.id && rec.logSnippet && (
                   <pre className="p-2.5 rounded-lg bg-zinc-950 text-zinc-200 font-mono text-[10.5px] max-h-60 overflow-auto whitespace-pre-wrap break-words">
                     {rec.logSnippet}
