@@ -28,6 +28,12 @@ export async function fetchDeployJobs(): Promise<DeployJobInfo[]> {
   return unwrap(await apiFetch(`${API_BASE}/deploys`), 'Failed to fetch running deploys');
 }
 
+export async function fetchDeployLog(serverId: string, appName: string, id: string): Promise<string> {
+  const res = await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/history/${encodeURIComponent(id)}/log`);
+  if (!res.ok) return unwrap(res, 'Failed to fetch the deploy log');
+  return res.text();
+}
+
 export async function fetchAppWebhook(serverId: string, appName: string): Promise<AppWebhook> {
   return unwrap(await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/webhook`), 'Failed to fetch webhook config');
 }

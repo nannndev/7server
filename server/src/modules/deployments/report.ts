@@ -3,6 +3,7 @@ import { getActiveIntegration, getDecryptedAccessToken } from '../git/store.js';
 import { setCommitStatus, type CommitState } from '../git/commitStatus.js';
 import { esc, notify } from '../monitoring/monitor.js';
 import { getServerById } from '../servers/store.js';
+import { stripAnsi } from './stages.js';
 import { commitStatusOn, getDeployConfig, updateDeployMeta, type DeployHistoryRecord } from './store.js';
 
 const STAGES: Record<string, string> = {
@@ -27,8 +28,7 @@ export function maskSecrets(text: string, values: Array<string | undefined>): st
 
 /** The end of the log, readable in a chat message. Masked before it is cut, or half a secret could remain. */
 export function logExcerpt(log: string, secrets: Array<string | undefined>): string {
-  const lines = maskSecrets(log, secrets)
-    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+  const lines = stripAnsi(maskSecrets(log, secrets))
     .split(/\r?\n|\r/)
     .map((l) => l.trimEnd())
     .filter((l) => l && !l.startsWith('@@STAGE'));
@@ -82,9 +82,9 @@ export async function reportCommit(rec: DeployHistoryRecord, repo: string, state
 }
 
 /** Deploys that a restart of 7Server ended: without this, GitHub would show them as running forever. */
-export function reportInterrupted(records: DeployHistoryRecord[]) {
+export function reportInterrupted(records: Array<DeployHistoryRecord & { log: string }>) {
   for (const rec of records) {
-    notifyDeploy(getServerById(rec.serverId, false)?.name ?? rec.serverId, rec, { ok: false, log: rec.logSnippet ?? '', secrets: [] });
+    notifyDeploy(getServerById(rec.serverId, false)?.name ?? rec.serverId, rec, { ok: false, log: rec.log, secrets: [] });
     const repo = getDeployConfig(rec.serverId, rec.appName)?.spec.repo;
     if (repo) reportCommit(rec, repo, 'error', 'Interrupted: 7Server restarted').then((w) => w && console.warn('[deploy] %s', w));
   }

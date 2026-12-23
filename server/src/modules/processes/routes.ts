@@ -26,6 +26,7 @@ import {
   deleteDeployConfig,
   getDeployConfig,
   listDeployConfigs,
+  getDeployLog,
   getDeployRecord,
   listDeployHistory,
   publicDeployConfig,
@@ -188,6 +189,12 @@ processesRoutes.get('/servers/:id/webapps/configs', withServer(async (t, req) =>
 processesRoutes.get('/servers/:id/webapps/:appName/history', withServer(async (t, req) =>
   listDeployHistory(t.id, String(req.params.appName || ''))
 ));
+
+processesRoutes.get('/servers/:id/webapps/:appName/history/:recordId/log', withServer(async (t, req, res) => {
+  const log = getDeployLog(t.id, String(req.params.appName || ''), String(req.params.recordId || ''));
+  if (log === null) throw notFound('There is no log for this deploy');
+  res.type('text/plain').send(log);
+}));
 
 processesRoutes.get('/servers/:id/webapps/:appName/webhook', need('service.control'), withServer(async (t, req) => {
   const cfg = getDeployConfig(t.id, String(req.params.appName || ''));

@@ -12,6 +12,7 @@
 | `DASHBOARD_PASSWORD` | *(Auto-generated)* | Initial admin password created on first start. |
 | `TRUST_PROXY` | `127.0.0.1,::1` | Comma-separated list of trusted reverse proxy IPs. |
 | `DATA_DIR` | `./data` | Directory where SQLite database (`7server.db`) and secrets reside. |
+| `DEPLOY_HISTORY_KEEP` | `50` | Deploys kept per app, with their logs (5 to 1000). |
 
 ---
 

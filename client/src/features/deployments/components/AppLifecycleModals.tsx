@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { History, RefreshCw, RotateCcw, Save, ScrollText, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Download, History, RefreshCw, RotateCcw, Save, ScrollText, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { toast } from '@/shared/ui/toast';
 import { useT } from '@/shared/i18n';
@@ -7,9 +7,64 @@ import {
   fetchAppEnv,
   fetchAppLogs,
   fetchDeployHistory,
+  fetchDeployLog,
   saveAppEnv
 } from '../api';
+import { matchingLines } from '../lib/log';
 import type { DeployHistoryRecord } from '../types';
+
+const seconds = (ms: number) => (ms < 59_500 ? `${Math.round(ms / 1000)}s` : `${Math.floor(Math.round(ms / 1000) / 60)}m ${Math.round(ms / 1000) % 60}s`);
+
+/** The full log of one deploy, with search and download. */
+function DeployLog({ serverId, rec }: { serverId: string; rec: DeployHistoryRecord }) {
+  const t = useT();
+  const [log, setLog] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    fetchDeployLog(serverId, rec.appName, rec.id)
+      .then((text) => current && setLog(text))
+      .catch((e) => current && setError(e.message));
+    return () => { current = false; };
+  }, [serverId, rec.appName, rec.id]);
+
+  const found = useMemo(() => (log === null || !query.trim() ? null : matchingLines(log, query)), [log, query]);
+
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([log!], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${rec.appName}-${rec.startedAt.slice(0, 19).replace(/:/g, '-')}.log`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  if (log === null) return <p role="status" className="text-[11px] text-[var(--muted-foreground)]">{error || t('common.loading')}</p>;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t('deploy.searchLog')}
+          aria-label={t('deploy.searchLog')}
+          className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[11px] text-[var(--foreground)]"
+        />
+        {found && <span role="status" className="text-[11px] text-[var(--muted-foreground)]">{t('deploy.logMatches', { count: found.length })}</span>}
+        <Button variant="outline" size="sm" onClick={download} className="h-7 px-2 text-[10.5px] gap-1">
+          <Download className="w-3 h-3" />
+          {t('deploy.downloadLog')}
+        </Button>
+      </div>
+      <pre tabIndex={0} className="p-2.5 rounded-lg bg-zinc-950 text-zinc-200 font-mono text-[10.5px] max-h-80 overflow-auto whitespace-pre-wrap break-words">
+        {found ? found.map((l) => `${String(l.line).padStart(5)}  ${l.text}`).join('\n') : log}
+      </pre>
+    </div>
+  );
+}
 
 export function DeployHistoryModal({
   serverId,
@@ -98,7 +153,7 @@ export function DeployHistoryModal({
                   <div className="flex items-center gap-2">
                     <span className="text-[10.5px] font-mono text-[var(--muted-foreground)]">
                       {new Date(rec.startedAt).toLocaleString()}
-                      {rec.durationMs != null ? ` (${Math.round(rec.durationMs / 1000)}s)` : ''}
+                      {rec.durationMs != null ? ` (${seconds(rec.durationMs)})` : ''}
                     </span>
                     {rec.commit && rec.status === 'success' && (
                       <Button
@@ -115,18 +170,24 @@ export function DeployHistoryModal({
                         {t('deploy.rollback')}
                       </Button>
                     )}
-                    {rec.logSnippet && (
+                    {rec.hasLog && (
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => setExpandedId(expandedId === rec.id ? null : rec.id)}
                         className="h-6 px-2 text-[10.5px]"
                       >
-                        {expandedId === rec.id ? 'Hide log' : 'View log'}
+                        {t(expandedId === rec.id ? 'deploy.hideLog' : 'deploy.viewLog')}
                       </Button>
                     )}
                   </div>
                 </div>
+                {rec.message && <p className="truncate text-[11px] text-[var(--foreground)]" title={rec.message}>{rec.message}</p>}
+                {!!rec.stages?.length && (
+                  <p className="text-[10.5px] font-mono text-[var(--muted-foreground)]">
+                    {rec.stages.map((s) => `${s.id} ${seconds(s.ms)}`).join(' · ')}
+                  </p>
+                )}
                 {rollbackId === rec.id && (
                   <div className="rounded-lg border border-[var(--border)] p-3 space-y-2.5">
                     {rec.hasConfig ? (
@@ -167,11 +228,7 @@ export function DeployHistoryModal({
                     </div>
                   </div>
                 )}
-                {expandedId === rec.id && rec.logSnippet && (
-                  <pre className="p-2.5 rounded-lg bg-zinc-950 text-zinc-200 font-mono text-[10.5px] max-h-60 overflow-auto whitespace-pre-wrap break-words">
-                    {rec.logSnippet}
-                  </pre>
-                )}
+                {expandedId === rec.id && rec.hasLog && <DeployLog serverId={serverId} rec={rec} />}
               </div>
             ))
           )}

@@ -10,11 +10,13 @@ import { DeploySkipped, waitForDeployTurn } from './queue.js';
 import { streamJob } from '../../infra/jobs.js';
 import { recordDelivery, recordRejected } from './deliveries.js';
 import { skipReason } from './pushFilter.js';
+import { stageClock } from './stages.js';
 import { lastStage, notifyDeploy, reportCommit } from './report.js';
 import { startDeployJob, type DeployJob } from './jobs.js';
 import {
   createDeployRecord,
   extractCommitFromOutput,
+  extractCommitMessage,
   finishDeployRecord,
   getDeployConfig,
   saveDeployConfig,
@@ -78,7 +80,7 @@ async function queueDeploy(server: ServerCredentials, spec: DeploySpec, opts: Tr
       onWait: (reason) => job.append(`${reason}\n`)
     });
   } catch (err: any) {
-    finishDeployRecord(rec.id, { status: err instanceof DeploySkipped ? 'skipped' : 'failed', log: err.message });
+    finishDeployRecord(rec.id, { status: err instanceof DeploySkipped ? 'skipped' : 'failed', log: `${job.text}\n${err.message}` });
     throw err;
   }
   try {
@@ -91,6 +93,7 @@ async function queueDeploy(server: ServerCredentials, spec: DeploySpec, opts: Tr
 
 async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts: TrackedDeployOpts, rec: DeployHistoryRecord, job: DeployJob) {
   let accLog = '';
+  const stages = stageClock();
   let spec = queuedSpec;
   let token: string | undefined;
   let pending: Promise<unknown> = Promise.resolve();
@@ -123,6 +126,7 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
       (chunk) => {
         accLog += chunk;
         if (accLog.length > 20_000) accLog = accLog.slice(-15_000);
+        stages.read(chunk);
         job.append(chunk);
       },
       30 * 60 * 1000,
@@ -131,7 +135,7 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
     const fullLog = result.output || accLog;
     const commit = extractCommitFromOutput(fullLog) || spec.commitSha;
     const status = result.ok ? 'success' : 'failed';
-    finishDeployRecord(rec.id, { status, commit, log: fullLog, ...(result.ok ? { spec } : {}) });
+    finishDeployRecord(rec.id, { status, commit, message: extractCommitMessage(job.text), log: job.text, stages: stages.end(), ...(result.ok ? { spec } : {}) });
     if (result.ok && opts.persistSpec === 'on-success') saveDeployConfig(server.id, spec);
     updateDeployMeta(server.id, spec.appName, {
       lastDeployAt: new Date().toISOString(),
@@ -150,7 +154,10 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
       throw err;
     }
     const errLog = `${accLog}\n${err?.message || 'Deploy failed'}`;
-    finishDeployRecord(rec.id, { status: 'failed', log: errLog });
+    finishDeployRecord(rec.id, {
+      status: 'failed', commit: extractCommitFromOutput(job.text), message: extractCommitMessage(job.text),
+      log: `${job.text}\n${err?.message || 'Deploy failed'}`, stages: stages.end()
+    });
     updateDeployMeta(server.id, spec.appName, {
       lastDeployAt: new Date().toISOString(),
       lastStatus: 'failed'

@@ -190,6 +190,16 @@ const failing = call('POST', '/shop/redeploy', {});
 await until(1);
 finish(1, `@@STAGE clone\nCommit: ${'c'.repeat(40)}\n@@STAGE build\nlogin with s3cret and ${gitAuth('gh-token')} failed\n`);
 assert.equal((await failing).data.ok, false);
+{
+  const [latest] = (await call('GET', '/shop/history', undefined, viewer)).data;
+  assert.deepEqual([latest.commit, latest.hasLog, latest.stages.map((s: any) => s.id)], ['c'.repeat(40), true, ['clone', 'build']]);
+  assert.ok(!('log' in latest) && !('spec' in latest));
+  const log = (app: string) => fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/api/servers/${srv.id}/webapps/${app}/history/${latest.id}/log`, { headers: { Authorization: `Bearer ${viewer}` } });
+  const res = await log('shop');
+  assert.match(res.headers.get('content-type')!, /^text\/plain/);
+  assert.match(await res.text(), /^=== clone ===\nCommit: c+\n=== build ===\nlogin with .* failed$/);
+  assert.equal((await log('blog')).status, 404, 'only through its own app');
+}
 assert.equal(alerts.length, 1);
 assert.ok(/Stage: Build/.test(alerts[0]) && /login with .* failed/.test(alerts[0]) && /by operator/.test(alerts[0]), alerts[0]);
 assert.ok(!alerts[0].includes('s3cret') && !alerts[0].includes(gitAuth('gh-token')), alerts[0]);

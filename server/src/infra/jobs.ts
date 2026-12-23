@@ -33,6 +33,9 @@ export class Job<R extends JobRecord = JobRecord> {
 
   get signal() { return this.abort.signal; }
 
+  /** The log so far, without what was dropped from its start. */
+  get text() { return this.log; }
+
   append(chunk: string) {
     if (!chunk || this.end) return;
     this.log += chunk;

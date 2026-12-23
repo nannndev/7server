@@ -314,15 +314,15 @@ console.log('nginx reload fallback ok');
 {
   const { getDeployRecord, updateDeployMeta, withRecordedConfig } = await import('./store.js');
   const { executeTrackedDeploy } = await import('./runner.js');
+  const { listDeploys } = await import('../../infra/db.js');
   const { waitForDeployTurn, DeploySkipped } = await import('./queue.js');
-  const { getKv } = await import('../../infra/db.js');
   const sid = '__test_rollback_config__';
   const secret = 'old-secret-value';
   const old = parseDeploySpec({ ...base, appName: 'rb', buildCmd: 'old build', startupTimeout: 90, env: [{ key: 'TOKEN', value: secret }, { key: 'EMPTY', value: '' }] });
   const now = parseDeploySpec({ ...base, appName: 'rb', buildCmd: 'new build', port: 4000, branch: 'next', domain: 'new.example.com', env: [{ key: 'TOKEN', value: 'new' }] });
   const rec = createDeployRecord({ serverId: sid, appName: 'rb', branch: 'main', trigger: 'manual' });
   finishDeployRecord(rec.id, { status: 'success', commit: 'a'.repeat(40), spec: old });
-  const raw = () => JSON.stringify(getKv<any[]>('deploy_history', []).filter((r) => r.serverId === sid));
+  const raw = () => JSON.stringify(listDeploys(sid, 'rb', 100));
   assert.ok(raw().includes('TOKEN') && !raw().includes(secret), 'env values are encrypted');
   const [listed] = listDeployHistory(sid, 'rb');
   assert.ok(listed.hasConfig && !JSON.stringify(listed).includes('TOKEN'), 'viewers never get the settings');
