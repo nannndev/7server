@@ -248,14 +248,22 @@ processesRoutes.post('/servers/:id/webapps/remove', need('service.control'), wit
 
 // Point an existing webapp to a public domain via Nginx + optional Let's Encrypt SSL
 processesRoutes.post('/servers/:id/webapps/point-domain', need('service.control'), withServer((t, req, res) => {
-  const { appName, domain, port, enableSsl } = req.body || {};
-  const script = buildPointDomainScript({
-    appName: String(appName || ''),
-    domain: String(domain || ''),
-    port: port ? Number(port) : undefined,
-    enableSsl: enableSsl !== false
+  const appName = String(req.body?.appName || '');
+  const port = req.body?.port ? Number(req.body.port) : undefined;
+  const enableSsl = req.body?.enableSsl !== false;
+  const domain = String(req.body?.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const cfg = getDeployConfig(t.id, appName);
+  const spec = cfg && parseDeploySpec({
+    ...cfg.spec, domain, exposure: 'public', autoSsl: enableSsl,
+    // The port of a deployed app is known to work; the one in the request is only what was found listening.
+    port: cfg.lastDeployAt ? cfg.spec.port : port ?? cfg.spec.port
   });
-  return runScript(t, req, res, script);
+  const script = buildPointDomainScript({ appName, domain, port, enableSsl, spec: spec || undefined });
+  // Saved once it works, so a redeploy keeps the domain. Read again: the settings may have changed meanwhile.
+  return runScript(t, req, res, script, undefined, () => {
+    const now = getDeployConfig(t.id, appName);
+    if (now && spec) saveDeployConfig(t.id, { ...now.spec, domain: spec.domain, exposure: spec.exposure, autoSsl: spec.autoSsl, port: spec.port });
+  });
 }));
 
 processesRoutes.post('/servers/:id/docker/control', need('service.control'), async (req: Request, res: Response) => {
