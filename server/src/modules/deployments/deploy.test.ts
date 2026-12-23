@@ -85,7 +85,7 @@ execFileSync('bash', ['-n'], { input: buildDeployScript(parseDeploySpec({ ...bas
   execFileSync('bash', ['-n'], { input: scriptStatic });
 }
 assert.ok(buildDeployScript(parseDeploySpec({ ...base, composeSidecar: true })).includes('docker compose up -d'), 'sidecar compose started');
-assert.ok(spec && buildDeployScript(spec).includes('exit 1\n    fi\n    sleep 2'), 'dead port fails the deploy');
+assert.ok(spec && buildDeployScript(spec).includes('exit 1\n  fi\n  sleep 2'), 'dead port fails the deploy');
 // run_step from the real script: success continues, failure stops with the step's exit code.
 {
   const full = buildDeployScript(spec);
@@ -150,7 +150,7 @@ console.log('nginx reload fallback ok');
   assert.ok(!dockerScript.includes('down -v --remove-orphans'), 'failure cleanup must preserve volumes (no -v)');
   assert.ok(dockerScript.includes("docker compose -p '7server-jewelry-be' -f \"$cf\" down --remove-orphans"), 'cleanup targets compose project');
   assert.ok(dockerScript.includes('docker_project_containers'), 'health check scopes inspection to project containers');
-  assert.ok(dockerScript.includes('DOCKER_CRASHED=1'), 'health check detects container crashes early');
+  assert.ok(dockerScript.includes('&& docker_crashed; then'), 'health check detects container crashes early');
   assert.ok(dockerScript.includes('COMPOSE_ENV_FLAG="--env-file .env"'), 'compose uses explicit --env-file .env');
 
   // Extract the embedded node port rewriter script from dockerScript and run it against a realistic multi-service compose file.
@@ -251,6 +251,12 @@ console.log('nginx reload fallback ok');
 
   assert.equal(parseDeploySpec({ ...base, healthCheckPath: 'healthz' }).healthCheckPath, '/healthz');
   assert.throws(() => parseDeploySpec({ ...base, healthCheckPath: '/bad path' }));
+  assert.equal(parseDeploySpec({ ...base, healthCheckStatus: ' 2XX, 404 ' }).healthCheckStatus, '2xx,404');
+  for (const bad of ['ok', '2xx,', '299-200', '600', '200;id', '$(id)']) assert.throws(() => parseDeploySpec({ ...base, healthCheckStatus: bad }), bad);
+  assert.equal(parseDeploySpec({ ...base, startupTimeout: 180 }).startupTimeout, 180);
+  for (const bad of [5, 901, 12.5, '60; id']) assert.throws(() => parseDeploySpec({ ...base, startupTimeout: bad }), String(bad));
+  // A static site has no process to watch, so it keeps its HTTP check.
+  assert.ok(buildDeployScript(parseDeploySpec({ ...base, engine: 'static', startCmd: '', healthCheck: 'none' })).includes('status_ok'));
   assert.throws(() => parseDeploySpec({ ...base, commitSha: 'not-hex;rm -rf /' }));
 
   const payload = '{"ref":"refs/heads/main"}';

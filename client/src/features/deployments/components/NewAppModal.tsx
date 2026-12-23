@@ -35,6 +35,20 @@ interface NewAppModalProps {
 
 type WizardStep = 'repo' | 'config' | 'deploying';
 
+interface HealthSettings {
+  path: string;
+  status: string; // empty = default for the path
+  timeout: string; // empty = default
+  worker: boolean; // no HTTP check
+}
+const DEFAULT_HEALTH: HealthSettings = { path: '/', status: '', timeout: '', worker: false };
+const healthSpec = (h: HealthSettings) => ({
+  healthCheckPath: h.path.trim() || '/',
+  ...(h.status.trim() ? { healthCheckStatus: h.status.trim() } : {}),
+  ...(h.timeout ? { startupTimeout: Number(h.timeout) } : {}),
+  ...(h.worker ? { healthCheck: 'none' as const } : {})
+});
+
 const FRAMEWORK_PRESETS: Array<{
   framework: string;
   engine: DetectedEngine;
@@ -176,7 +190,7 @@ export default function NewAppModal({
   const [installCmd, setInstallCmd] = useState('');
   const [buildCmd, setBuildCmd] = useState('');
   const [startCmd, setStartCmd] = useState('');
-  const [healthCheckPath, setHealthCheckPath] = useState('/');
+  const [health, setHealth] = useState<HealthSettings>(DEFAULT_HEALTH);
   const [postDeployCmd, setPostDeployCmd] = useState('');
   const [autoSsl, setAutoSsl] = useState(true);
   const [internalPort, setInternalPort] = useState<number>(3000);
@@ -200,6 +214,7 @@ export default function NewAppModal({
     internalPort: number;
     customDomain: string;
     envVars: Array<{ key: string; value: string }>;
+    health?: HealthSettings;
     selected: boolean;
     inspecting?: boolean;
     inspectResult?: InspectResult;
@@ -265,6 +280,12 @@ export default function NewAppModal({
       setInternalPort(m.body.port);
       setCustomDomain(m.body.domain);
       setEnvVars(m.body.env);
+      setHealth({
+        path: m.body.healthCheckPath || '/',
+        status: m.body.healthCheckStatus || '',
+        timeout: m.body.startupTimeout ? String(m.body.startupTimeout) : '',
+        worker: m.body.healthCheck === 'none'
+      });
       setStageDefs(m.stageDefs);
       setDeployTaskId(running.id);
       setStep('deploying');
@@ -275,6 +296,7 @@ export default function NewAppModal({
     setSelectedOwner('all');
     setSelectedLanguage('all');
     setInspectResult(null);
+    setHealth(DEFAULT_HEALTH); // "no health check" must not carry over to the next app
     setDeployTaskId(null);
     loadReposList();
   }, [isOpen]);
@@ -446,6 +468,16 @@ export default function NewAppModal({
       prev.map((s) => (s.id === activeStackSvc.id ? { ...s, ...patch } : s))
     );
   };
+
+  const activeHealth = activeStackSvc ? activeStackSvc.health ?? DEFAULT_HEALTH : health;
+  const updateHealth = (patch: Partial<HealthSettings>) => {
+    if (isStackMode) updateActiveStackSvc({ health: { ...activeHealth, ...patch } });
+    else setHealth({ ...health, ...patch });
+  };
+  // Static and PHP sites are served by Nginx: without a process, HTTP is the only thing to check.
+  const canSkipHealthCheck = activeStackSvc
+    ? !!activeStackSvc.startCmd || activeStackSvc.detectedEngine === 'docker'
+    : !!startCmd || inspectResult?.detected_engine === 'docker';
 
   // Close directory dropdown when clicking outside
   useEffect(() => {
@@ -676,7 +708,7 @@ export default function NewAppModal({
           domain: exposureMode === 'none' ? '' : svc.customDomain,
           exposure: exposureMode,
           autoSsl: exposureMode === 'public' && !!svc.customDomain && autoSsl,
-          healthCheckPath: healthCheckPath.trim() || '/',
+          ...healthSpec(svc.health ?? DEFAULT_HEALTH),
           ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
           tunnelName: tunnelStatus?.tunnelName || tunnelStatus?.tunnelId,
           engine: svc.detectedEngine,
@@ -770,7 +802,7 @@ export default function NewAppModal({
       domain: exposureMode === 'none' ? '' : customDomain,
       exposure: exposureMode,
       autoSsl: exposureMode === 'public' && !!customDomain && autoSsl,
-      healthCheckPath: healthCheckPath.trim() || '/',
+      ...healthSpec(health),
       ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
       tunnelName: tunnelStatus?.tunnelName || tunnelStatus?.tunnelId,
       engine: inspectResult?.detected_engine, env: envVars.filter((e) => e.key.trim()), nodeMajor,
@@ -1699,18 +1731,62 @@ Check whether any port configuration, Docker compose settings, or environment va
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] text-[var(--muted-foreground)] mb-1">
-                    {t('deploy.healthCheckPath')}
+                {canSkipHealthCheck && (
+                  <label className="sm:col-span-2 flex items-start gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={activeHealth.worker}
+                      onChange={(e) => updateHealth({ worker: e.target.checked })}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      {t('deploy.noHealthCheck')}
+                      <span className="block text-[11px] text-[var(--muted-foreground)]">{t('deploy.noHealthCheckHint')}</span>
+                    </span>
                   </label>
-                  <Input
-                    type="text"
-                    value={healthCheckPath}
-                    onChange={(e) => setHealthCheckPath(e.target.value)}
-                    placeholder="/ or /api/health"
-                    className="h-8 text-xs font-mono"
-                  />
-                </div>
+                )}
+                {!(canSkipHealthCheck && activeHealth.worker) && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] text-[var(--muted-foreground)] mb-1">
+                        {t('deploy.healthCheckPath')}
+                      </label>
+                      <Input
+                        type="text"
+                        value={activeHealth.path}
+                        onChange={(e) => updateHealth({ path: e.target.value })}
+                        placeholder="/ or /api/health"
+                        className="h-8 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--muted-foreground)] mb-1">
+                        {t('deploy.healthCheckStatus')}
+                      </label>
+                      <Input
+                        type="text"
+                        value={activeHealth.status}
+                        onChange={(e) => updateHealth({ status: e.target.value })}
+                        placeholder={['', '/'].includes(activeHealth.path.trim()) ? '2xx,3xx,4xx' : '2xx,3xx'}
+                        className="h-8 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--muted-foreground)] mb-1">
+                        {t('deploy.startupTimeout')}
+                      </label>
+                      <Input
+                        type="number"
+                        min={10}
+                        max={900}
+                        value={activeHealth.timeout}
+                        onChange={(e) => updateHealth({ timeout: e.target.value })}
+                        placeholder="60"
+                        className="h-8 text-xs font-mono"
+                      />
+                    </div>
+                  </>
+                )}
 
                 <div>
                   <label className="block text-[11px] text-[var(--muted-foreground)] mb-1">
