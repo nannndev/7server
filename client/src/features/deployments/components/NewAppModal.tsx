@@ -24,6 +24,7 @@ import DnsPreFlightBadge from '@/features/tunnels/components/DnsPreFlightBadge';
 import { fetchCloudflareTunnelStatus } from '@/features/tunnels/api';
 import type { CloudflareTunnelStatus } from '@/features/tunnels/types';
 import { isPrivateOrTailscaleIp } from '../lib/requirements';
+import { parseDotenv } from '../lib/dotenv';
 
 interface NewAppModalProps {
   isOpen: boolean;
@@ -590,21 +591,12 @@ export default function NewAppModal({
   };
 
   const handleParseBulkEnv = () => {
-    const lines = bulkEnvText.split('\n');
-    const parsed: Array<{ key: string; value: string }> = [];
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const eqIdx = trimmed.indexOf('=');
-      if (eqIdx !== -1) {
-        const k = trimmed.substring(0, eqIdx).trim();
-        let v = trimmed.substring(eqIdx + 1).trim();
-        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-          v = v.slice(1, -1);
-        }
-        if (k) parsed.push({ key: k, value: v });
-      }
+    let parsed: Array<{ key: string; value: string }>;
+    try {
+      parsed = parseDotenv(bulkEnvText);
+    } catch (e: any) {
+      toast.error(e.message);
+      return;
     }
 
     if (parsed.length > 0) {
@@ -1905,12 +1897,13 @@ Check whether any port configuration, Docker compose settings, or environment va
                         className="h-8 text-xs font-mono flex-1 uppercase"
                       />
                       <span className="text-xs text-[var(--muted-foreground)] font-mono">=</span>
-                      <Input
-                        type="text"
+                      {/* A text input would drop the line breaks of a private key */}
+                      <textarea
+                        rows={Math.min(env.value.split('\n').length, 5)}
                         placeholder="VALUE"
                         value={env.value}
                         onChange={(e) => handleEnvChange(idx, 'value', e.target.value)}
-                        className="h-8 text-xs font-mono flex-1"
+                        className="min-h-8 px-3 py-1.5 text-xs font-mono flex-1 min-w-0 resize-none rounded-md border border-[var(--border)] bg-[var(--background)] focus:outline-none"
                       />
                       {currentEnvVars.length > 1 && (
                         <button

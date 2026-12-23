@@ -1,5 +1,6 @@
 import type { NormalizedRepo, InspectResult, DetectedEngine, SuggestedConfig } from './types.js';
 import { getOAuthConfig } from './store.js';
+import { parseDotenv } from '../deployments/dotenv.js';
 import { analyzeCompatibility } from './compatibilityInspector.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
@@ -667,22 +668,8 @@ export async function inspectGitHubRepo(
   if (envExampleFile) {
     const raw = await fetchRawFileContent(accessToken, owner, repo, cleanSubDir ? `${cleanSubDir}/${envExampleFile}` : envExampleFile, branch);
     if (raw) {
-      const vars: Array<{ key: string; value: string }> = [];
-      for (const line of raw.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eqIdx = trimmed.indexOf('=');
-        if (eqIdx !== -1) {
-          const k = trimmed.substring(0, eqIdx).trim();
-          let v = trimmed.substring(eqIdx + 1).trim();
-          if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-            v = v.slice(1, -1);
-          }
-          if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
-            vars.push({ key: k, value: v });
-          }
-        }
-      }
+      let vars: Array<{ key: string; value: string }> = [];
+      try { vars = parseDotenv(raw); } catch { /* a broken example only means no suggestions */ }
       if (vars.length > 0) {
         detected.suggested_env = vars;
       }

@@ -7,27 +7,16 @@ import { pm2Run } from './pm2.js';
 import { nginxSite } from './nginx.js';
 import { rollbackFunctions } from './rollback.js';
 import { healthCheck } from './health.js';
+import { formatDotenvValue, readEnvFunctions } from './dotenv.js';
 
 // Re-export all sub-modules for clean backward compatibility
 export * from './types.js';
 export * from './buildBlocks.js';
 export * from './docker.js';
+export * from './dotenv.js';
 export * from './pm2.js';
 export * from './nginx.js';
 export * from './remove.js';
-
-export function formatDotenvValue(val: string): string {
-  if (val === '') return '';
-  const trimmed = val.trim();
-  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-    return val;
-  }
-  if (/[\s#"'\\]/.test(val) || val.includes('\n')) {
-    const escaped = val.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    return `"${escaped}"`;
-  }
-  return val;
-}
 
 /** The checkout is a shallow clone of one branch, so a rollback or a push to another branch has to fetch its commit. */
 function checkoutCommit(sha: string, repo: string, appDir: string, auth: string, created: boolean): string {
@@ -66,8 +55,9 @@ export function buildDeployScript(s: DeploySpec, token?: string): string {
   if (!envKeys.has('NITRO_HOST')) defaultRuntimeEnv.push({ key: 'NITRO_HOST', value: '0.0.0.0' });
   if (!envKeys.has('NUXT_HOST')) defaultRuntimeEnv.push({ key: 'NUXT_HOST', value: '0.0.0.0' });
   if (!envKeys.has('HOSTNAME')) defaultRuntimeEnv.push({ key: 'HOSTNAME', value: '0.0.0.0' });
-  const allEnv = [...s.env, ...defaultRuntimeEnv];
-  const envLines = allEnv.map((e) => `printf '%s=%s\\n' ${sq(e.key)} ${sq(formatDotenvValue(e.value))}`).join('\n');
+  const allEnv = new Map([...s.env, ...defaultRuntimeEnv].map((e) => [e.key, e.value]));
+  const envNames = new Set(allEnv.keys());
+  const envLines = [...allEnv].map(([k, v]) => `printf '%s=%s\\n' ${sq(k)} ${sq(formatDotenvValue(v, envNames))}`).join('\n');
 
   return `set -eo pipefail
 export PATH="$PATH:/usr/local/bin:/usr/local/go/bin:$HOME/.bun/bin:$HOME/.local/bin"
@@ -83,6 +73,8 @@ step() { echo "@@STAGE $1"; }
 port_probe() { (exec 3<>/dev/tcp/127.0.0.1/$1) 2>/dev/null; }
 # Any unexpected failure under set -e names the command instead of exiting silently.
 trap 'echo "Deploy script stopped at line $LINENO: $BASH_COMMAND" >&2' ERR
+
+${readEnvFunctions}
 
 DEPLOY_SUCCESS=0
 ${rollbackFunctions(s, appDir, site)}
@@ -213,13 +205,19 @@ step env
 [ -d ${sq(workDir)} ] || { echo "Root directory ${s.rootDir} not found in repository"; exit 1; }
 cd ${sq(workDir)}
 export PATH="$PWD/node_modules/.bin:${sq(appDir)}/node_modules/.bin:$PATH"
-( umask 022
-{
-  if [ -f .env.example ]; then
-    grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env.example 2>/dev/null || true
-  fi
-${envLines || ':'}
-} | tr -d '\\r' | awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{k=$1; lines[k]=$0; if(!(k in seen)){order[++n]=k; seen[k]=1}} END{for(i=1;i<=n;i++) print lines[order[i]]}' > .env )
+( umask 022; {
+${envLines}
+} > .env )
+# Variables only .env.example has keep their example value.
+if [ -f .env.example ]; then
+  _7s_read_env .env
+  own=" \${_7S_KEYS[*]} "
+  _7s_read_env .env.example || echo "Warning: the rest of .env.example is skipped"
+  for k in "\${_7S_KEYS[@]}"; do
+    [[ $own == *" $k "* ]] || printf '%s\\n' "\${_7S_RAW[$k]}" >> .env
+  done
+fi
+_7s_read_env .env || exit 1
 chmod 644 .env 2>/dev/null || true
 chown -R "$TARGET_USER:$TARGET_GROUP" ${sq(appDir)} 2>/dev/null || true
 chmod -R u+rwX,go+rX ${sq(appDir)} 2>/dev/null || true

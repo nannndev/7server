@@ -221,6 +221,8 @@ export default function AppsTab() {
 
   const appActions = (app: WebAppInfo) => {
     const cd = `cd ${sq(app.path)} && `;
+    // Apps deployed by 7Server have a loader that reads .env without executing it.
+    const withEnv = (cmd: string) => `bash -c ${sq(`if [ -f .7server-env.sh ]; then . ./.7server-env.sh || exit 1; else set -a; [ -f .env ] && . ./.env; set +a; fi; ${cmd}`)}`;
     const list: { label: string; cmd: string; confirm?: boolean; action?: () => void }[] = [];
     if (app.gitBranch) {
       list.push({ label: t('webapps.gitStatusLog'), cmd: `${cd}git status -sb && echo "---" && git log --oneline -5` });
@@ -232,9 +234,9 @@ export default function AppsTab() {
       list.push({ label: t('webapps.artisanMigrate'), cmd: `${cd}php artisan migrate:status 2>&1` });
     }
     if (app.type.includes('Node') || app.type.includes('Next') || app.type.includes('Vite') || app.type.includes('Nuxt')) {
-      list.push({ label: t('webapps.pm2Restart'), cmd: `${cd}set -a; [ -f .env ] && . ./.env; set +a; pm2 restart ${sq(app.name)} --update-env 2>&1`, confirm: true });
-      list.push({ label: t('webapps.npmBuildAndRestart'), cmd: `${cd}set -a; [ -f .env ] && . ./.env; set +a; npm run build 2>&1 && pm2 restart ${sq(app.name)} --update-env 2>&1`, confirm: true });
-      list.push({ label: t('webapps.npmBuild'), cmd: `${cd}set -a; [ -f .env ] && . ./.env; set +a; npm run build 2>&1 | tail -n 40`, confirm: true });
+      list.push({ label: t('webapps.pm2Restart'), cmd: `${cd}${withEnv(`pm2 restart ${sq(app.name)} --update-env 2>&1`)}`, confirm: true });
+      list.push({ label: t('webapps.npmBuildAndRestart'), cmd: `${cd}${withEnv(`npm run build 2>&1 && pm2 restart ${sq(app.name)} --update-env 2>&1`)}`, confirm: true });
+      list.push({ label: t('webapps.npmBuild'), cmd: `${cd}${withEnv('npm run build 2>&1 | tail -n 40')}`, confirm: true });
     }
     if (app.type.includes('Docker')) {
       list.push({ label: t('webapps.dockerRestart'), cmd: `docker restart ${sq(`7server-${app.name}`)} 2>&1`, confirm: true });
