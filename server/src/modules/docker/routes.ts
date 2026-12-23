@@ -119,7 +119,7 @@ dockerRoutes.post('/servers/:id/docker/compose', need('service.control'), withSe
   // pull/up can download images: allow up to 5 minutes
   runDocker(t, composeCommand(req.body?.project, req.body?.workingDir, String(req.body?.action), req.body?.configFiles), 300000)));
 
-dockerRoutes.get('/servers/:id/docker/compose/file', withServer((t, req) =>
+dockerRoutes.get('/servers/:id/docker/compose/file', need('service.control'), withServer((t, req) =>
   readComposeFile(t, String(req.query.workingDir || ''), String(req.query.configFile || 'docker-compose.yml'))));
 
 dockerRoutes.post('/servers/:id/docker/compose/deploy', need('service.control'), withServer((t, req) =>

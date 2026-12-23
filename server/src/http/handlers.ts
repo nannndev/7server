@@ -1,5 +1,5 @@
 // Route helpers that resolve the target from the URL once, so route bodies only contain domain logic.
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { getServerById } from '../modules/servers/store.js';
 import { getConnection } from '../databases/store.js';
 import { getAdapter } from '../databases/registry.js';
@@ -10,6 +10,15 @@ import type { DbConnection } from '../databases/types.js';
 export function isServerAllowed(userServers: string[] | '*' | undefined, serverId: string): boolean {
   if (!userServers || userServers === '*') return true;
   return Array.isArray(userServers) && userServers.includes(serverId);
+}
+
+/** Rejects /servers/:id/* for a server outside the user's scope. Unknown ids pass, so /servers/test and 404s still work. */
+export function serverScope(req: Request, res: Response, next: NextFunction) {
+  const serverId = req.params.id as string;
+  if (!isServerAllowed(req.user?.servers, serverId) && getServerById(serverId, false)) {
+    return res.status(403).json({ success: false, error: 'Forbidden: Akses ke server ini dibatasi untuk akun Anda' });
+  }
+  next();
 }
 
 /** Resolves :id to a server (with credentials) and checks user server scope. */

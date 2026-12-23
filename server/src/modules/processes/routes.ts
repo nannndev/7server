@@ -3,7 +3,7 @@ import { fetchListeningPorts, fetchNginxSites, fetchWebApps } from '../deploymen
 import { fetchPm2AndSupervisor, fetchRunningProcesses, fetchServices, managePm2Process, manageProcess, manageService, manageSupervisorProcess } from './service.js';
 import { getServerById } from '../servers/store.js';
 import { manageDockerContainer } from '../docker/service.js';
-import { need } from '../../http/auth.js';
+import { can, need } from '../../http/auth.js';
 import { isServerAllowed, withServer } from '../../http/handlers.js';
 import { parseDeploySpec, buildRemoveScript, buildPointDomainScript, formatDotenvValue } from '../deployments/deploy.js';
 import {
@@ -118,7 +118,12 @@ processesRoutes.post('/servers/:id/webapps/deploy', need('service.control'), wit
   });
 }));
 
-processesRoutes.get('/servers/:id/webapps/configs', withServer(async (t) => listDeployConfigs(t.id)));
+processesRoutes.get('/servers/:id/webapps/configs', withServer(async (t, req) => {
+  const configs = listDeployConfigs(t.id);
+  if (can(req, 'service.control')) return configs;
+  // Same rule as /webapps/:appName/env: variable names are fine to show, values are secrets.
+  return configs.map((c) => ({ ...c, spec: { ...c.spec, env: c.spec.env.map((e) => ({ key: e.key, value: '' })) } }));
+}));
 
 processesRoutes.get('/servers/:id/webapps/:appName/history', withServer(async (t, req) =>
   listDeployHistory(t.id, String(req.params.appName || ''))

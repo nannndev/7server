@@ -238,6 +238,10 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   return res.status(401).json({ success: false, error: 'Unauthorized: Token tidak valid atau kedaluwarsa' });
 }
 
+/** True when the signed-in user holds the permission. For handlers that adapt their answer instead of rejecting. */
+export const can = (req: Request, permission: Permission): boolean =>
+  req.user?.role === 'admin' || !!req.user?.permissions?.includes(permission);
+
 /**
  * Middleware to gate routes by required permission.
  * Usage: router.post('/servers/:id/restart', need('service.control'), handler);
@@ -248,7 +252,7 @@ export function need(permission: Permission) {
       return res.status(401).json({ success: false, error: 'Unauthorized' });
     }
 
-    if (req.user.role === 'admin' || (req.user.permissions && req.user.permissions.includes(permission))) {
+    if (can(req, permission)) {
       return next();
     }
 

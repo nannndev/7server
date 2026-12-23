@@ -60,7 +60,7 @@ monitoringRoutes.get('/monitor', (_req: Request, res: Response) => {
   res.json({ success: true, data: { settings: getMonitorSettings(), status: getMonitorStatus(), history: getAlertHistory(60) } });
 });
 
-monitoringRoutes.put('/monitor', (req: Request, res: Response) => {
+monitoringRoutes.put('/monitor', need('server.manage'), (req: Request, res: Response) => {
   try {
     res.json({ success: true, data: updateMonitorSettings(req.body) });
   } catch (err: any) {
@@ -68,12 +68,12 @@ monitoringRoutes.put('/monitor', (req: Request, res: Response) => {
   }
 });
 
-monitoringRoutes.post('/monitor/run', async (_req: Request, res: Response) => {
+monitoringRoutes.post('/monitor/run', need('service.control'), async (_req: Request, res: Response) => {
   await runMetricsPollNow();
   res.json({ success: true, data: { settings: getMonitorSettings(), status: getMonitorStatus(), history: getAlertHistory(60) } });
 });
 
-monitoringRoutes.post('/monitor/discord-test', async (_req: Request, res: Response) => {
+monitoringRoutes.post('/monitor/discord-test', need('server.manage'), async (_req: Request, res: Response) => {
   try {
     await sendDiscord('✅ **7Server**: notifikasi Discord berhasil terhubung.', 'ok');
     res.json({ success: true });
@@ -82,7 +82,7 @@ monitoringRoutes.post('/monitor/discord-test', async (_req: Request, res: Respon
   }
 });
 
-monitoringRoutes.post('/monitor/telegram-test', async (_req: Request, res: Response) => {
+monitoringRoutes.post('/monitor/telegram-test', need('server.manage'), async (_req: Request, res: Response) => {
   try {
     await sendTelegram('✅ 7Server: notifikasi Telegram berhasil terhubung.');
     res.json({ success: true });
@@ -91,7 +91,7 @@ monitoringRoutes.post('/monitor/telegram-test', async (_req: Request, res: Respo
   }
 });
 
-monitoringRoutes.post('/monitor/webhook-test', async (_req: Request, res: Response) => {
+monitoringRoutes.post('/monitor/webhook-test', need('server.manage'), async (_req: Request, res: Response) => {
   try {
     await sendCustomWebhook('✅ 7Server: notifikasi Custom Webhook berhasil terhubung.', 'ok');
     res.json({ success: true });
@@ -100,7 +100,7 @@ monitoringRoutes.post('/monitor/webhook-test', async (_req: Request, res: Respon
   }
 });
 
-monitoringRoutes.post('/monitor/alerts/:key/ack', (req: Request, res: Response) => {
+monitoringRoutes.post('/monitor/alerts/:key/ack', need('service.control'), (req: Request, res: Response) => {
   const ok = acknowledgeAlert(decodeURIComponent(String(req.params.key || '')));
   res.json({ success: ok, data: getMonitorStatus() });
 });
@@ -110,7 +110,7 @@ monitoringRoutes.get('/monitor/history', (req: Request, res: Response) => {
   res.json({ success: true, data: getAlertHistory(limit) });
 });
 
-monitoringRoutes.delete('/monitor/history', (_req: Request, res: Response) => {
+monitoringRoutes.delete('/monitor/history', need('server.manage'), (_req: Request, res: Response) => {
   clearAlertHistory();
   res.json({ success: true });
 });
@@ -119,7 +119,7 @@ monitoringRoutes.get('/uptime', (_req: Request, res: Response) => {
   res.json({ success: true, data: getUptime() });
 });
 
-monitoringRoutes.post('/uptime/run', async (_req: Request, res: Response) => {
+monitoringRoutes.post('/uptime/run', need('service.control'), async (_req: Request, res: Response) => {
   await runUptimeChecks();
   res.json({ success: true, data: getUptime() });
 });
@@ -132,7 +132,7 @@ monitoringRoutes.put('/status-page', need('server.manage'), (req: Request, res: 
   res.json({ success: true, data: updateStatusPage(req.body) });
 });
 
-monitoringRoutes.post('/updates/run', async (_req: Request, res: Response) => {
+monitoringRoutes.post('/updates/run', need('service.control'), async (_req: Request, res: Response) => {
   await runUpdateChecks();
   res.json({ success: true });
 });

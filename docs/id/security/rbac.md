@@ -14,6 +14,11 @@ Kelola akses multi-pengguna dengan pembagian peran (*roles*) dan pembatasan caku
 | **Kelola Firewall UFW** | ✅ Penuh | ✅ Penuh | ❌ Diblokir |
 | **Start / Stop Kontainer** | ✅ Penuh | ✅ Penuh | ❌ Diblokir |
 | **Lihat Metrik & Log** | ✅ Penuh | ✅ Penuh | ✅ Read-only |
+| **Jalankan Query Database** | ✅ Penuh | ✅ Penuh | ✅ Read-only |
+| **Koneksi & Dump Database** | ✅ Penuh | ✅ Penuh | ❌ Diblokir |
+| **Baca Isi File & Unduh Backup** | ✅ Penuh | ✅ Penuh | ❌ Diblokir |
+| **Terbitkan / Perbarui Sertifikat** | ✅ Penuh | ✅ Penuh | ❌ Diblokir |
+| **Pengaturan Alert, Impor / Ekspor Server** | ✅ Penuh | ❌ Tidak | ❌ Tidak |
 
 ---
 

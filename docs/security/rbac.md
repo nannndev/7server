@@ -17,7 +17,11 @@
 | **Manage UFW Firewall** | ✅ Full | ✅ Full | ❌ Blocked |
 | **Start/Stop Containers** | ✅ Full | ✅ Full | ❌ Blocked |
 | **View Telemetry & Logs** | ✅ Full | ✅ Full | ✅ Read-only |
-| **Execute Databases Queries**| ✅ Full | ✅ Full | ❌ Blocked |
+| **Execute Database Queries** | ✅ Full | ✅ Full | ✅ Read-only |
+| **Database Connections & Dumps** | ✅ Full | ✅ Full | ❌ Blocked |
+| **Read File Contents & Download Backups** | ✅ Full | ✅ Full | ❌ Blocked |
+| **Issue / Renew Certificates** | ✅ Full | ✅ Full | ❌ Blocked |
+| **Alert Settings, Server Import / Export** | ✅ Full | ❌ None | ❌ None |
 
 ---
 
