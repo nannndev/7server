@@ -43,7 +43,9 @@ async function sudoFile(t: ServerCredentials, cmd: string, input = ''): Promise<
   return r.stdout;
 }
 
-filesRoutes.get('/servers/:id/files/download', async (req: Request, res: Response) => {
+// Reading contents can reach .env files and private keys (read also retries through sudo), so it needs
+// the same permission as writing. Listing a folder does not.
+filesRoutes.get('/servers/:id/files/download', need('terminal.open'), async (req: Request, res: Response) => {
   const target = sftpTarget(req, res); if (!target) return;
   const file = String(req.query.path || '');
   try {
@@ -60,7 +62,7 @@ filesRoutes.get('/servers/:id/files/download', async (req: Request, res: Respons
   }
 });
 
-filesRoutes.get('/servers/:id/files/read', async (req: Request, res: Response) => {
+filesRoutes.get('/servers/:id/files/read', need('terminal.open'), async (req: Request, res: Response) => {
   const target = sftpTarget(req, res); if (!target) return;
   const file = String(req.query.path || '');
   const tooBig = new Error('File terlalu besar untuk diedit (>1MB), gunakan download');

@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { QueryError } from '../../databases/sql.js';
 import { createConnection, deleteConnection, getConnection, listConnections, updateConnection } from '../../databases/store.js';
 import { describeAdapters, getAdapter } from '../../databases/registry.js';
@@ -6,10 +6,20 @@ import { discoverDatabases } from '../../databases/discovery.js';
 import { getServerById } from '../servers/store.js';
 import { inferRelations } from '../../databases/schema.js';
 import { run as runDb, runDump } from '../../databases/runner.js';
-import { withDb, withServer } from '../../http/handlers.js';
+import { isServerAllowed, withDb, withServer } from '../../http/handlers.js';
+import { can, need } from '../../http/auth.js';
 import { writeAudit } from '../../infra/audit.js';
 
 export const databasesRoutes = Router();
+
+// These paths name a connection, not a server, so the server scope is checked through the connection.
+databasesRoutes.use('/db/connections/:cid', (req: Request, res: Response, next: NextFunction) => {
+  const conn = getConnection(req.params.cid as string);
+  if (conn && !isServerAllowed(req.user?.servers, conn.serverId)) {
+    return res.status(403).json({ success: false, error: 'Forbidden: Akses ke database di server ini dibatasi untuk akun Anda' });
+  }
+  next();
+});
 
 databasesRoutes.get('/db/engines', (_req: Request, res: Response) => res.json({ success: true, data: describeAdapters() }));
 
@@ -17,7 +27,7 @@ databasesRoutes.get('/servers/:id/db/discover', withServer((t) => discoverDataba
 databasesRoutes.get('/servers/:id/db/connections', (req: Request, res: Response) =>
   res.json({ success: true, data: listConnections(req.params.id as string) }));
 
-databasesRoutes.post('/servers/:id/db/connections', (req: Request, res: Response) => {
+databasesRoutes.post('/servers/:id/db/connections', need('db.write'), (req: Request, res: Response) => {
   try {
     if (!getServerById(req.params.id as string)) return res.status(404).json({ success: false, error: 'Server not found' });
     res.status(201).json({ success: true, data: createConnection({ ...req.body, serverId: req.params.id }) });
@@ -26,7 +36,7 @@ databasesRoutes.post('/servers/:id/db/connections', (req: Request, res: Response
   }
 });
 
-databasesRoutes.put('/db/connections/:cid', (req: Request, res: Response) => {
+databasesRoutes.put('/db/connections/:cid', need('db.write'), (req: Request, res: Response) => {
   try {
     const c = updateConnection(req.params.cid as string, req.body);
     if (!c) return res.status(404).json({ success: false, error: 'Connection not found' });
@@ -36,7 +46,7 @@ databasesRoutes.put('/db/connections/:cid', (req: Request, res: Response) => {
   }
 });
 
-databasesRoutes.delete('/db/connections/:cid', (req: Request, res: Response) => {
+databasesRoutes.delete('/db/connections/:cid', need('db.write'), (req: Request, res: Response) => {
   res.json({ success: deleteConnection(req.params.cid as string) });
 });
 
@@ -88,17 +98,19 @@ databasesRoutes.get('/db/connections/:cid/structure', withDb(async ({ server, co
   return adapter.parseDescribe!(await runDb(server, conn, adapter.describe(conn, String(req.query.object || ''), (req.query.database as string) || undefined)));
 }));
 
-databasesRoutes.post('/db/connections/:cid/query', withDb(async ({ server, conn, adapter }, req) => {
+databasesRoutes.post('/db/connections/:cid/query', need('db.read'), withDb(async ({ server, conn, adapter }, req) => {
   const text = String(req.body?.query || '');
   if (text.length > 200_000) throw new QueryError('Query terlalu panjang');
   const started = Date.now();
-  const out = await runDb(server, conn, adapter.query(conn, text, req.body?.database || undefined));
+  // Without db.write the query runs under the read-only guard, even on a write-enabled connection.
+  const c = can(req, 'db.write') ? conn : { ...conn, allowWrite: false };
+  const out = await runDb(server, c, adapter.query(c, text, req.body?.database || undefined));
   const truncated = out.endsWith('__VPSHUB_TRUNCATED__');
   const parsed = adapter.parseQuery(truncated ? out.slice(0, -'__VPSHUB_TRUNCATED__'.length) : out);
   return { ...parsed, ms: Date.now() - started, truncated: truncated || undefined };
 }));
 
-databasesRoutes.get('/db/connections/:cid/dump', async (req: Request, res: Response) => {
+databasesRoutes.get('/db/connections/:cid/dump', need('db.write'), async (req: Request, res: Response) => {
   const conn = getConnection(req.params.cid as string);
   if (!conn) return res.status(404).json({ success: false, error: 'Connection not found' });
   const server = getServerById(conn.serverId, true);

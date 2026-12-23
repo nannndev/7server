@@ -9,6 +9,7 @@ import { csrfOriginCheck } from './http/csrf.js';
 import { loginHandler, loginTotpHandler, requireAuth } from './http/auth.js';
 import { needsSetup, setupNeedsCode, completeSetup } from './modules/users/setup.js';
 import { auditMiddleware } from './http/audit.js';
+import { serverScope } from './http/handlers.js';
 import { errorHandler } from './http/errors.js';
 import { monitoringRoutes, statusPagePublicRoutes } from './modules/monitoring/routes.js';
 import { transferRoutes } from './modules/servers/transferRoutes.js';
@@ -74,6 +75,8 @@ export function createApp() {
   });
   // Everything under /api below this line requires the token; keep routers after requireAuth.
   app.use('/api', requireAuth, auditMiddleware);
+  // Checked here so routes that look the server up themselves (logs, metrics, history, ...) can't miss it.
+  app.use('/api/servers/:id', serverScope);
 
   // Order matters where paths overlap (e.g. /servers/test and /servers/batch-exec vs /servers/:id):
   // this is the order the routes had in the old single-file server.

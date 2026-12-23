@@ -1,10 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { getServerById, updateServer } from './store.js';
+import { need } from '../../http/auth.js';
 import { testConnection } from '../../infra/ssh.js';
 
 export const diagnosticsRoutes = Router();
 
-diagnosticsRoutes.post('/servers/test', async (req: Request, res: Response) => {
+// Connects to any host in the body, so it goes with adding a server.
+diagnosticsRoutes.post('/servers/test', need('server.manage'), async (req: Request, res: Response) => {
   try {
     const result = await testConnection(req.body);
     res.json(result);

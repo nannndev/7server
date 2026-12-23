@@ -65,7 +65,7 @@ backupRoutes.delete(
 );
 
 // Download a backup file directly
-backupRoutes.get('/servers/:id/backups/download', async (req: Request, res: Response) => {
+backupRoutes.get('/servers/:id/backups/download', need('service.control'), async (req: Request, res: Response) => {
   const target = sftpTarget(req, res);
   if (!target) return;
 
@@ -132,7 +132,7 @@ backupRoutes.delete(
     return { success: true };
   })
 );
-backupRoutes.get('/servers/:id/backups/s3/:destId/download', async (req: Request, res: Response) => {
+backupRoutes.get('/servers/:id/backups/s3/:destId/download', need('service.control'), async (req: Request, res: Response) => {
   const target = sftpTarget(req, res);
   if (!target) return;
   try {
