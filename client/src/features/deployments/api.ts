@@ -1,5 +1,5 @@
 import { API_BASE, apiFetch, jsonPost, unwrap } from '@/shared/api/client';
-import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployHistoryRecord, DeployJobInfo } from '@/features/deployments/types';
+import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployHistoryRecord, DeployJobInfo, AppWebhook } from '@/features/deployments/types';
 
 export async function fetchWebApps(id: string): Promise<WebAppInfo[]> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/webapps`);
@@ -28,7 +28,7 @@ export async function fetchDeployJobs(): Promise<DeployJobInfo[]> {
   return unwrap(await apiFetch(`${API_BASE}/deploys`), 'Failed to fetch running deploys');
 }
 
-export async function fetchAppWebhook(serverId: string, appName: string): Promise<{ autoDeploy: boolean; webhookSecret: string; allowLockfileChanges: boolean }> {
+export async function fetchAppWebhook(serverId: string, appName: string): Promise<AppWebhook> {
   return unwrap(await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/webhook`), 'Failed to fetch webhook config');
 }
 
@@ -36,7 +36,7 @@ export async function updateDeployConfig(
   serverId: string,
   appName: string,
   patch: { autoDeploy?: boolean; regenerateWebhook?: boolean; specPatch?: Record<string, any> }
-): Promise<SavedDeployConfig> {
+): Promise<SavedDeployConfig & { warning?: string }> {
   const res = await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/config`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -62,19 +62,14 @@ export async function saveAppEnv(serverId: string, appName: string, content: str
   return unwrap(res, 'Failed to save .env');
 }
 
-export async function setupGitHubAutoDeployWebhook(
-  serverId: string,
-  appName: string,
-  owner: string,
-  repo: string,
-  webhookUrl?: string
-): Promise<{ success: boolean; message?: string; alreadyExists?: boolean; webhookUrl?: string }> {
-  const res = await apiFetch(`${API_BASE}/git/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/webhook`, {
+/** Creates or updates the webhook on GitHub and turns auto-deploy on. `origin`: where GitHub reaches this dashboard. */
+export async function setupAutoDeploy(serverId: string, appName: string, origin: string): Promise<{ hook: { repo: string; url: string }; warning?: string }> {
+  const res = await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/auto-deploy`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ serverId, appName, webhookUrl })
+    body: JSON.stringify({ origin })
   });
-  return unwrap(res, 'Gagal mengonfigurasi webhook GitHub');
+  return unwrap(res, 'Failed to set up auto-deploy');
 }
 
 export { jsonPost };

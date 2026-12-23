@@ -28,10 +28,10 @@ import {
 import NewAppModal from '@/features/deployments/components/NewAppModal';
 import {
   DeployHistoryModal,
-  WebhookConfigModal,
   AppLogsModal,
   AppEnvModal
 } from '@/features/deployments/components/AppLifecycleModals';
+import { AutoDeployModal } from '@/features/deployments/components/AutoDeployModal';
 import { AppSettings } from '@/features/deployments/components/AppSettings';
 import { isContainer } from '@/features/deployments/lib/settings';
 import { useTaskManager } from '@/shared/tasks/TaskContext';
@@ -873,7 +873,7 @@ export default function AppsTab() {
       )}
 
       {webhookFor && (
-        <WebhookConfigModal
+        <AutoDeployModal
           serverId={server.id}
           appName={webhookFor}
           onClose={() => setWebhookFor(null)}

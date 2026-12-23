@@ -55,6 +55,7 @@ export interface SavedDeployConfig {
     postDeployCmd?: string;
     allowLockfileChanges?: boolean;
     autoSsl?: boolean;
+    watchPaths?: string[];
   };
   autoDeploy: boolean;
   lastDeployAt?: string;
@@ -65,6 +66,31 @@ export interface SavedDeployConfig {
   pending?: string[];
   /** What makes the pending env variables live. */
   envNeeds?: 'restart' | 'redeploy' | null;
+}
+
+/** A call of the app's webhook and what came of it. */
+export interface WebhookDelivery {
+  at: string;
+  result: 'deploy' | 'ignored' | 'rejected';
+  reason?: string;
+  event?: string;
+  branch?: string;
+  commit?: string;
+  message?: string;
+  sender?: string;
+}
+
+export interface AppWebhook {
+  autoDeploy: boolean;
+  webhookSecret: string;
+  allowLockfileChanges: boolean;
+  repo: string;
+  rootDir: string;
+  watchPaths: string[];
+  githubConnected: boolean;
+  /** The webhook 7Server set up on GitHub; null when there is none or it was added by hand. */
+  hook: { repo: string; url: string } | null;
+  deliveries: WebhookDelivery[];
 }
 
 export interface DeployHistoryRecord {

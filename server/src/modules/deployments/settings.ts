@@ -25,8 +25,8 @@ export function changedEnvKeys(before: Env, after: Env): { added: string[]; chan
   };
 }
 
-// allowLockfileChanges and tunnelName only matter during the next deploy: the running app is the same with or without them.
-const NOT_LIVE = new Set(['appName', 'commitSha', 'autoDeploy', 'allowLockfileChanges', 'tunnelName', 'env']);
+// allowLockfileChanges and tunnelName only matter during the next deploy, watchPaths for the next push: the running app is the same with or without them.
+const NOT_LIVE = new Set(['appName', 'commitSha', 'autoDeploy', 'watchPaths', 'allowLockfileChanges', 'tunnelName', 'env']);
 const DEFAULTS: Record<string, unknown> = { exposure: 'public', healthCheckPath: '/' };
 const effective = (s: DeploySpec, key: string) => {
   const v = (s as any)[key];

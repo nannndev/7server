@@ -8,6 +8,8 @@ import { buildDeployScript } from './deploy.js';
 import type { DeploySpec } from './types.js';
 import { DeploySkipped, waitForDeployTurn } from './queue.js';
 import { streamJob } from '../../infra/jobs.js';
+import { recordDelivery, recordRejected } from './deliveries.js';
+import { skipReason } from './pushFilter.js';
 import { startDeployJob, type DeployJob } from './jobs.js';
 import {
   createDeployRecord,
@@ -17,7 +19,8 @@ import {
   saveDeployConfig,
   startDeployRecord,
   updateDeployMeta,
-  type DeployHistoryRecord
+  type DeployHistoryRecord,
+  type SavedDeployConfig
 } from './store.js';
 
 export interface TrackedDeployOpts {
@@ -31,6 +34,8 @@ export interface TrackedDeployOpts {
   pauseAutoDeploy?: boolean;
   /** Reads the spec again when the deploy's turn comes, so settings changed while it waited are used. */
   currentSpec?: () => DeploySpec;
+  /** Runs once the deploy succeeded. What it returns is added to the log; it cannot fail the deploy. */
+  afterSuccess?: () => Promise<string>;
 }
 
 /** Starts a deploy that runs to its end on its own. Follow, or cancel, it through the returned job. */
@@ -118,6 +123,9 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
       lastStatus: status,
       ...(result.ok ? { deployedSpec: spec } : {})
     });
+    if (result.ok && opts.afterSuccess) {
+      job.append(`\n${await opts.afterSuccess().catch((err: any) => `Warning: ${err?.message || err}`)}\n`);
+    }
     return result;
   } catch (err: any) {
     if (err instanceof DeploySkipped) {
@@ -180,6 +188,7 @@ export function verifyWebhookSignature(
   return false;
 }
 
+/** Handles a webhook call and notes it, with the reason when nothing is deployed, for the app's list of deliveries. */
 export function handleDeployWebhook(
   serverId: string,
   appName: string,
@@ -193,9 +202,18 @@ export function handleDeployWebhook(
   if (!cfg) return { status: 404, payload: { error: 'Deploy configuration not found' } };
 
   if (!verifyWebhookSignature(cfg.webhookSecret, rawBody, signatureHeader, gitlabTokenOrQueryToken)) {
+    recordRejected(serverId, appName, 'The secret does not match');
     return { status: 401, payload: { error: 'Invalid webhook signature' } };
   }
 
+  const result = answerWebhook(cfg, body, event);
+  recordDelivery(serverId, appName, result.status === 202 ? 'deploy' : 'ignored', result.payload.reason ?? result.payload.error, body, event);
+  return result;
+}
+
+function answerWebhook(cfg: SavedDeployConfig, body: any, event?: string): { status: number; payload: any } {
+  const { serverId, appName } = cfg;
+  if (event === 'ping') return { status: 200, payload: { ignored: true, reason: 'Test call from GitHub: the webhook works' } };
   // GitHub sends "push", GitLab "Push Hook". A call without an event header is a manual trigger (e.g. curl with ?token=).
   if (event && !/^push( hook)?$/i.test(event)) {
     return { status: 200, payload: { ignored: true, reason: `Event "${event}" does not trigger a deploy` } };
@@ -213,6 +231,9 @@ export function handleDeployWebhook(
   if ((ref || event) && ref !== expectedRef) {
     return { status: 200, payload: { ignored: true, reason: `Push was to ${ref || 'an unknown ref'}, watching ${expectedRef}` } };
   }
+
+  const skip = skipReason(body, cfg.spec.watchPaths);
+  if (skip) return { status: 200, payload: { ignored: true, reason: skip } };
 
   const server = getServerById(serverId, true);
   if (!server) return { status: 404, payload: { error: 'Server not found' } };
@@ -239,7 +260,7 @@ export function handleDeployWebhook(
     }
   ).catch((err) => {
     if (err instanceof DeploySkipped) return;
-    console.warn(`[deploy-webhook] ${serverId}/${appName} failed:`, err?.message);
+    console.warn('[deploy-webhook] %s/%s failed: %s', serverId, appName, err?.message);
   });
 
   return { status: 202, payload: { accepted: true, appName, branch: cfg.spec.branch } };

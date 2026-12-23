@@ -166,7 +166,7 @@ Details that keep small servers and odd repos working:
 
 **Rolling back.** The deploy history of an app has a **Rollback** button on every successful deploy. Any commit works as long as it still exists on GitHub, also when it is on another branch or older than the current clone. Two options:
 
-- **Also restore the settings and env variables of that deploy** (off by default): uses the commands, env variables and health check settings saved with that deploy, and keeps them once the rollback succeeds. Domain, port and branch stay as they are now. Deploys from before this feature have no saved settings.
+- **Also restore the settings and env variables of that deploy** (off by default): uses the commands, env variables and health check settings saved with that deploy, and keeps them once the rollback succeeds. Domain, port, branch and watched paths stay as they are now. Deploys from before this feature have no saved settings.
 - **Pause auto-deploy** (on by default when auto-deploy is enabled): otherwise the next push replaces the rollback. If the rollback fails, auto-deploy is turned on again.
 
 A successful deploy shows **Visit App**. A failed one stops at the stage that broke, keeps the full log, and offers **Retry Deploy**, **Back to Configuration** and **Fix with AI Copilot**.
@@ -247,6 +247,34 @@ The **Apps** tab lists every folder in `/var/www` with its detected framework, N
 - Every change is in the [audit log](/security/sessions-audit) with the old and new value. For environment variables, only the names are logged.
 - Viewers can open the page but not change anything.
 
+### Auto-deploy
+
+With auto-deploy on, a push to the app's branch deploys it. The repository needs a webhook for that, and 7Server can add it:
+
+- **In the wizard**, tick **Deploy automatically on every push**. The webhook is added once the app is live.
+- **For an existing app**, open **Actions → Auto-Deploy Webhook** and click **Set up on GitHub**.
+
+Both ask for the **public address of this dashboard**, because GitHub has to reach it from the internet. `localhost` and private addresses are refused. The connected GitHub account needs admin access to the repository and a token with the `admin:repo_hook` scope (fine-grained tokens: **Webhooks**, read and write). In 7Server it needs the permission to manage servers, so operators can deploy but not set up webhooks. They can still add one by hand with the URL and secret under **Add the webhook by hand**.
+
+- **Setting it up again** updates the same webhook: the address, the secret and the repository.
+- **Regenerating the secret** also changes it on GitHub.
+- **Turning auto-deploy off or deleting the app** removes the webhook from GitHub. If that fails, 7Server says so and links to the page where you can delete it. A webhook added by hand is never touched. The pause of a rollback keeps the webhook.
+
+**Watched paths** limit which pushes deploy the app. In a monorepo, an app that watches `backend` is not redeployed by a push that only changes `frontend`. The wizard fills in the app's root directory.
+
+| Path | Matches |
+| :--- | :--- |
+| `backend` | everything in the folder `backend` |
+| `package.json` | that file in the repository root |
+| `apps/*/src` | `apps/web/src`, but not `apps/web/lib/src` |
+| `**/*.sql` | every `.sql` file, in any folder |
+
+Paths start at the repository root, also when the app has another root directory. Add shared folders and a root lockfile yourself if the app depends on them. When GitHub does not send the full list of changed files (forced pushes, new branches, very large pushes), the app is deployed.
+
+**`[skip deploy]`** in the message of the latest commit of a push skips the deploy.
+
+**Latest webhook calls** in the same dialog shows the last 20 calls, and for each push that was not deployed, why. Of calls with a wrong secret, only the last one is kept.
+
 ### Editing .env
 
 After **Edit .env** is saved, 7Server tells you what makes the new values live:
@@ -263,7 +291,7 @@ A redeploy also brings in the latest commit of the branch.
 
 ### Delete app
 
-**Delete app** removes everything a deploy set up for that folder:
+**Delete app** removes everything a deploy set up for that folder, and the webhook 7Server added on GitHub:
 
 1. PM2 processes running from the folder
 2. the Docker container and any compose stack in the folder

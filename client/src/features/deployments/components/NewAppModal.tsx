@@ -16,7 +16,9 @@ import { useTaskManager } from '@/shared/tasks/TaskContext';
 import { updateServer, fetchSoftware } from '@/features/servers/api';
 import { MARKETPLACE_CATALOG, generateBatchToolsScript } from '@/features/servers/lib/templates';
 import { requiredSoftware, planInstall, freePort, needsStartCmd } from '@/features/deployments/lib/requirements';
-import { fetchListeningPorts } from '@/features/deployments/api';
+import { fetchAppWebhook, fetchListeningPorts } from '@/features/deployments/api';
+import { splitPaths, suggestedOrigin, suggestedPaths } from '@/features/deployments/lib/autoDeploy';
+import { useCan } from '@/features/auth/AuthContext';
 import { SudoPasswordModal } from '@/features/servers/components/SudoPasswordModal';
 import { RepoPicker, useRepoPicker } from './RepoPicker';
 import { DeployProgress, type PipelineStage } from './DeployProgress';
@@ -196,6 +198,10 @@ export default function NewAppModal({
   const [health, setHealth] = useState<HealthSettings>(DEFAULT_HEALTH);
   const [postDeployCmd, setPostDeployCmd] = useState('');
   const [allowLockfileChanges, setAllowLockfileChanges] = useState(false);
+  const canSetUpHook = useCan('server.manage');
+  const [autoDeploy, setAutoDeploy] = useState(false);
+  const [autoDeployOrigin, setAutoDeployOrigin] = useState(() => suggestedOrigin(window.location.origin));
+  const [watchPaths, setWatchPaths] = useState<string | null>(null); // null: the app's own folder
   const [autoSsl, setAutoSsl] = useState(true);
   const [internalPort, setInternalPort] = useState<number>(3000);
   const [envVars, setEnvVars] = useState<Array<{ key: string; value: string }>>([
@@ -305,6 +311,8 @@ export default function NewAppModal({
     setInspectResult(null);
     setHealth(DEFAULT_HEALTH); // "no health check" must not carry over to the next app
     setAllowLockfileChanges(false);
+    setAutoDeploy(false);
+    setWatchPaths(null);
     setDeployTaskId(null);
     loadReposList();
   }, [isOpen]);
@@ -503,6 +511,7 @@ export default function NewAppModal({
   const handleSelectRepo = async (repo: NormalizedRepo) => {
     setSelectedRepo(repo);
     setIsStackMode(false);
+    setWatchPaths(null);
     setStackServices([]);
     setActiveStackServiceId('');
     const cleanName = repo.name.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
@@ -621,6 +630,20 @@ export default function NewAppModal({
     }
   };
 
+  const autoDeploySpec = (dir: string) => {
+    if (!autoDeploy || !canSetUpHook) return {};
+    // In a stack every app watches its own folder.
+    return { autoDeployOrigin: autoDeployOrigin.trim(), watchPaths: isStackMode || watchPaths === null ? suggestedPaths(dir) : splitPaths(watchPaths) };
+  };
+
+  /** The app is live either way; the reason is in the deploy log. */
+  const checkAutoDeploy = (name: string) => {
+    if (!autoDeploy || !canSetUpHook) return;
+    fetchAppWebhook(server.id, name)
+      .then((w) => { if (!w.hook) toast.error(t('deploy.hookFailed', { app: name })); })
+      .catch(() => {});
+  };
+
   // body + stageDefs live in the task metadata, so retry and tab-switch resume don't depend on form state.
   const runDeploy = async (body: Record<string, any>, defs: PipelineStage[], sudoPassword?: string) => {
     const taskId = `deploy_${body.appName}_${Date.now()}`;
@@ -638,6 +661,7 @@ export default function NewAppModal({
       body: { ...body, sudoPassword },
       metadata: { kind: 'deploy', body, stageDefs: defs, repo: selectedRepo, inspect: inspectResult },
       onDone: () => {
+        if (body.autoDeployOrigin) checkAutoDeploy(body.appName);
         onAppCreated?.({
           name: body.appName,
           type: fw,
@@ -715,6 +739,7 @@ export default function NewAppModal({
           ...healthSpec(svc.health ?? DEFAULT_HEALTH),
           ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
           ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
+          ...autoDeploySpec(svc.rootDir),
           tunnelName: tunnelStatus?.tunnelName || tunnelStatus?.tunnelId,
           engine: svc.detectedEngine,
           env: svc.envVars.filter((e) => e.key.trim()),
@@ -727,6 +752,7 @@ export default function NewAppModal({
           setStackServices((prev) =>
             prev.map((s) => (s.id === svc.id ? { ...s, status: 'completed' } : s))
           );
+          checkAutoDeploy(svc.appName);
           onAppCreated?.({
             name: svc.appName,
             type: svc.framework,
@@ -768,6 +794,11 @@ export default function NewAppModal({
   };
 
   const handleStartDeploy = () => {
+    if (autoDeploy && canSetUpHook && !autoDeployOrigin.trim()) {
+      toast.error(t('deploy.publicUrlRequired'));
+      setOverrideBuild(true);
+      return;
+    }
     if (isStackMode) {
       const selected = stackServices.filter((s) => s.selected);
       if (selected.length === 0) {
@@ -819,7 +850,8 @@ export default function NewAppModal({
       autoSsl: exposureMode === 'public' && !!customDomain && autoSsl,
       ...healthSpec(health),
       ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
-          ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
+      ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
+      ...autoDeploySpec(rootDir),
       tunnelName: tunnelStatus?.tunnelName || tunnelStatus?.tunnelId,
       engine: inspectResult?.detected_engine, env: envVars.filter((e) => e.key.trim()), nodeMajor,
       composeSidecar: !!inspectResult?.compose_sidecar,
@@ -1780,6 +1812,36 @@ Check whether any port configuration, Docker compose settings, or environment va
                       <span className="block text-[11px] text-[var(--muted-foreground)]">{t('deploy.allowLockfileChangesHint')}</span>
                     </span>
                   </label>
+                )}
+
+                {canSetUpHook && (
+                  <div className="sm:col-span-2 space-y-2">
+                    <label className="flex items-start gap-2 text-xs cursor-pointer">
+                      <input type="checkbox" checked={autoDeploy} onChange={(e) => setAutoDeploy(e.target.checked)} className="mt-0.5" />
+                      <span>
+                        {t('deploy.wizardAutoDeploy')}
+                        <span className="block text-[11px] text-[var(--muted-foreground)]">{t('deploy.wizardAutoDeployHint')}</span>
+                      </span>
+                    </label>
+                    {autoDeploy && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-5">
+                        <div>
+                          <label htmlFor="wizard-origin" className="block text-[11px] text-[var(--muted-foreground)] mb-1">{t('deploy.publicUrl')}</label>
+                          <Input id="wizard-origin" type="url" value={autoDeployOrigin} onChange={(e) => setAutoDeployOrigin(e.target.value)} placeholder="https://panel.example.com" className="h-8 text-xs font-mono" />
+                          <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">{t('deploy.publicUrlHint')}</p>
+                        </div>
+                        {isStackMode ? (
+                          <p className="text-[11px] text-[var(--muted-foreground)] sm:pt-5">{t('deploy.watchPathsStack')}</p>
+                        ) : (
+                          <div>
+                            <label htmlFor="wizard-paths" className="block text-[11px] text-[var(--muted-foreground)] mb-1">{t('deploy.watchPaths')}</label>
+                            <Input id="wizard-paths" type="text" value={watchPaths ?? suggestedPaths(rootDir).join(', ')} onChange={(e) => setWatchPaths(e.target.value)} placeholder="backend, packages/shared" className="h-8 text-xs font-mono" />
+                            <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">{t('deploy.watchPathsHint')}</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {canSkipHealthCheck && (
