@@ -147,6 +147,16 @@ try {
   assert.ok(certbots().length === 1 && deploy(st).out.includes('is unchanged'));
   assert.ok(deploy({ ...st, domain: '' }).ok && !/listen 80;|443/.test(file()));
 
+  // An output folder of its own; the site is rewritten when it changes.
+  fs.mkdirSync(at('www/shop/dist/my-app/browser'), { recursive: true });
+  r = deploy({ ...st, outputDir: './dist/my-app/browser/' });
+  assert.ok(r.ok && r.out.includes('folder changed') && file().includes(`root ${at('www/shop/dist/my-app/browser')};`), r.out);
+  assert.ok(deploy({ ...st, outputDir: '.' }).ok && file().includes(`root ${at('www/shop')};`), file());
+  const kept = file();
+  r = deploy({ ...st, outputDir: 'nope' });
+  assert.ok(!r.ok && r.out.includes('The output folder nope does not exist'), r.out);
+  assert.equal(file(), kept);
+
   // Point Domain writes the site a redeploy would write, also over an existing HTTPS site.
   reset();
   r = run(buildPointDomainScript({ appName: 'shop', domain: 'new.example.com', port: 9999, spec: spec({ domain: 'new.example.com' }) }));

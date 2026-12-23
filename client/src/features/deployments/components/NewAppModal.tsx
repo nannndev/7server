@@ -25,6 +25,7 @@ import { fetchCloudflareTunnelStatus } from '@/features/tunnels/api';
 import type { CloudflareTunnelStatus } from '@/features/tunnels/types';
 import { isPrivateOrTailscaleIp } from '../lib/requirements';
 import { parseDotenv } from '../lib/dotenv';
+import { isContainer } from '../lib/settings';
 
 interface NewAppModalProps {
   isOpen: boolean;
@@ -191,6 +192,7 @@ export default function NewAppModal({
   const [installCmd, setInstallCmd] = useState('');
   const [buildCmd, setBuildCmd] = useState('');
   const [startCmd, setStartCmd] = useState('');
+  const [outputDir, setOutputDir] = useState('');
   const [health, setHealth] = useState<HealthSettings>(DEFAULT_HEALTH);
   const [postDeployCmd, setPostDeployCmd] = useState('');
   const [allowLockfileChanges, setAllowLockfileChanges] = useState(false);
@@ -213,6 +215,7 @@ export default function NewAppModal({
     installCmd: string;
     buildCmd: string;
     startCmd: string;
+    outputDir?: string;
     internalPort: number;
     customDomain: string;
     envVars: Array<{ key: string; value: string }>;
@@ -279,6 +282,7 @@ export default function NewAppModal({
       setInstallCmd(m.body.installCmd);
       setBuildCmd(m.body.buildCmd);
       setStartCmd(m.body.startCmd);
+      setOutputDir(m.body.outputDir || '');
       setInternalPort(m.body.port);
       setCustomDomain(m.body.domain);
       setEnvVars(m.body.env);
@@ -371,6 +375,7 @@ export default function NewAppModal({
       setInstallCmd(result.suggested_config.install_command);
       setBuildCmd(result.suggested_config.build_command);
       setStartCmd(result.suggested_config.start_command);
+      setOutputDir('');
       suggestPort(result.suggested_config.internal_port);
       if (result.suggested_env && result.suggested_env.length > 0) {
         setEnvVars(result.suggested_env);
@@ -560,6 +565,7 @@ export default function NewAppModal({
     setInstallCmd(p.install);
     setBuildCmd(p.build);
     setStartCmd(p.start);
+    setOutputDir('');
     suggestPort(p.port);
   };
 
@@ -701,6 +707,7 @@ export default function NewAppModal({
           installCmd: svc.installCmd,
           buildCmd: svc.buildCmd,
           startCmd: svc.startCmd,
+          outputDir: svc.outputDir,
           port: svc.internalPort,
           domain: exposureMode === 'none' ? '' : svc.customDomain,
           exposure: exposureMode,
@@ -806,7 +813,7 @@ export default function NewAppModal({
     ];
     const body = {
       appName, repo: selectedRepo?.full_name, branch: selectedBranch, rootDir,
-      installCmd, buildCmd, startCmd, port: internalPort,
+      installCmd, buildCmd, startCmd, outputDir, port: internalPort,
       domain: exposureMode === 'none' ? '' : customDomain,
       exposure: exposureMode,
       autoSsl: exposureMode === 'public' && !!customDomain && autoSsl,
@@ -1739,6 +1746,26 @@ Check whether any port configuration, Docker compose settings, or environment va
                     placeholder="e.g. npm start"
                   />
                 </div>
+
+                {!isContainer((activeStackSvc ? activeStackSvc.detectedEngine : inspectResult?.detected_engine) ?? '') && !(activeStackSvc ? activeStackSvc.startCmd : startCmd).trim() && (
+                  <div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground)] mb-1">
+                      <Folder className="w-3 h-3" />
+                      <span>{t('appSettings.outputDir')}</span>
+                    </label>
+                    <Input
+                      type="text"
+                      value={activeStackSvc ? activeStackSvc.outputDir ?? '' : outputDir}
+                      onChange={(e) => {
+                        if (isStackMode) updateActiveStackSvc({ outputDir: e.target.value });
+                        else setOutputDir(e.target.value);
+                      }}
+                      className="h-8 text-xs font-mono"
+                      placeholder="dist"
+                    />
+                    <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">{t('appSettings.outputDirHint')}</p>
+                  </div>
+                )}
 
                 {/\b(npm|pnpm|yarn|bun)\b/.test(activeStackSvc ? activeStackSvc.installCmd : installCmd) && (
                   <label className="sm:col-span-2 flex items-start gap-2 text-xs cursor-pointer">

@@ -411,17 +411,25 @@ export function AppLogsModal({
 export function AppEnvModal({
   serverId,
   appName,
-  onClose
+  onClose,
+  onSaved,
+  onRestart,
+  onRedeploy
 }: {
   serverId: string;
   appName: string;
   onClose: () => void;
+  onSaved: () => void;
+  onRestart: () => void;
+  onRedeploy: () => void;
 }) {
   const t = useT();
   const [content, setContent] = useState('');
   const [filePath, setFilePath] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  /** Saved, but the running app still has the old values. */
+  const [needs, setNeeds] = useState<'restart' | 'redeploy' | null>(null);
 
   useEffect(() => {
     fetchAppEnv(serverId, appName)
@@ -436,9 +444,14 @@ export function AppEnvModal({
   const handleSave = async () => {
     setSaving(true);
     try {
-      await saveAppEnv(serverId, appName, content);
-      toast.success('.env saved');
-      onClose();
+      const saved = await saveAppEnv(serverId, appName, content);
+      onSaved();
+      if (saved.needs) {
+        setNeeds(saved.needs);
+      } else {
+        toast.success(t('appSettings.envSaved'));
+        onClose();
+      }
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -463,6 +476,26 @@ export function AppEnvModal({
         <div className="p-4 space-y-3">
           {loading ? (
             <div className="py-10 text-center text-xs text-[var(--muted-foreground)]">Loading .env...</div>
+          ) : needs ? (
+            <div role="status" className="space-y-4 text-xs">
+              <div>
+                <p className="font-medium text-[var(--foreground)]">{t('appSettings.envSaved')}</p>
+                <p className="mt-1 text-[var(--muted-foreground)]">{t(needs === 'restart' ? 'appSettings.envNeedsRestart' : 'appSettings.envNeedsRedeploy')}</p>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button variant="ghost" size="sm" onClick={onClose}>{t('appSettings.later')}</Button>
+                <Button variant={needs === 'restart' ? 'outline' : 'default'} size="sm" onClick={() => { onClose(); onRedeploy(); }} className="gap-1.5">
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t('deploy.redeploy')}</span>
+                </Button>
+                {needs === 'restart' && (
+                  <Button size="sm" onClick={() => { onClose(); onRestart(); }} className="gap-1.5">
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{t('appSettings.restart')}</span>
+                  </Button>
+                )}
+              </div>
+            </div>
           ) : (
             <>
               <textarea

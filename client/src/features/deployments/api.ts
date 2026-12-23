@@ -53,7 +53,7 @@ export async function fetchAppEnv(serverId: string, appName: string): Promise<{ 
   return unwrap(await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/env`), 'Failed to read .env');
 }
 
-export async function saveAppEnv(serverId: string, appName: string, content: string): Promise<{ saved: boolean; path: string }> {
+export async function saveAppEnv(serverId: string, appName: string, content: string): Promise<{ saved: boolean; path: string; needs: 'restart' | 'redeploy' | null }> {
   const res = await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/env`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

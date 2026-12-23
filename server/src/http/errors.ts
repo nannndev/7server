@@ -10,6 +10,7 @@ export class HttpError extends Error {
 
 export const badRequest = (msg: string) => new HttpError(400, msg);
 export const notFound = (msg: string) => new HttpError(404, msg);
+export const conflict = (msg: string) => new HttpError(409, msg);
 
 export const statusOf = (err: unknown) =>
   err instanceof HttpError ? err.status : err instanceof QueryError ? 400 : 500;

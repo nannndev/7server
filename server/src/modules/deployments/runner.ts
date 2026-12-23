@@ -115,7 +115,8 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
     updateDeployMeta(server.id, spec.appName, {
       lastDeployAt: new Date().toISOString(),
       lastCommit: commit,
-      lastStatus: status
+      lastStatus: status,
+      ...(result.ok ? { deployedSpec: spec } : {})
     });
     return result;
   } catch (err: any) {

@@ -4,12 +4,13 @@ import { DeploySpec } from './types.js';
 import { buildInstallBlock, buildCompileBlock } from './buildBlocks.js';
 import { dockerRun } from './docker.js';
 import { pm2Run } from './pm2.js';
-import { nginxSite, wantsSsl } from './nginx.js';
+import { checkOutput, isProxied, nginxSite, wantsSsl } from './nginx.js';
 import { rollbackFunctions } from './rollback.js';
 import { jsToolsSetup, usesJsTools } from './jsInstall.js';
 import { isPython, pythonSetup, withPythonEnv } from './python.js';
 import { healthCheck } from './health.js';
 import { formatDotenvValue, readEnvFunctions } from './dotenv.js';
+import { workDirOf } from './settings.js';
 
 // Re-export all sub-modules for clean backward compatibility
 export * from './types.js';
@@ -19,6 +20,7 @@ export * from './dotenv.js';
 export * from './pm2.js';
 export * from './nginx.js';
 export * from './remove.js';
+export * from './settings.js';
 
 /** The checkout is a shallow clone of one branch, so a rollback or a push to another branch has to fetch its commit. */
 function checkoutCommit(sha: string, repo: string, appDir: string, auth: string, created: boolean): string {
@@ -37,26 +39,40 @@ function checkoutCommit(sha: string, repo: string, appDir: string, auth: string,
   ${git} checkout -f ${sq(sha)}`;
 }
 
+/** Bash for a site that Nginx serves itself: stops the process or container an earlier version ran as, and checks the port. */
+const staticTakeover = (s: DeploySpec) => `TOOK_OVER=""
+for f in "$SNAP"/pm2.* "$SNAP/container"; do [ ! -e "$f" ] || TOOK_OVER=1; done
+if [ -n "$TOOK_OVER" ]; then
+  echo "${s.appName} no longer has a start command: stopping its old process"
+  take_down_previous
+  sleep 1
+fi
+if ! grep -qsE "$PORT_RE" $SITE_FILES; then
+  # Sites with a domain can share a port inside Nginx.
+  holder=$(ss -ltnpH 2>/dev/null | awk '$4 ~ /:${s.port}$/'${s.domain ? ' | grep -v nginx' : ''} | head -n 1 || true)
+  if [ -n "$holder" ]; then echo "Port ${s.port} is already used by another app. Pick a free Internal Port."; exit 1; fi
+fi`;
+
+/** Variables a deploy adds to .env unless the user set them. */
+export function runtimeDefaults(s: DeploySpec): Array<{ key: string; value: string }> {
+  const isDocker = s.engine === 'docker' || s.engine === 'nixpacks';
+  return [
+    ...(isDocker ? [] : ['PORT', 'NITRO_PORT', 'NUXT_PORT'].map((key) => ({ key, value: String(s.port) }))),
+    ...['HOST', 'NITRO_HOST', 'NUXT_HOST', 'HOSTNAME'].map((key) => ({ key, value: '0.0.0.0' }))
+  ];
+}
+
 /** Lines starting with "@@STAGE <id>" let the UI move its pipeline stages; the rest is plain build output. */
 export function buildDeployScript(s: DeploySpec, token?: string): string {
   const appDir = `/var/www/${s.appName}`;
-  const workDir = s.rootDir === '/' ? appDir : `${appDir}/${s.rootDir.replace(/^\/+|\/+$/g, '')}`;
+  const workDir = workDirOf(s);
   const url = `https://github.com/${s.repo}.git`;
   // Header instead of a token-in-URL: nothing ends up in .git/config. shortcut: the header is briefly visible in ps on the VPS; use a git credential helper if that matters.
   const auth = token ? `-c http.extraHeader=${sq(`Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`)} ` : '';
   const site = `7server-${s.appName}`;
   const isDocker = s.engine === 'docker' || s.engine === 'nixpacks';
   const envKeys = new Set(s.env.map((e) => e.key.toUpperCase()));
-  const defaultRuntimeEnv: Array<{ key: string; value: string }> = [];
-  if (!isDocker) {
-    if (!envKeys.has('PORT')) defaultRuntimeEnv.push({ key: 'PORT', value: String(s.port) });
-    if (!envKeys.has('NITRO_PORT')) defaultRuntimeEnv.push({ key: 'NITRO_PORT', value: String(s.port) });
-    if (!envKeys.has('NUXT_PORT')) defaultRuntimeEnv.push({ key: 'NUXT_PORT', value: String(s.port) });
-  }
-  if (!envKeys.has('HOST')) defaultRuntimeEnv.push({ key: 'HOST', value: '0.0.0.0' });
-  if (!envKeys.has('NITRO_HOST')) defaultRuntimeEnv.push({ key: 'NITRO_HOST', value: '0.0.0.0' });
-  if (!envKeys.has('NUXT_HOST')) defaultRuntimeEnv.push({ key: 'NUXT_HOST', value: '0.0.0.0' });
-  if (!envKeys.has('HOSTNAME')) defaultRuntimeEnv.push({ key: 'HOSTNAME', value: '0.0.0.0' });
+  const defaultRuntimeEnv = runtimeDefaults(s).filter((e) => !envKeys.has(e.key));
   const allEnv = new Map([...s.env, ...defaultRuntimeEnv].map((e) => [e.key, e.value]));
   const envNames = new Set(allEnv.keys());
   const envLines = [...allEnv].map(([k, v]) => `printf '%s=%s\\n' ${sq(k)} ${sq(formatDotenvValue(v, envNames))}`).join('\n');
@@ -240,11 +256,11 @@ fi
 
 step build
 ${s.buildCmd && !isDocker ? buildCompileBlock(s, appDir) : 'echo "No build step"'}
-
+${isProxied(s) ? '' : `${checkOutput(s, workDir)}\n`}
 step process
-${isDocker ? dockerRun(s, appDir) : s.startCmd ? pm2Run(s, appDir) : s.domain ? 'echo "No start command: serving static files with Nginx"' : `command -v nginx >/dev/null 2>&1 || { echo "No start command and no domain: this static site needs Nginx (install it from Software) to be served on port ${s.port}"; exit 1; }
-if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE ':${s.port}$' && [ ! -f /etc/nginx/sites-available/${site} ]; then echo "Port ${s.port} is already used by another app. Pick a free Internal Port."; exit 1; fi
-echo "No start command: serving static files with Nginx on port ${s.port}"`}
+${isDocker ? dockerRun(s, appDir) : s.startCmd ? pm2Run(s, appDir) : `${staticTakeover(s)}
+${s.domain ? 'echo "No start command: serving static files with Nginx"' : `command -v nginx >/dev/null 2>&1 || { echo "No start command and no domain: this static site needs Nginx (install it from Software) to be served on port ${s.port}"; exit 1; }
+echo "No start command: serving static files with Nginx on port ${s.port}"`}`}
 ${s.postDeployCmd ? `
 echo "Running post-deploy command: ${s.postDeployCmd.replace(/"/g, '\\"')}"
 run_step ${sq(`cd ${sq(workDir)} && ${withPythonEnv(s, s.postDeployCmd)}`)}
@@ -256,7 +272,7 @@ ${healthCheck(s, site)}
 ${s.domain ? '' : `echo "No domain set: the app is served directly on port ${s.port} (not through Nginx). Add a domain to get Nginx + SSL."`}
 ${wantsSsl(s) ? 'site_ssl\n' : ''}DEPLOY_SUCCESS=1
 drop_previous
-${!isDocker && s.startCmd ? 'pm2_boot || true\n' : ''}rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
+${!isDocker && s.startCmd ? 'pm2_boot || true\n' : ''}${isProxied(s) ? '' : '# Otherwise PM2 starts the old process again after a reboot.\nif [ -n "$TOOK_OVER" ] && has pm2; then for u in $(pm2_users); do pm2_as "$u" save --force >/dev/null 2>&1 || true; done; fi\n'}rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
 echo "Deployment finished"
 `;
 }

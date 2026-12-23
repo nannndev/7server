@@ -350,7 +350,8 @@ html.light .shimmer-effect::after {
   );
 }
 
-.page-enter { animation: page-in .28s var(--ease-out) both; }
+/* Not "both": a finished opacity animation that still applies keeps every dialog of the page below the sidebar. */
+.page-enter { animation: page-in .28s var(--ease-out) backwards; }
 .fade-in { animation: fade-in .18s ease-out both; }
 .pop-in { animation: pop-in .18s var(--ease-out) both; }
 .tooltip-in { animation: tooltip-in .12s var(--ease-out) both; }
