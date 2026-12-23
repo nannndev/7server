@@ -66,9 +66,9 @@ for i in $(seq 1 ${attempts}); do
         docker ps -a --filter "name=^/$_cn$" --format '  {{.Names}}  {{.Status}}  {{.Ports}}' 2>/dev/null || true
         docker logs --tail 25 "$_cn" 2>&1 || true
       done`
-      : `pm2 describe ${sq(s.appName)} 2>/dev/null | grep -E 'status|restarts|pid' || true
-      echo "App log:"; pm2 logs ${sq(s.appName)} --lines 30 --nostream 2>/dev/null || true
-      pm2 logs ${sq(s.appName)} --lines 50 --nostream 2>/dev/null | grep -q EADDRINUSE && echo "The app crashed with EADDRINUSE: port ${s.port} is taken. Pick a different Internal Port and deploy again." || true`}
+      : `pm2_as "$PM2_USER" describe ${sq(s.appName)} 2>/dev/null | grep -E 'status|restarts|pid' || true
+      echo "App log:"; pm2_as "$PM2_USER" logs ${sq(s.appName)} --lines 30 --nostream 2>/dev/null || true
+      pm2_as "$PM2_USER" logs ${sq(s.appName)} --lines 50 --nostream 2>/dev/null | grep -q EADDRINUSE && echo "The app crashed with EADDRINUSE: port ${s.port} is taken. Pick a different Internal Port and deploy again." || true`}
       exit 1
     fi
     echo "Listening on: $bind"
@@ -123,7 +123,7 @@ NGINX_BRIDGE_EOF
   fi
   # Self-healing: if after 3 tries nothing answers on ${s.port}, check if the app process started on a hardcoded port (e.g. 3000/8080) and bridge it.
   if [ "$i" = 3 ] && [ "$code" = "000" ] && [ "${isDocker ? '1' : '0'}" = "0" ] && command -v pm2 >/dev/null 2>&1; then
-    APP_PID=$(pm2 pid ${sq(s.appName)} 2>/dev/null | head -n 1 || true)
+    APP_PID=$(pm2_as "$PM2_USER" pid ${sq(s.appName)} 2>/dev/null | head -n 1 || true)
     if [ -n "$APP_PID" ] && [ "$APP_PID" != "0" ]; then
       ACTUAL_PORT=$(ss -ltnpH 2>/dev/null | grep -E "pid=($APP_PID|$(pgrep -P "$APP_PID" 2>/dev/null | tr '\\n' '|' | sed 's/|$//'))," | awk '{print $4}' | sed 's/.*://' | grep -E '^[0-9]+$' | head -n 1 || true)
       if [ -n "$ACTUAL_PORT" ] && [ "$ACTUAL_PORT" != "${s.port}" ] && command -v nginx >/dev/null 2>&1; then

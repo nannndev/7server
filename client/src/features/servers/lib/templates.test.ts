@@ -44,6 +44,11 @@ assert.equal(analysis.itemsToInstall.length, 2);
 assert.equal(analysis.itemsToInstall[0].tool.id, 'pm2');
 assert.equal(analysis.itemsToInstall[1].tool.id, 'certbot');
 
+// Apps run in the PM2 of the SSH user, so that user gets the boot service, not always root
+assert.ok(analysis.generatedScript.includes('PM2_USER="${SUDO_USER:-$(id -un)}"'));
+assert.ok(analysis.generatedScript.includes('pm2 startup systemd -u "$PM2_USER" --hp "$PM2_USER_HOME"'));
+assert.ok(!analysis.generatedScript.includes('-u root'));
+
 // Script should contain PM2 & Certbot commands, but NOT node install command
 assert.ok(analysis.generatedScript.includes('npm install -g pm2'));
 assert.ok(analysis.generatedScript.includes('certbot python3-certbot-nginx'));

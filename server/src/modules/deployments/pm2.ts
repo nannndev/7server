@@ -1,5 +1,6 @@
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
+import { pm2BootFunctions } from './pm2Users.js';
 import { readEnvFunctions } from './dotenv.js';
 
 export function pm2Run(s: DeploySpec, appDir: string): string {
@@ -7,7 +8,8 @@ export function pm2Run(s: DeploySpec, appDir: string): string {
   const normalizedStartCmd = s.startCmd
     .replace(/(\b(?:-l|--port|-p)\s+)(?:3000|3001|4321|8000|8080)\b/g, `$1${s.port}`);
 
-  return `if ! command -v pm2 >/dev/null 2>&1; then
+  return `${pm2BootFunctions}
+if ! command -v pm2 >/dev/null 2>&1; then
   command -v npm >/dev/null 2>&1 || { echo "pm2/npm not found: install Node.js from Software first"; exit 1; }
   npm install -g pm2
 fi
@@ -74,16 +76,14 @@ chown -R "$TARGET_USER:$TARGET_GROUP" ${sq(appDir)} 2>/dev/null || true
 chmod -R u+rwX,go+rX ${sq(appDir)} 2>/dev/null || true
 chmod 644 .env 2>/dev/null || true
 
-if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then
-  sudo -u "$SUDO_USER" -H pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true
-  pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true
-  sudo -u "$SUDO_USER" -H pm2 start ./.7server-start.sh --name ${sq(s.appName)} --cwd "$PWD" --interpreter bash --update-env >/dev/null || pm2 start ./.7server-start.sh --name ${sq(s.appName)} --cwd "$PWD" --interpreter bash --update-env >/dev/null
-  sudo -u "$SUDO_USER" -H pm2 save >/dev/null 2>&1 || pm2 save >/dev/null 2>&1 || true
-else
-  pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true
-  pm2 start ./.7server-start.sh --name ${sq(s.appName)} --cwd "$PWD" --interpreter bash --update-env >/dev/null
-  pm2 save >/dev/null 2>&1 || true
-fi
+pm2_own_home
+pm2_drop_root_daemon
+pm2_as "$PM2_USER" delete ${sq(s.appName)} >/dev/null 2>&1 || true
+pm2_as "$PM2_USER" start ./.7server-start.sh --name ${sq(s.appName)} --cwd "$PWD" --interpreter bash --update-env >/dev/null || {
+  echo "PM2 could not start ${s.appName}\${SUDO_USER:+ as $SUDO_USER}."
+  exit 1
+}
+pm2_as "$PM2_USER" save >/dev/null 2>&1 || true
 echo "PM2: ${s.appName} started on 0.0.0.0:${s.port} (pm2 logs ${s.appName} to follow output)"`;
 }
 

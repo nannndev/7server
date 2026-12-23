@@ -325,8 +325,17 @@ echo "==> [2/2] Verifying Lazydocker: $(/usr/local/bin/lazydocker --version | he
   pm2: () => `# Install PM2 Production Process Manager
 echo "==> [1/2] Installing PM2 globally via npm and configuring systemd..."
 npm install -g pm2
-pm2 startup systemd -u root --hp /root >/dev/null 2>&1 || true
-echo "==> [2/2] Verifying PM2: v$(pm2 -v)"`,
+# Apps run in the PM2 of the SSH user. sudo can keep that user's HOME, and root must not write in it.
+PM2_USER="\${SUDO_USER:-$(id -un)}"
+PM2_USER_HOME=$(getent passwd "$PM2_USER" | cut -d: -f6)
+export HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+pm2 startup systemd -u "$PM2_USER" --hp "$PM2_USER_HOME" >/dev/null 2>&1 || true
+if systemctl is-enabled --quiet "pm2-$PM2_USER" 2>/dev/null; then
+  echo "PM2 starts on boot for $PM2_USER"
+else
+  echo "Warning: PM2 is not set to start on boot for $PM2_USER"
+fi
+echo "==> [2/2] Verifying PM2: v$(node -p "require('$(npm root -g)/pm2/package.json').version")"`,
 
   supervisor: () => `# Install Supervisor Process Manager
 echo "==> [1/2] Installing Supervisor process manager..."
@@ -652,13 +661,17 @@ echo "==> Lazydocker removed."`,
 
   pm2: () => `# Uninstall PM2
 echo "==> [1/2] Stopping PM2 processes and unregistering systemd..."
-pm2 kill 2>/dev/null || true
-pm2 unstartup systemd 2>/dev/null || true
+PM2_USER="\${SUDO_USER:-$(id -un)}"
+PM2_USER_HOME=$(getent passwd "$PM2_USER" | cut -d: -f6)
+OWN_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+for h in "$PM2_USER_HOME" "$OWN_HOME"; do HOME=$h pm2 kill 2>/dev/null || true; done
+HOME=$OWN_HOME pm2 unstartup systemd -u "$PM2_USER" --hp "$PM2_USER_HOME" 2>/dev/null || true
+if [ "$PM2_USER" != "$(id -un)" ]; then HOME=$OWN_HOME pm2 unstartup systemd -u "$(id -un)" --hp "$OWN_HOME" 2>/dev/null || true; fi
 echo "==> [2/2] Uninstalling PM2 from global npm..."
 if command -v npm >/dev/null 2>&1; then
   npm uninstall -g pm2 2>/dev/null || true
 fi
-rm -rf "$HOME/.pm2"
+rm -rf "$PM2_USER_HOME/.pm2"
 echo "==> PM2 successfully removed."`,
 
   supervisor: () => `# Uninstall Supervisor

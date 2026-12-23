@@ -112,7 +112,7 @@ assert.ok(spec && buildDeployScript(spec).includes('exit 1\n  fi\n  sleep 2'), '
   const nuxt = buildDeployScript(parseDeploySpec({ ...base, engine: 'native_node', domain: '', port: 3002, startCmd: 'node .output/server/index.mjs' }));
   assert.ok(nuxt.includes('export PORT=3002 NITRO_PORT=3002 NUXT_PORT=3002'), 'runner script exports chosen port');
   assert.ok(nuxt.includes('export HOST=0.0.0.0 NITRO_HOST=0.0.0.0 NUXT_HOST=0.0.0.0 HOSTNAME=0.0.0.0'), 'runner script forces 0.0.0.0 host binding');
-  assert.ok(nuxt.includes('pm2 start ./.7server-start.sh'), 'PM2 starts via isolated runner script');
+  assert.ok(nuxt.includes('pm2_as "$PM2_USER" start ./.7server-start.sh'), 'PM2 starts via isolated runner script');
   assert.ok(nuxt.includes('. ./.7server-env.sh || exit 1') && !/\. \.\/\.env\b/.test(nuxt), 'runner script never executes .env');
   assert.ok(nuxt.includes('chmod 644 .env'), 'env file has 0644 readable permissions');
   assert.ok(nuxt.includes('cleanup_on_failure'), 'cleanup trap registered for failure rollback');
@@ -403,13 +403,18 @@ exit 0
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vpshub-remove-pm2-'));
   const bin = (name: string, body: string) => fs.writeFileSync(path.join(tmp, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   bin('sudo', '[ "$1" = -u ] && export PM2_OWNER=$2; shift 3; exec "$@"');
+  bin('id', 'echo 0');
+  bin('getent', `echo "$2:x:1:1::${tmp}/home-$2:/bin/bash"`);
+  // root's PM2 counts because its daemon runs.
+  fs.mkdirSync(path.join(tmp, 'home-root/.pm2'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'home-root/.pm2/pm2.pid'), String(process.pid));
   bin('pm2', `echo "\${PM2_OWNER:-root} $*" >> ${tmp}/log
 [ "$1" = jlist ] || exit 0
 if [ "$PM2_OWNER" = dev ]; then echo '[{"pm_id":4,"pm2_env":{"pm_cwd":"/var/www/shop"}},{"pm_id":5,"pm2_env":{"pm_cwd":"/var/www/shop-admin"}}]'; else echo '[]'; fi`);
   const full = buildRemoveScript('shop');
   const section = full.slice(full.indexOf('echo "==> PM2'), full.indexOf('echo "==> Docker"'));
   execFileSync('bash', ['-c', `set -o pipefail\nDIR=/var/www/shop\n${section}`], { env: { ...process.env, SUDO_USER: 'dev', PATH: `${tmp}:${process.env.PATH}` } });
-  assert.deepEqual(fs.readFileSync(path.join(tmp, 'log'), 'utf8').trim().split('\n'), ['root jlist', 'dev jlist', 'dev delete 4', 'dev save']);
+  assert.deepEqual(fs.readFileSync(path.join(tmp, 'log'), 'utf8').trim().split('\n'), ['root jlist', 'dev jlist', 'dev delete 4', 'dev save --force']);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 // Webhook: only pushes to the watched branch deploy. The server doesn't exist, so an accepted event ends in 404 "Server not found".
