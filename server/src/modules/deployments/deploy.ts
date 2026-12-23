@@ -125,10 +125,11 @@ cleanup_on_failure() {
   fi
   rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null
 }
-trap 'exit 143' HUP INT TERM
+# A cancel can send TERM more than once; a second "exit" would cut off the restore that the first one started.
+trap 'trap : HUP INT TERM; [ -n "$EXITING" ] || exit 143' HUP INT TERM
 # Cancelling closes the output. Without this the next log line would kill the script before it can restore anything.
 trap : PIPE
-trap cleanup_on_failure EXIT
+trap 'EXITING=1; cleanup_on_failure' EXIT
 # Runs a long step with a heartbeat so a silent npm ci / build doesn't look hung, and shows free RAM while it waits.
 run_step() {
   ( while sleep 30; do echo "  ... still running ($(free -m | awk '/^Mem:/{print $7}') MB RAM free, $(free -m | awk '/^Swap:/{print $3"/"$2}') MB swap used)"; done ) 2>/dev/null &
@@ -137,6 +138,7 @@ run_step() {
   pkill -P $hb 2>/dev/null || true; kill $hb 2>/dev/null || true; wait $hb 2>/dev/null || true
   if [ $rc -ne 0 ]; then
     dmesg 2>/dev/null | tail -n 20 | grep -qiE 'out of memory|oom-kill|killed process' && echo "The kernel killed the process: out of memory. Add swap (Software > Swap) or use a bigger server, then redeploy."
+    trap : HUP INT TERM
     exit $rc
   fi
 }
