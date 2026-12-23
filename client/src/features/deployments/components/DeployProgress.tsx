@@ -100,15 +100,14 @@ export function DeployProgress({
   const currentFramework = currentSvc ? currentSvc.framework : activeFramework;
 
   const isStack = Boolean(services && services.length > 1);
-  const [manualSuccess, setManualSuccess] = useState(false);
   const [checkingPort, setCheckingPort] = useState(false);
 
   const allCompleted = isStack ? services!.every((s) => s.status === 'completed') : currentTask?.status === 'success';
   const anyFailed = isStack ? services!.some((s) => s.status === 'failed') : currentTask?.status === 'failed';
   const stackRunning = isStack && !allCompleted && !anyFailed;
 
-  const deployFinished = (!isStack ? currentTask?.status === 'success' : allCompleted) || manualSuccess;
-  const deployFailed = (!isStack ? currentTask?.status === 'failed' : anyFailed) && !manualSuccess;
+  const deployFinished = !isStack ? currentTask?.status === 'success' : allCompleted;
+  const deployFailed = !isStack ? currentTask?.status === 'failed' : anyFailed;
   const elapsedSec = currentTask?.durationSec ?? 0;
   // Stage markers and the wrapper's exit-code marker are protocol, not output.
   const logs = useMemo(
@@ -117,6 +116,8 @@ export function DeployProgress({
   );
   const failureHint = useMemo(() => {
     if (!deployFailed || logs.length === 0) return '';
+    const unhealthy = logs.find((l) => l.startsWith('Health check failed:'));
+    if (unhealthy) return unhealthy;
     const clean = logs.slice(-50).map((l) => stripAnsi(l).trim()).filter(Boolean);
     const ignoreRe = /^(===|---|Tearing down|Files preserved|Set Internal Port|Nothing is answering|Container\(s\) crashed|Deployment failed: container|Detected crashed|Ports listening|Recent container logs)/i;
     const logMarkerIdx = [...clean].reverse().findIndex((l) => /^Recent container logs:|^--- Logs:/i.test(l));
@@ -130,11 +131,8 @@ export function DeployProgress({
   }, [deployFailed, logs]);
   const stages = useMemo(() => {
     const derived = deriveStages(currentTask, currentStageDefs);
-    if (manualSuccess) {
-      return derived.map((s) => ({ ...s, status: 'completed' as const }));
-    }
     return derived;
-  }, [currentTask?.stages, currentTask?.status, currentStageDefs, manualSuccess]);
+  }, [currentTask?.stages, currentTask?.status, currentStageDefs]);
   const selectedRepo = repoName ? { full_name: repoName } : null;
   const [copiedLog, setCopiedLog] = useState(false);
   const terminalRef = useRef<HTMLDivElement>(null);
@@ -148,9 +146,9 @@ export function DeployProgress({
         `curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 3 http://127.0.0.1:${currentPort} 2>/dev/null || true`
       );
       const code = curlRes.stdout.trim();
-      if (code && code !== '000' && !code.startsWith('5')) {
-        toast.success(t('gitApp.portActive', { port: currentPort, code }));
-        setManualSuccess(true);
+      if (code && code !== '000') {
+        // A failed deploy is taken down again, so this is the previous version or another app: never mark it as live.
+        toast.info(t('gitApp.portActive', { port: currentPort, code }));
         return;
       }
 
@@ -159,8 +157,7 @@ export function DeployProgress({
         `ss -ltnH "sport = :${currentPort}" 2>/dev/null | grep -q . && echo "LISTENING" || echo "CLOSED"`
       );
       if (ssRes.stdout.includes('LISTENING')) {
-        toast.success(t('gitApp.portListening', { port: currentPort }));
-        setManualSuccess(true);
+        toast.info(t('gitApp.portListening', { port: currentPort }));
         return;
       }
 

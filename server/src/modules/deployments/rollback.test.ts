@@ -30,17 +30,22 @@ try { if (/listen 192/.test(fs.readFileSync('${at('nginx/sites-enabled/7server-s
 for (const o of out) console.log('LISTEN 0 1 ' + o.replace(' ', ' 0.0.0.0:* '));
 `);
 bin('sleep', '#!/bin/bash\n[ "$1" -ge 30 ] && exec /bin/sleep "$1"\nexit 0\n');
-// The app answers when what is running was built from a commit whose app.txt is not "broken".
+// The app's answer depends on the app.txt of the commit it was built from: "broken" and workers answer nothing,
+// "http500" only errors, "warming" answers 503 to the first 8 requests.
 bin('curl', `#!/usr/bin/env node
 const fs = require('fs'); const s = JSON.parse(fs.readFileSync('${at('state.json')}'));
-const up = [...Object.values(s.pm2), ...Object.values(s.containers)].some((x) => x.running && x.version !== 'broken');
-process.stdout.write(up ? '200' : '000');
+const app = [...Object.values(s.pm2), ...Object.values(s.containers)].find((x) => x.running && !['broken', 'worker', 'crashloop'].includes(x.version));
+let code = app ? 200 : 0; const url = process.argv.at(-1);
+if (app?.version === 'http500') code = 500;
+if (app?.version === 'warming') { s.hits = (s.hits || 0) + 1; fs.writeFileSync('${at('state.json')}', JSON.stringify(s)); if (s.hits <= 8) code = 503; }
+if (code === 200 && url.endsWith('/missing')) code = 404;
+process.stdout.write(process.argv.includes('-w') ? String(code).padStart(3, '0') : '@@STAGE done\\nboom at db.js:12');
 `);
 bin('pm2', `#!/usr/bin/env node
 const fs = require('fs'); const F = '${at('state.json')}'; const s = JSON.parse(fs.readFileSync(F)); const a = process.argv.slice(2);
 const opt = (k) => a[a.indexOf(k) + 1];
 if (a[0] !== 'jlist') s.log.push('pm2 ' + a.slice(0, 2).join(' '));
-if (a[0] === 'jlist') { console.log('[PM2] Spawning daemon'); console.log(JSON.stringify(Object.entries(s.pm2).map(([name, p]) => ({ name, pm2_env: { pm_cwd: p.cwd, pm_exec_path: p.script, exec_interpreter: 'bash', status: 'online', args: [] } })))); }
+if (a[0] === 'jlist') { console.log('[PM2] Spawning daemon'); console.log(JSON.stringify(Object.entries(s.pm2).map(([name, p]) => ({ name, pm2_env: { pm_cwd: p.cwd, pm_exec_path: p.script, exec_interpreter: 'bash', status: 'online', restart_time: p.version === 'crashloop' ? 4 : 0, args: [] } })))); }
 if (a[0] === 'delete') delete s.pm2[a[1]];
 if (a[0] === 'start') { const cwd = opt('--cwd'); s.pm2[opt('--name')] = { cwd, script: require('path').resolve(cwd, a[1]), running: true, version: fs.readFileSync(cwd + '/dist/app.txt', 'utf8').trim() }; }
 fs.writeFileSync(F, JSON.stringify(s));
@@ -62,6 +67,7 @@ if (a[0] === 'container' || a[0] === 'inspect') {
   if (f === '{{.Image}}') console.log(c.image);
   else if (f.includes('working_dir')) console.log([...['project', 'project.working_dir', 'service', 'project.config_files', 'project.environment_file'].map((k) => c.labels?.[k] || ''), c.image, c.tag].join('|'));
   else if (f === '{{.State.Status}}|{{.State.ExitCode}}|') console.log(c.running ? 'running|0|' : 'restarting|1|');
+  else if (f === '{{.State.Status}}') console.log(c.running ? 'running' : 'exited');
   else if (f.includes('State.Status}}|')) console.log((c.running ? 'running|0' : 'exited|1') + '|0|false');
 } else if (a[0] === 'ps') {
   const f = a.includes('--filter') ? a[a.indexOf('--filter') + 1] : '';
@@ -175,6 +181,15 @@ try {
   assertFiles(v1, 'v1', 'one', r.out);
   assert.equal(site(), nginxV1);
 
+  // An app that only answers errors is not live, however often it is asked.
+  commit('http500');
+  r = deploy(envVar('three'));
+  assert.ok(!r.ok && r.out.includes('answers HTTP 500, expected 2xx,3xx,4xx') && r.out.includes('is running again'), r.out);
+  assert.match(r.out, /^  boom at db\.js:12$/m, 'response excerpt');
+  assert.ok(!/^@@STAGE done/m.test(r.out), 'a response cannot fake a stage');
+  assert.equal(state().pm2.shop.version, 'v1');
+  assertFiles(v1, 'v1', 'one', r.out);
+
   // Cancelled in the middle of the build.
   const file = scriptFor({ ...envVar('four'), buildCmd: `rm -rf dist; touch ${at('building')}; /bin/sleep 20` });
   clearLog();
@@ -214,6 +229,29 @@ try {
   assert.ok(r.ok, r.out);
   assert.equal(state().pm2.shop.version, 'v5');
   assertFiles(v5, 'v5', 'five', r.out);
+
+  // 503 while warming up is fine within the startup timeout, and a failure beyond it.
+  commit('warming');
+  r = deploy({ ...envVar('five'), startupTimeout: 10 });
+  assert.ok(!r.ok && r.out.includes('answers HTTP 503'), r.out);
+  assert.equal(state().pm2.shop.version, 'v5');
+  clearLog();
+  fs.writeFileSync(at('state.json'), JSON.stringify({ ...state(), hits: 0 }));
+  assert.ok((r = deploy(envVar('five'))).ok, r.out);
+  // 404 is an answer on "/", but not on a path someone typed, unless they expect it.
+  commit('v6');
+  r = deploy({ healthCheckPath: '/missing' });
+  assert.ok(!r.ok && r.out.includes('answers HTTP 404, expected 2xx,3xx'), r.out);
+  assert.ok((r = deploy({ healthCheckPath: '/missing', healthCheckStatus: '404' })).ok, r.out);
+  // Workers open no port: they only have to keep running.
+  commit('worker');
+  assert.ok(!(r = deploy()).ok, r.out);
+  assert.ok((r = deploy({ healthCheck: 'none' })).ok && r.out.includes('shop is running'), r.out);
+  commit('crashloop');
+  r = deploy({ healthCheck: 'none' });
+  assert.ok(!r.ok && r.out.includes('online 4') && r.out.includes('is running again'), r.out);
+  assert.equal(state().pm2.shop.version, 'worker');
+
   // Without a domain the app gets a bridge on its own port, which must not block the next deploy.
   reset();
   const b1 = commit('v1');
@@ -234,8 +272,16 @@ try {
   console.log('rollback pm2 ok');
 
   // --- One container ---
-  const docker = { engine: 'docker', installCmd: '', buildCmd: '', startCmd: '' };
   const dockerfile = { Dockerfile: 'FROM scratch\nCOPY . .\n' };
+  const docker = { engine: 'docker', installCmd: '', buildCmd: '', startCmd: '' };
+  reset();
+  commit('http500', dockerfile);
+  r = deploy(docker);
+  assert.ok(!r.ok && r.out.includes('answers HTTP 500'), r.out);
+  commit('broken');
+  assert.ok(!(r = deploy({ ...docker, healthCheck: 'none' })).ok && r.out.includes('stopped or keep restarting'), r.out);
+  commit('worker');
+  assert.ok((r = deploy({ ...docker, healthCheck: 'none' })).ok, r.out);
   reset();
   commit('v1', dockerfile);
   r = deploy(docker);

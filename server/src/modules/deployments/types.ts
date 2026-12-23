@@ -1,4 +1,5 @@
 import { badRequest } from '../../http/errors.js';
+import { parseStatusRanges } from './health.js';
 
 export interface WebAppInfo {
   name: string;
@@ -50,6 +51,9 @@ export interface DeploySpec {
   nodeMajor?: number;
   composeSidecar?: boolean;
   healthCheckPath?: string;
+  healthCheckStatus?: string; // e.g. "2xx,404"; default depends on the path
+  healthCheck?: 'none'; // no HTTP check: workers that open no port
+  startupTimeout?: number; // seconds
   postDeployCmd?: string;
   autoSsl?: boolean;
   commitSha?: string;
@@ -87,6 +91,10 @@ export function parseDeploySpec(body: any): DeploySpec {
     if (!healthCheckPath.startsWith('/')) healthCheckPath = `/${healthCheckPath}`;
     if (/[\s"'`\\<>]/.test(healthCheckPath)) throw badRequest('Invalid health check path');
   }
+  const healthCheckStatus = str(body?.healthCheckStatus).toLowerCase().replace(/\s+/g, '');
+  if (healthCheckStatus && !parseStatusRanges(healthCheckStatus)) throw badRequest('Invalid expected status (use e.g. 200, 2xx or 200-399, separated by commas)');
+  const startupTimeout = Number(body?.startupTimeout || 0);
+  if (startupTimeout !== 0 && (!Number.isInteger(startupTimeout) || startupTimeout < 10 || startupTimeout > 900)) throw badRequest('Startup timeout must be 10 to 900 seconds');
   const commitSha = str(body?.commitSha);
   if (commitSha && !/^[0-9a-fA-F]{7,40}$/.test(commitSha)) throw badRequest('Invalid commit SHA');
   return {
@@ -106,6 +114,9 @@ export function parseDeploySpec(body: any): DeploySpec {
     engine,
     env,
     ...(healthCheckPath ? { healthCheckPath } : {}),
+    ...(healthCheckStatus ? { healthCheckStatus } : {}),
+    ...(body?.healthCheck === 'none' ? { healthCheck: 'none' as const } : {}),
+    ...(startupTimeout ? { startupTimeout } : {}),
     ...(str(body?.postDeployCmd) ? { postDeployCmd: str(body?.postDeployCmd) } : {}),
     ...(body?.autoSsl === true ? { autoSsl: true } : {}),
     ...(commitSha ? { commitSha } : {}),

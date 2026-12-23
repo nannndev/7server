@@ -79,6 +79,17 @@ A compose file that only runs supporting services (a database or cache, no build
 
 You can switch to a different framework preset and edit every command and the port before deploying.
 
+### Health check settings
+
+| Setting | Default | Notes |
+| :--- | :--- | :--- |
+| **Health Check Path** | `/` | The path 7Server requests after the app starts. |
+| **Expected HTTP Status** | `2xx,3xx,4xx` for `/`, `2xx,3xx` for any other path | Comma-separated codes, classes or ranges: `200`, `2xx`, `200-399`. |
+| **Startup Timeout** | 60 seconds | 10 to 900 seconds. Raise it for apps that start slowly. |
+| **No HTTP health check** | off | For apps that open no port, such as queue workers and bots. The deploy succeeds when the process keeps running for 16 seconds without being restarted. |
+
+The settings are saved per app and used again by redeploys, rollbacks and auto-deploys. They can only be set in this wizard for now.
+
 ---
 
 ## Environment Variables (.env)
@@ -127,7 +138,7 @@ Details that keep small servers and odd repos working:
 - **Low memory**: on a server with less than ~3 GB RAM and no swap, a 2 GB swap file is created before building. If the kernel kills the build for running out of memory, the log says so.
 - **No hanging builds**: install and build run without stdin and with `CI=1` and framework telemetry disabled, and print a heartbeat with free RAM every 30 seconds.
 - **Docker port mapping**: for compose stacks, the app's published port is set to the port you chose, and other host ports that are already taken (for example a second Postgres on 5432) are moved to a free port on `127.0.0.1`.
-- **Honest health check**: 7Server polls `http://127.0.0.1:<port>/` for about 30 seconds. Without a domain it also checks that a process on this server really listens on the port. If nothing answers, the log lists the listening ports and the app's recent logs, and the deploy is marked **failed**, not live.
+- **Honest health check**: 7Server polls `http://127.0.0.1:<port>/` until the app gives a healthy answer or the startup timeout (60 seconds by default) is over. Server errors such as HTTP 500 do not count as healthy. Without a domain it also checks that a process on this server really listens on the port. On failure the log shows the last status, the start of the response and the app's recent logs, and the deploy is marked **failed**, not live. See [Health check settings](#health-check-settings).
 - **Wrong port in the app**: if a PM2 app listens on a different port than configured, 7Server bridges the configured port to it with Nginx.
 - **One deploy per app**: a deploy started while another one of the same app is running waits for it. Of several waiting pushes only the newest runs; the others are marked **skipped** in the history. At most 2 deploys run at the same time on one server.
 - A deploy can run for up to 30 minutes.

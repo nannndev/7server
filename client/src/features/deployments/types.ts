@@ -48,6 +48,9 @@ export interface SavedDeployConfig {
     engine: string;
     env: Array<{ key: string; value: string }>;
     healthCheckPath?: string;
+    healthCheckStatus?: string;
+    healthCheck?: 'none';
+    startupTimeout?: number;
     postDeployCmd?: string;
     autoSsl?: boolean;
   };

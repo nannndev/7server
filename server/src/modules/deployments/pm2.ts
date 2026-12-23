@@ -11,7 +11,7 @@ export function pm2Run(s: DeploySpec, appDir: string): string {
   npm install -g pm2
 fi
 take_down_previous
-# Our own old process is gone now, so anything still on the port is another app; the health check would
+${s.healthCheck === 'none' ? '' : `# Our own old process is gone now, so anything still on the port is another app; the health check would
 # otherwise get that app's 200 and report this deploy as live.
 sleep 1
 holder=$(ss -ltnpH 2>/dev/null | awk -v p=":${s.port}" '$4 ~ p"$"' | head -n 1)
@@ -27,7 +27,7 @@ if port_probe ${s.port}; then
   echo "Pick a different Internal Port and deploy again."
   exit 1
 fi
-
+`}
 # Generate dedicated runner script so PM2 never reuses stale daemon PORT/HOSTNAME env from previous deploys
 cat > .7server-start.sh <<'EOF_7SERVER_RUNNER'
 #!/usr/bin/env bash
