@@ -46,7 +46,7 @@ serversRoutes.get('/servers/:id', (req: Request, res: Response) => {
 });
 
 serversRoutes.post('/servers', need('server.manage'), (req: Request, res: Response) => {
-  const { name, host, port, username, authType, password, privateKey, passphrase, tags, description } = req.body;
+  const { name, host, port, username, authType, password, privateKey, passphrase, sudoPassword, tags, description } = req.body;
   if (!host) {
     return res.status(400).json({ success: false, error: 'Host IP/Domain is required' });
   }
@@ -59,6 +59,7 @@ serversRoutes.post('/servers', need('server.manage'), (req: Request, res: Respon
     password,
     privateKey,
     passphrase,
+    sudoPassword,
     tags,
     description
   });
