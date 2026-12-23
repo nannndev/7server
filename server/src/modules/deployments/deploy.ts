@@ -221,6 +221,7 @@ else
     : `git ${auth}clone --depth=1 --branch ${sq(s.branch)} ${sq(url)} ${sq(appDir)}`}
 fi
 echo "Commit: $(git -C ${sq(appDir)} rev-parse HEAD)"
+echo "Message: $(git -C ${sq(appDir)} log -1 --format=%s)"
 touch ${sq(appDir)}/.7server-deploying 2>/dev/null || true
 
 step env

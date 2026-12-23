@@ -35,6 +35,8 @@ export const config = {
   /** Treat Docker bridge peers (172.16/12) as internal for the AI gateway. Off by default: with
    * published ports Docker can make internet callers look like the bridge gateway. */
   trustDockerBridge: process.env.AI_GATEWAY_TRUST_DOCKER_BRIDGE === '1',
+  /** Deploys kept per app, with their logs. */
+  deployHistoryKeep: Math.min(1000, Math.max(5, Math.round(Number(process.env.DEPLOY_HISTORY_KEEP)) || 50)),
   /** Custom CSP frame-ancestors directive (e.g. "https://homarr.local"). Empty = 'none' (cannot be iframed). */
   frameAncestors: process.env.FRAME_ANCESTORS || '',
   /** Additional allowed origins (comma-separated) for WebSocket upgrades and CSRF checks. */

@@ -111,8 +111,11 @@ export interface DeployHistoryRecord {
   startedAt: string;
   finishedAt?: string;
   durationMs?: number;
-  logSnippet?: string;
+  /** First line of the commit message. */
+  message?: string;
+  stages?: Array<{ id: string; ms: number }>;
   hasConfig?: boolean;
+  hasLog?: boolean;
 }
 
 /** A deploy that is running on the server, or ended recently. */

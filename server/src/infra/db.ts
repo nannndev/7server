@@ -7,8 +7,10 @@
 // - docs(collection, id, data): small record sets the stores read and write as JSON documents.
 // - kv(key, data): single values (gateway config, monitor settings, metric history, uptime).
 // - audit, ai_usage: append-only logs with indexes and capped size.
+// - deploy_history: one row per deploy, with its compressed log; capped per app.
 import fs from 'fs';
 import path from 'path';
+import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR, dataFile } from '../config.js';
 
@@ -45,9 +47,17 @@ function open(): DatabaseSync {
       t TEXT NOT NULL, key_id TEXT, data TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS ai_usage_t ON ai_usage (t);
+    CREATE TABLE IF NOT EXISTS deploy_history (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE, server_id TEXT NOT NULL, app TEXT NOT NULL,
+      data TEXT NOT NULL,
+      log BLOB                       -- gzip
+    );
+    CREATE INDEX IF NOT EXISTS deploy_history_app ON deploy_history (server_id, app, seq);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
   migrateFromJson(db);
+  moveDeployHistory(db);
   return db;
 }
 
@@ -132,6 +142,66 @@ let trimCounter = 0;
 function trim(table: 'audit' | 'ai_usage', keep: number) {
   if (++trimCounter % 200) return; // check every 200 inserts
   open().prepare(`DELETE FROM ${table} WHERE seq <= (SELECT MAX(seq) FROM ${table}) - ?`).run(keep);
+}
+
+// ---------------------------------------------------------------- deploy history
+export interface DeployRow { id: string; serverId: string; appName: string }
+type StoredDeploy<T> = T & { hasLog: boolean };
+
+const deployOf = <T>(r: any): StoredDeploy<T> => ({ ...JSON.parse(r.data), hasLog: !!r.has_log });
+const DEPLOY_COLUMNS = 'data, log IS NOT NULL AS has_log';
+
+/** Adds a deploy and drops the oldest ones of the same app. The latest successful one always stays: it is what a rollback needs. */
+export function insertDeploy(rec: DeployRow, keep: number) {
+  const d = open();
+  d.prepare('INSERT INTO deploy_history (id, server_id, app, data) VALUES (?, ?, ?, ?)').run(rec.id, rec.serverId, rec.appName, JSON.stringify(rec));
+  const app = [rec.serverId, rec.appName];
+  d.prepare(`DELETE FROM deploy_history WHERE server_id = ? AND app = ?
+    AND seq NOT IN (SELECT seq FROM deploy_history WHERE server_id = ? AND app = ? ORDER BY seq DESC LIMIT ?)
+    AND seq IS NOT (SELECT MAX(seq) FROM deploy_history WHERE server_id = ? AND app = ? AND json_extract(data, '$.status') = 'success')`)
+    .run(...app, ...app, keep, ...app);
+}
+/** Without `log`, the saved log stays. */
+export function updateDeploy(rec: DeployRow, log?: string) {
+  if (log === undefined) open().prepare('UPDATE deploy_history SET data = ? WHERE id = ?').run(JSON.stringify(rec), rec.id);
+  else open().prepare('UPDATE deploy_history SET data = ?, log = ? WHERE id = ?').run(JSON.stringify(rec), zlib.gzipSync(log), rec.id);
+}
+export function getDeploy<T>(id: string): StoredDeploy<T> | null {
+  const row = open().prepare(`SELECT ${DEPLOY_COLUMNS} FROM deploy_history WHERE id = ?`).get(id);
+  return row ? deployOf<T>(row) : null;
+}
+/** Newest first. */
+export function listDeploys<T>(serverId: string, appName: string, limit: number): Array<StoredDeploy<T>> {
+  return open().prepare(`SELECT ${DEPLOY_COLUMNS} FROM deploy_history WHERE server_id = ? AND app = ? ORDER BY seq DESC LIMIT ?`).all(serverId, appName, limit).map((r) => deployOf<T>(r));
+}
+export function listUnfinishedDeploys<T>(): Array<StoredDeploy<T>> {
+  return open().prepare(`SELECT ${DEPLOY_COLUMNS} FROM deploy_history WHERE json_extract(data, '$.status') IN ('queued', 'running') ORDER BY seq DESC`).all().map((r) => deployOf<T>(r));
+}
+export function readDeployLog(id: string): string | null {
+  const row: any = open().prepare('SELECT log FROM deploy_history WHERE id = ?').get(id);
+  return row?.log ? zlib.gunzipSync(row.log).toString('utf8') : null;
+}
+export function deleteDeploysOf(serverId: string) {
+  open().prepare('DELETE FROM deploy_history WHERE server_id = ?').run(serverId);
+}
+
+/** Up to v0.8.0 the history of all apps was one JSON value. */
+function moveDeployHistory(d: DatabaseSync) {
+  const row: any = d.prepare("SELECT data FROM kv WHERE key = 'deploy_history'").get();
+  if (!row) return;
+  d.exec('BEGIN IMMEDIATE');
+  try {
+    const ins = d.prepare('INSERT OR IGNORE INTO deploy_history (id, server_id, app, data, log) VALUES (?, ?, ?, ?, ?)');
+    // Newest first in the old list; seq has to grow with time.
+    for (const { logSnippet, ...rec } of (JSON.parse(row.data) as any[]).reverse()) {
+      ins.run(rec.id, rec.serverId, rec.appName, JSON.stringify(rec), logSnippet ? zlib.gzipSync(logSnippet) : null);
+    }
+    d.exec("DELETE FROM kv WHERE key = 'deploy_history'");
+    d.exec('COMMIT');
+  } catch (e: any) {
+    d.exec('ROLLBACK');
+    console.warn(`[db] the deploy history could not be moved to its own table, it is left in place: ${e.message}`);
+  }
 }
 
 /** Rewrite the file so nothing deleted survives in free pages or the WAL (after a secret is rotated). */

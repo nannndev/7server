@@ -1,16 +1,15 @@
 import crypto from 'node:crypto';
-import { getKv, setKv } from '../../infra/db.js';
+import { config } from '../../config.js';
+import { getDeploy, getKv, insertDeploy, listDeploys, listUnfinishedDeploys, readDeployLog, setKv, updateDeploy } from '../../infra/db.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { badRequest } from '../../http/errors.js';
 import type { DeploySpec } from './types.js';
 import type { GitHubHook } from '../git/githubHooks.js';
 import { deleteDeliveries } from './deliveries.js';
+import { readableLog, type StageTime } from './stages.js';
 import { changedEnvKeys, envNeeds, pendingChanges } from './settings.js';
 
 const CONFIGS_KEY = 'deploy_configs';
-const HISTORY_KEY = 'deploy_history';
-const MAX_HISTORY_TOTAL = 200;
-const MAX_LOG_CHARS = 12_000;
 
 export const DEPLOY_NOTIFY = ['failures', 'all', 'off'] as const;
 export type DeployNotify = (typeof DEPLOY_NOTIFY)[number];
@@ -60,13 +59,15 @@ export interface DeployHistoryRecord {
   startedAt: string;
   finishedAt?: string;
   durationMs?: number;
-  logSnippet?: string;
+  /** First line of the commit message. */
+  message?: string;
+  stages?: StageTime[];
   /** The settings of a successful deploy, env values encrypted. Never leaves the server: see hasConfig. */
   spec?: DeploySpec;
 }
 
 /** What the API returns: viewers may read the history. */
-export type DeployHistoryItem = Omit<DeployHistoryRecord, 'spec'> & { hasConfig: boolean };
+export type DeployHistoryItem = Omit<DeployHistoryRecord, 'spec'> & { hasConfig: boolean; hasLog: boolean };
 
 function readConfigs(): SavedDeployConfig[] {
   try {
@@ -179,7 +180,11 @@ export function deleteDeployConfig(serverId: string, appName: string) {
   writeConfigs(readConfigs().filter((c) => c.id !== id));
   deleteDeliveries(serverId, appName);
   // The history stays, but the env values of a removed app don't.
-  writeHistory(readHistory().map((r) => (r.serverId === serverId && r.appName === appName ? { ...r, spec: undefined } : r)));
+  for (const { hasLog: _log, ...rec } of listDeploys<DeployHistoryRecord>(serverId, appName, -1)) {
+    if (!rec.spec) continue;
+    delete rec.spec;
+    updateDeploy(rec);
+  }
 }
 
 export function updateDeployMeta(
@@ -194,18 +199,6 @@ export function updateDeployMeta(
 
 // ----------------- DEPLOY HISTORY ----------------- //
 
-function readHistory(): DeployHistoryRecord[] {
-  try {
-    return getKv<DeployHistoryRecord[]>(HISTORY_KEY, []);
-  } catch {
-    return [];
-  }
-}
-
-function writeHistory(list: DeployHistoryRecord[]) {
-  setKv(HISTORY_KEY, list.slice(0, MAX_HISTORY_TOTAL));
-}
-
 export function createDeployRecord(input: {
   serverId: string;
   appName: string;
@@ -214,7 +207,6 @@ export function createDeployRecord(input: {
   trigger: DeployHistoryRecord['trigger'];
   triggeredBy?: string;
 }): DeployHistoryRecord {
-  const list = readHistory();
   const rec: DeployHistoryRecord = {
     id: crypto.randomUUID(),
     serverId: input.serverId,
@@ -226,65 +218,66 @@ export function createDeployRecord(input: {
     status: 'queued',
     startedAt: new Date().toISOString()
   };
-  list.unshift(rec);
-  writeHistory(list);
+  insertDeploy(rec, config.deployHistoryKeep);
+  return rec;
+}
+
+function changeRecord(id: string, change: (rec: DeployHistoryRecord) => void, log?: string): DeployHistoryRecord | null {
+  const found = getDeploy<DeployHistoryRecord>(id);
+  if (!found) return null;
+  const { hasLog: _log, ...rec } = found;
+  change(rec);
+  updateDeploy(rec, log);
   return rec;
 }
 
 /** The deploy left the queue: its duration counts from here. */
 export function startDeployRecord(id: string) {
-  const list = readHistory();
-  const rec = list.find((r) => r.id === id);
-  if (!rec) return;
-  rec.status = 'running';
-  rec.startedAt = new Date().toISOString();
-  writeHistory(list);
+  changeRecord(id, (rec) => {
+    rec.status = 'running';
+    rec.startedAt = new Date().toISOString();
+  });
 }
 
 /** The queue lives in memory, so whatever was waiting or running when 7Server stopped will never finish. */
-export function failInterruptedDeploys(): DeployHistoryRecord[] {
-  const list = readHistory();
-  const stuck = list.filter((r) => r.status === 'queued' || r.status === 'running');
-  if (!stuck.length) return [];
-  for (const rec of stuck) {
-    rec.logSnippet = rec.status === 'queued' ? '7Server restarted before this deploy started.' : '7Server restarted while this deploy was running.';
-    rec.status = 'failed';
-    rec.finishedAt = new Date().toISOString();
-  }
-  writeHistory(list);
-  return stuck;
+export function failInterruptedDeploys(): Array<DeployHistoryRecord & { log: string }> {
+  return listUnfinishedDeploys<DeployHistoryRecord>().map(({ hasLog: _log, ...rec }) => {
+    const log = rec.status === 'queued' ? '7Server restarted before this deploy started.' : '7Server restarted while this deploy was running.';
+    const failed = { ...rec, status: 'failed' as const, finishedAt: new Date().toISOString() };
+    updateDeploy(failed, log);
+    return { ...failed, log };
+  });
 }
 
 export function finishDeployRecord(
   id: string,
-  outcome: { status: 'success' | 'failed' | 'skipped'; commit?: string; log?: string; spec?: DeploySpec }
+  outcome: { status: 'success' | 'failed' | 'skipped'; commit?: string; message?: string; log?: string; spec?: DeploySpec; stages?: StageTime[] }
 ): DeployHistoryRecord | null {
-  const list = readHistory();
-  const rec = list.find((r) => r.id === id);
-  if (!rec) return null;
-  const finishedAt = new Date().toISOString();
-  rec.status = outcome.status;
-  rec.finishedAt = finishedAt;
-  rec.durationMs = Math.max(0, Date.parse(finishedAt) - Date.parse(rec.startedAt));
-  if (outcome.commit) rec.commit = outcome.commit;
-  if (outcome.spec) rec.spec = encryptSpecEnv(outcome.spec);
-  if (outcome.log) {
-    rec.logSnippet = outcome.log.length > MAX_LOG_CHARS ? outcome.log.slice(-MAX_LOG_CHARS) : outcome.log;
-  }
-  writeHistory(list);
-  return rec;
+  return changeRecord(id, (rec) => {
+    const finishedAt = new Date().toISOString();
+    rec.status = outcome.status;
+    rec.finishedAt = finishedAt;
+    rec.durationMs = Math.max(0, Date.parse(finishedAt) - Date.parse(rec.startedAt));
+    if (outcome.commit) rec.commit = outcome.commit;
+    if (outcome.message) rec.message = outcome.message.slice(0, 200);
+    if (outcome.stages?.length) rec.stages = outcome.stages;
+    if (outcome.spec) rec.spec = encryptSpecEnv(outcome.spec);
+  }, outcome.log && readableLog(outcome.log).trim());
 }
 
-export function listDeployHistory(serverId: string, appName?: string, limit = 30): DeployHistoryItem[] {
-  return readHistory()
-    .filter((r) => r.serverId === serverId && (!appName || r.appName === appName))
-    .slice(0, limit)
-    .map(({ spec, ...rec }) => ({ ...rec, hasConfig: !!spec }));
+/** Newest first, without the logs. */
+export function listDeployHistory(serverId: string, appName: string, limit = 100): DeployHistoryItem[] {
+  return listDeploys<DeployHistoryRecord>(serverId, appName, limit).map(({ spec, ...rec }) => ({ ...rec, hasConfig: !!spec }));
 }
 
 export function getDeployRecord(serverId: string, appName: string, id: string): DeployHistoryRecord | null {
-  return readHistory().find((r) => r.id === id && r.serverId === serverId && r.appName === appName) ?? null;
+  const rec = getDeploy<DeployHistoryRecord>(id);
+  return rec?.serverId === serverId && rec.appName === appName ? rec : null;
 }
+
+/** Null when the record belongs to another app, or has no log. */
+export const getDeployLog = (serverId: string, appName: string, id: string) =>
+  getDeployRecord(serverId, appName, id) ? readDeployLog(id) : null;
 
 /**
  * The current settings with the commands, env and health check a past deploy ran with. Domain, port, branch and
@@ -303,3 +296,6 @@ export function extractCommitFromOutput(output: string): string | undefined {
   const match = /^Commit:\s*([0-9a-fA-F]{7,40})\b/m.exec(output);
   return match ? match[1] : undefined;
 }
+
+/** The deploy script prints the first line of the commit message right after the commit. */
+export const extractCommitMessage = (output: string) => /^Commit: [0-9a-f]+\r?\nMessage: (.+?)\r?$/m.exec(output)?.[1];
