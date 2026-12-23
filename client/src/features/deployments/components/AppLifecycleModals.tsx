@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, History, KeyRound, RefreshCw, RotateCcw, Save, ScrollText, Webhook, X } from 'lucide-react';
+import { History, RefreshCw, RotateCcw, Save, ScrollText, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { toast } from '@/shared/ui/toast';
 import { useT } from '@/shared/i18n';
 import {
   fetchAppEnv,
   fetchAppLogs,
-  fetchAppWebhook,
   fetchDeployHistory,
-  saveAppEnv,
-  updateDeployConfig
+  saveAppEnv
 } from '../api';
 import type { DeployHistoryRecord } from '../types';
 
@@ -176,176 +174,6 @@ export function DeployHistoryModal({
                 )}
               </div>
             ))
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function WebhookConfigModal({
-  serverId,
-  appName,
-  onClose,
-  onChanged
-}: {
-  serverId: string;
-  appName: string;
-  onClose: () => void;
-  onChanged?: () => void;
-}) {
-  const t = useT();
-  const [autoDeploy, setAutoDeploy] = useState(false);
-  const [allowLockfileChanges, setAllowLockfileChanges] = useState(false);
-  const [secret, setSecret] = useState('');
-  const [revealed, setRevealed] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [copiedUrl, setCopiedUrl] = useState(false);
-  const [copiedSec, setCopiedSec] = useState(false);
-
-  const webhookUrl = `${window.location.origin}/api/webhooks/deploy/${encodeURIComponent(serverId)}/${encodeURIComponent(appName)}`;
-
-  useEffect(() => {
-    fetchAppWebhook(serverId, appName)
-      .then((d) => {
-        setAutoDeploy(d.autoDeploy);
-        setAllowLockfileChanges(d.allowLockfileChanges);
-        setSecret(d.webhookSecret);
-      })
-      .catch((e) => toast.error(e.message))
-      .finally(() => setLoading(false));
-  }, [serverId, appName]);
-
-  const toggle = async (next: boolean) => {
-    try {
-      setAutoDeploy(next);
-      await updateDeployConfig(serverId, appName, { autoDeploy: next });
-      onChanged?.();
-      toast.success(t('mon.saved'));
-    } catch (e: any) {
-      toast.error(e.message);
-    }
-  };
-
-  const toggleLockfile = async (next: boolean) => {
-    try {
-      await updateDeployConfig(serverId, appName, { specPatch: { allowLockfileChanges: next } });
-      setAllowLockfileChanges(next);
-      onChanged?.();
-      toast.success(t('mon.saved'));
-    } catch (e: any) {
-      toast.error(e.message);
-    }
-  };
-
-  const regenerate = async () => {
-    try {
-      await updateDeployConfig(serverId, appName, { regenerateWebhook: true });
-      const fresh = await fetchAppWebhook(serverId, appName);
-      setSecret(fresh.webhookSecret);
-      toast.success('Webhook secret regenerated');
-    } catch (e: any) {
-      toast.error(e.message);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        <div className="px-5 py-3.5 border-b border-[var(--border)] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Webhook className="w-4 h-4 text-sky-400" />
-            <h3 className="text-sm font-semibold text-[var(--foreground)]">
-              {t('deploy.webhook')} · <span className="font-mono">{appName}</span>
-            </h3>
-          </div>
-          <Button variant="ghost" size="icon" onClick={onClose} className="h-7 w-7">
-            <X className="w-4 h-4" />
-          </Button>
-        </div>
-
-        <div className="p-5 space-y-4 text-xs">
-          {loading ? (
-            <div className="py-6 text-center text-[var(--muted-foreground)]">Loading...</div>
-          ) : (
-            <>
-              <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border)] bg-[var(--background)]/50 cursor-pointer">
-                <span className="font-medium text-[var(--foreground)]">{t('deploy.autoDeploy')}</span>
-                <input
-                  type="checkbox"
-                  checked={autoDeploy}
-                  onChange={(e) => toggle(e.target.checked)}
-                  className="rounded border-[var(--border)]"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border)] bg-[var(--background)]/50 cursor-pointer">
-                <span>
-                  <span className="font-medium text-[var(--foreground)]">{t('deploy.allowLockfileChanges')}</span>
-                  <span className="block text-[11px] text-[var(--muted-foreground)]">{t('deploy.allowLockfileChangesHint')}</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={allowLockfileChanges}
-                  onChange={(e) => toggleLockfile(e.target.checked)}
-                  className="rounded border-[var(--border)]"
-                />
-              </label>
-
-              <p className="text-[11px] text-[var(--muted-foreground)] leading-relaxed">{t('deploy.webhookHint')}</p>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--muted-foreground)]">Payload URL</label>
-                <div className="flex items-center gap-1.5">
-                  <code className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono text-[11px] truncate select-all">
-                    {webhookUrl}
-                  </code>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(webhookUrl);
-                      setCopiedUrl(true);
-                      setTimeout(() => setCopiedUrl(false), 1800);
-                    }}
-                    className="h-8 px-2.5 shrink-0"
-                  >
-                    {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                  </Button>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-medium text-[var(--muted-foreground)] flex items-center gap-1">
-                    <KeyRound className="w-3 h-3" /> Webhook Secret
-                  </label>
-                  <button type="button" onClick={regenerate} className="text-[11px] text-amber-500 hover:underline cursor-pointer">
-                    {t('deploy.regenerateSecret')}
-                  </button>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <code className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono text-[11px] truncate select-all">
-                    {revealed ? secret : '•'.repeat(Math.min(32, secret.length || 24))}
-                  </code>
-                  <Button variant="outline" size="sm" onClick={() => setRevealed((v) => !v)} className="h-8 px-2.5 shrink-0">
-                    {revealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(secret);
-                      setCopiedSec(true);
-                      setTimeout(() => setCopiedSec(false), 1800);
-                    }}
-                    className="h-8 px-2.5 shrink-0"
-                  >
-                    {copiedSec ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                  </Button>
-                </div>
-              </div>
-            </>
           )}
         </div>
       </div>

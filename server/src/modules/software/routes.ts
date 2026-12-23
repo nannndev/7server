@@ -30,13 +30,14 @@ softwareRoutes.post(
 );
 
 /** Runs a script with sudo handling; streams SSE chunks when the client asks for it (?stream=1). */
-export async function runScript(t: ServerCredentials, req: Request, res: Response, script: string, timeoutMs?: number, onSuccess?: () => void) {
+/** `onSuccess` may return a note for the user, which is added to the output. */
+export async function runScript(t: ServerCredentials, req: Request, res: Response, script: string, timeoutMs?: number, onSuccess?: () => unknown) {
   const isStream = req.query.stream === '1' || req.headers.accept?.includes('text/event-stream');
   const sudoPassword = req.body?.sudoPassword ? String(req.body.sudoPassword) : undefined;
   if (!isStream) {
     const r = await executeSoftwareScript(t, script, sudoPassword, undefined, timeoutMs);
-    if (r.ok) onSuccess?.();
-    return r;
+    const note = r.ok ? await onSuccess?.() : undefined;
+    return typeof note === 'string' ? { ...r, output: `${r.output}\n${note}\n` } : r;
   }
 
   res.status(200).set({
@@ -56,7 +57,8 @@ export async function runScript(t: ServerCredentials, req: Request, res: Respons
   };
   try {
     const r = await executeSoftwareScript(t, script, sudoPassword, (chunk) => send('chunk', { chunk }), timeoutMs, ac.signal);
-    if (r.ok) onSuccess?.();
+    const note = r.ok ? await onSuccess?.() : undefined;
+    if (typeof note === 'string') send('chunk', { chunk: `\n${note}\n` });
     send('done', r);
   } catch (err: any) {
     if (!ac.signal.aborted) {

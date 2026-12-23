@@ -3,6 +3,8 @@ import { getKv, setKv } from '../../infra/db.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { badRequest } from '../../http/errors.js';
 import type { DeploySpec } from './types.js';
+import type { GitHubHook } from '../git/githubHooks.js';
+import { deleteDeliveries } from './deliveries.js';
 import { changedEnvKeys, envNeeds, pendingChanges } from './settings.js';
 
 const CONFIGS_KEY = 'deploy_configs';
@@ -19,6 +21,8 @@ export interface SavedDeployConfig {
   deployedSpec?: DeploySpec;
   webhookSecret: string;
   autoDeploy: boolean;
+  /** The webhook 7Server set up on GitHub. One added by hand is not known here. */
+  githubHook?: GitHubHook;
   lastDeployAt?: string;
   lastCommit?: string;
   lastStatus?: 'success' | 'failed';
@@ -26,7 +30,7 @@ export interface SavedDeployConfig {
 }
 
 /** What the API returns. */
-export type PublicDeployConfig = Omit<SavedDeployConfig, 'webhookSecret' | 'deployedSpec'> & {
+export type PublicDeployConfig = Omit<SavedDeployConfig, 'webhookSecret' | 'deployedSpec' | 'githubHook'> & {
   /** Settings that are saved but not live yet. */
   pending: string[];
   /** What makes the pending env variables live. */
@@ -95,7 +99,7 @@ const decryptConfig = (c: SavedDeployConfig): SavedDeployConfig => ({
 });
 
 export function publicDeployConfig(cfg: SavedDeployConfig): PublicDeployConfig {
-  const { webhookSecret: _secret, deployedSpec, ...rest } = cfg;
+  const { webhookSecret: _secret, githubHook: _hook, deployedSpec, ...rest } = cfg;
   const env = changedEnvKeys(deployedSpec?.env ?? cfg.spec.env, cfg.spec.env);
   return {
     ...rest,
@@ -104,7 +108,7 @@ export function publicDeployConfig(cfg: SavedDeployConfig): PublicDeployConfig {
   };
 }
 
-type ConfigPatch = Partial<Pick<SavedDeployConfig, 'autoDeploy' | 'lastDeployAt' | 'lastCommit' | 'lastStatus' | 'deployedSpec'>> & { regenerateWebhook?: boolean };
+type ConfigPatch = Partial<Pick<SavedDeployConfig, 'autoDeploy' | 'lastDeployAt' | 'lastCommit' | 'lastStatus' | 'deployedSpec'>> & { regenerateWebhook?: boolean; githubHook?: GitHubHook | null };
 
 export function saveDeployConfig(serverId: string, spec: DeploySpec, patch: ConfigPatch = {}): SavedDeployConfig {
   const list = readConfigs();
@@ -114,6 +118,7 @@ export function saveDeployConfig(serverId: string, spec: DeploySpec, patch: Conf
 
   // Apps deployed before this was recorded: until now, the saved settings were the ones of the last deploy.
   const live = patch.deployedSpec ? encryptSpecEnv(patch.deployedSpec) : existing?.deployedSpec ?? (existing?.lastStatus === 'success' ? existing.spec : undefined);
+  const githubHook = patch.githubHook === undefined ? existing?.githubHook : patch.githubHook;
   const next: SavedDeployConfig = {
     id,
     serverId,
@@ -125,6 +130,7 @@ export function saveDeployConfig(serverId: string, spec: DeploySpec, patch: Conf
         ? crypto.randomBytes(24).toString('hex')
         : existing.webhookSecret,
     autoDeploy: patch.autoDeploy !== undefined ? patch.autoDeploy : spec.autoDeploy !== undefined ? spec.autoDeploy : existing?.autoDeploy ?? false,
+    ...(githubHook ? { githubHook } : {}),
     lastDeployAt: patch.lastDeployAt ?? existing?.lastDeployAt,
     lastCommit: patch.lastCommit ?? existing?.lastCommit,
     lastStatus: patch.lastStatus ?? existing?.lastStatus,
@@ -153,6 +159,7 @@ export function listDeployConfigs(serverId: string): PublicDeployConfig[] {
 export function deleteDeployConfig(serverId: string, appName: string) {
   const id = `${serverId}:${appName}`;
   writeConfigs(readConfigs().filter((c) => c.id !== id));
+  deleteDeliveries(serverId, appName);
   // The history stays, but the env values of a removed app don't.
   writeHistory(readHistory().map((r) => (r.serverId === serverId && r.appName === appName ? { ...r, spec: undefined } : r)));
 }
@@ -262,15 +269,15 @@ export function getDeployRecord(serverId: string, appName: string, id: string): 
 
 /**
  * The current settings with the commands, env and health check a past deploy ran with. Domain, port, branch and
- * repository stay as they are now: they decide where the app is reached and what auto-deploy watches.
+ * repository and watched paths stay as they are now: they decide where the app is reached and what auto-deploy watches.
  */
 export function withRecordedConfig(current: DeploySpec, rec: DeployHistoryRecord): DeploySpec {
   if (!rec.spec) throw badRequest('No settings were saved with this deploy');
   const old = decryptSpecEnv(rec.spec);
   // decrypt() returns "" when the key does not fit; an app started with empty secrets would be worse than an error.
   if (old.env.some((e, i) => !e.value && rec.spec!.env[i].value)) throw badRequest('The saved env values cannot be decrypted (was the encryption key changed?)');
-  const { appName, repo, branch, port, domain, exposure, tunnelName, autoSsl } = current;
-  return { ...old, appName, repo, branch, port, domain, exposure, tunnelName, autoSsl };
+  const { appName, repo, branch, port, domain, exposure, tunnelName, autoSsl, watchPaths } = current;
+  return { ...old, appName, repo, branch, port, domain, exposure, tunnelName, autoSsl, watchPaths };
 }
 
 export function extractCommitFromOutput(output: string): string | undefined {

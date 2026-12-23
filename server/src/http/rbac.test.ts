@@ -102,6 +102,14 @@ const envOf = async (t: string) => (await call(t, 'GET', `/api/servers/${mine.id
 assert.deepEqual(await envOf(viewer), [{ key: 'DB_PASS', value: '' }]);
 assert.deepEqual(await envOf(operator), [{ key: 'DB_PASS', value: 'hunter2' }]);
 
+// Webhooks on GitHub are set up with the shared account: admins only, also through the deploy wizard.
+const hookBody = { origin: 'https://panel.example.com' };
+assert.equal((await call(operator, 'POST', `/api/servers/${mine.id}/webapps/shop/auto-deploy`, hookBody)).status, 403);
+assert.match((await call(admin, 'POST', `/api/servers/${mine.id}/webapps/shop/auto-deploy`, hookBody)).json.error, /No GitHub account/);
+const deployBody = { appName: 'shop', repo: 'a/b', branch: 'main', port: 3000, engine: 'native_node', startCmd: 'node .', autoDeployOrigin: hookBody.origin };
+assert.equal((await call(operator, 'POST', `/api/servers/${mine.id}/webapps/deploy`, deployBody)).status, 403);
+assert.equal((await call(admin, 'POST', `/api/servers/${mine.id}/webapps/deploy`, { ...deployBody, autoDeployOrigin: 'http://localhost:5000' })).status, 400);
+
 // 3) A viewer's query is read-only even on a write-enabled connection.
 const del = await call(viewer, 'POST', `/api/db/connections/${conn.id}/query`, { query: 'DELETE FROM users' });
 assert.equal(del.status, 400, JSON.stringify(del.json));

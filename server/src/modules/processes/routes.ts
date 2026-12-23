@@ -31,6 +31,8 @@ import {
   updateDeployMeta,
   type SavedDeployConfig
 } from '../deployments/store.js';
+import { githubConnected, publicOrigin, removeAppHook, setupAutoDeploy, syncHook } from '../deployments/autoDeploy.js';
+import { listDeliveries } from '../deployments/deliveries.js';
 import { handleDeployWebhook, runStreamTrackedDeploy } from '../deployments/runner.js';
 import { streamJob } from '../../infra/jobs.js';
 import { getDeployJob, listDeployJobs } from '../deployments/jobs.js';
@@ -38,7 +40,7 @@ import { runScript } from '../software/routes.js';
 import { executeCommand } from '../../infra/ssh.js';
 import { sq } from '../../databases/shell.js';
 import { auditDetail } from '../../http/audit.js';
-import { badRequest, conflict, notFound } from '../../http/errors.js';
+import { HttpError, badRequest, conflict, notFound } from '../../http/errors.js';
 
 export const deployWebhookRoutes = Router();
 
@@ -127,16 +129,29 @@ processesRoutes.get('/servers/:id/webapps', async (req: Request, res: Response) 
   res.json({ success: true, data: apps });
 });
 
+const autoDeployNote = async (serverId: string, appName: string, origin: string) => {
+  try {
+    const { hook, warning } = await setupAutoDeploy(serverId, appName, origin);
+    return `Auto-deploy is on: ${hook.repo} calls ${hook.url}${warning ? `\nWarning: ${warning}` : ''}`;
+  } catch (err: any) {
+    return `Warning: the app is live, but auto-deploy was not set up. ${err.message}`;
+  }
+};
+
 // Clone/update a GitHub repo into /var/www/<app>, build, run under PM2/Docker and put Nginx in front.
 processesRoutes.post('/servers/:id/webapps/deploy', need('service.control'), withServer((t, req, res) => {
   const spec = parseDeploySpec(req.body);
   if (spec.engine === 'native_python' && !spec.startCmd) throw badRequest('A Python app needs a start command');
   // Optional install script for missing software (from the install catalog), run in the same task so sudo is asked once.
   const preScript = typeof req.body?.preScript === 'string' ? req.body.preScript : undefined;
+  // Set up here and not by the browser afterwards: the deploy also goes on when the tab is closed.
+  const origin = req.body?.autoDeployOrigin ? publicOrigin(req.body.autoDeployOrigin) : '';
+  if (origin && !can(req, 'server.manage')) throw new HttpError(403, 'Setting up the webhook on GitHub needs the permission to manage servers');
   return runStreamTrackedDeploy(t, req, res, spec, {
     trigger: 'manual',
     triggeredBy: req.user?.username,
-    preScript
+    preScript,
+    ...(origin ? { afterSuccess: () => autoDeployNote(t.id, spec.appName, origin) } : {})
   });
 }));
 
@@ -174,7 +189,24 @@ processesRoutes.get('/servers/:id/webapps/:appName/history', withServer(async (t
 processesRoutes.get('/servers/:id/webapps/:appName/webhook', need('service.control'), withServer(async (t, req) => {
   const cfg = getDeployConfig(t.id, String(req.params.appName || ''));
   if (!cfg) throw notFound('Deploy configuration not found for this app');
-  return { autoDeploy: cfg.autoDeploy, webhookSecret: cfg.webhookSecret, allowLockfileChanges: cfg.spec.allowLockfileChanges === true };
+  return {
+    autoDeploy: cfg.autoDeploy,
+    webhookSecret: cfg.webhookSecret,
+    allowLockfileChanges: cfg.spec.allowLockfileChanges === true,
+    repo: cfg.spec.repo,
+    rootDir: cfg.spec.rootDir,
+    watchPaths: cfg.spec.watchPaths ?? [],
+    githubConnected: githubConnected(),
+    hook: cfg.githubHook ? { repo: cfg.githubHook.repo, url: cfg.githubHook.url } : null,
+    deliveries: listDeliveries(t.id, cfg.appName)
+  };
+}));
+
+// Creates or updates the webhook on GitHub and turns auto-deploy on.
+processesRoutes.post('/servers/:id/webapps/:appName/auto-deploy', need('server.manage'), withServer(async (t, req, res) => {
+  const { hook, warning } = await setupAutoDeploy(t.id, String(req.params.appName || ''), req.body?.origin);
+  auditDetail(res, `webhook on ${hook.repo}: ${hook.url}`);
+  return { hook: { repo: hook.repo, url: hook.url }, warning };
 }));
 
 processesRoutes.patch('/servers/:id/webapps/:appName/config', need('service.control'), withServer(async (t, req, res) => {
@@ -196,12 +228,14 @@ processesRoutes.patch('/servers/:id/webapps/:appName/config', need('service.cont
     });
   }
   const updated = getDeployConfig(t.id, appName)!;
+  const warning = await syncHook(existing, updated);
   auditDetail(res, [
     describeChanges(existing.spec, updated.spec),
     existing.autoDeploy !== updated.autoDeploy ? `autoDeploy: ${updated.autoDeploy ? 'on' : 'off'}` : '',
-    regenerateWebhook === true ? 'new webhook secret' : ''
+    regenerateWebhook === true ? 'new webhook secret' : '',
+    warning ?? ''
   ].filter(Boolean).join('; ') || 'nothing changed');
-  return { ...publicDeployConfig(updated), hasWebhookSecret: !!updated.webhookSecret };
+  return { ...publicDeployConfig(updated), hasWebhookSecret: !!updated.webhookSecret, ...(warning ? { warning } : {}) };
 }));
 
 processesRoutes.post('/servers/:id/webapps/:appName/redeploy', need('service.control'), withServer((t, req, res) => {
@@ -324,7 +358,11 @@ processesRoutes.post('/servers/:id/webapps/:appName/restart', need('service.cont
 processesRoutes.post('/servers/:id/webapps/remove', need('service.control'), withServer((t, req, res) => {
   const name = String(req.body?.name || '');
   // Only once the app is really gone: a failed removal keeps its redeploy button and webhook.
-  return runScript(t, req, res, buildRemoveScript(name), undefined, () => deleteDeployConfig(t.id, name));
+  return runScript(t, req, res, buildRemoveScript(name), undefined, () => {
+    const cfg = getDeployConfig(t.id, name);
+    deleteDeployConfig(t.id, name);
+    return removeAppHook(cfg);
+  });
 }));
 
 // Point an existing webapp to a public domain via Nginx + optional Let's Encrypt SSL

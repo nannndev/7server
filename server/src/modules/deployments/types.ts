@@ -1,5 +1,6 @@
 import { badRequest } from '../../http/errors.js';
 import { parseStatusRanges } from './health.js';
+import { parseWatchPaths } from './pushFilter.js';
 
 export interface WebAppInfo {
   name: string;
@@ -58,6 +59,7 @@ export interface DeploySpec {
   postDeployCmd?: string;
   allowLockfileChanges?: boolean; // install even when the lockfile does not match package.json
   autoSsl?: boolean;
+  watchPaths?: string[]; // auto-deploy only when a push changes something in here; empty: always
   commitSha?: string;
   autoDeploy?: boolean;
 }
@@ -102,6 +104,7 @@ export function parseDeploySpec(body: any): DeploySpec {
   if (outputDir && (!/^[\w./@-]{1,200}$/.test(outputDir) || outputDir.split('/').includes('..'))) throw badRequest('Invalid output folder');
   const commitSha = str(body?.commitSha);
   if (commitSha && !/^[0-9a-fA-F]{7,40}$/.test(commitSha)) throw badRequest('Invalid commit SHA');
+  const watchPaths = parseWatchPaths(body?.watchPaths);
   return {
     composeSidecar: body?.composeSidecar === true,
     nodeMajor,
@@ -126,6 +129,7 @@ export function parseDeploySpec(body: any): DeploySpec {
     ...(str(body?.postDeployCmd) ? { postDeployCmd: str(body?.postDeployCmd) } : {}),
     ...(body?.allowLockfileChanges === true ? { allowLockfileChanges: true } : {}),
     ...(body?.autoSsl === true ? { autoSsl: true } : {}),
+    ...(watchPaths.length ? { watchPaths } : {}),
     ...(commitSha ? { commitSha } : {}),
     ...(body?.autoDeploy !== undefined ? { autoDeploy: Boolean(body?.autoDeploy) } : {})
   };
