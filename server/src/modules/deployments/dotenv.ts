@@ -129,3 +129,10 @@ _7s_read_env() {
 _7s_export_env() {
   for _7S_K in "\${_7S_KEYS[@]}"; do export "$_7S_K=\${_7S_ENV[$_7S_K]}" || true; done
 }`;
+
+/** Bash that writes .7server-env.sh in the current folder. */
+export const envLoaderFile = `# Loads .env without executing it. Also sourced by the restart and build actions of the Apps tab.
+cat > .7server-env.sh <<'EOF_7SERVER_ENV'
+${readEnvFunctions}
+[ ! -e .env ] || { _7s_read_env .env && _7s_export_env; }
+EOF_7SERVER_ENV`;

@@ -1,7 +1,8 @@
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
 import { pm2BootFunctions } from './pm2Users.js';
-import { readEnvFunctions } from './dotenv.js';
+import { envLoaderFile } from './dotenv.js';
+import { isPython, pythonRunnerEnv } from './python.js';
 
 export function pm2Run(s: DeploySpec, appDir: string): string {
   // Replace hardcoded preset ports in startCmd (e.g. -l 3000, --port 8000) with the chosen port
@@ -31,11 +32,7 @@ if port_probe ${s.port}; then
   exit 1
 fi
 `}
-# Loads .env without executing it. Also sourced by the restart and build actions of the Apps tab.
-cat > .7server-env.sh <<'EOF_7SERVER_ENV'
-${readEnvFunctions}
-[ ! -e .env ] || { _7s_read_env .env && _7s_export_env; }
-EOF_7SERVER_ENV
+${envLoaderFile}
 # Generate dedicated runner script so PM2 never reuses stale daemon PORT/HOSTNAME env from previous deploys
 cat > .7server-start.sh <<'EOF_7SERVER_RUNNER'
 #!/usr/bin/env bash
@@ -44,7 +41,9 @@ set -e
 export PORT=${s.port} NITRO_PORT=${s.port} NUXT_PORT=${s.port} SERVER_PORT=${s.port}
 export HOST=0.0.0.0 NITRO_HOST=0.0.0.0 NUXT_HOST=0.0.0.0 HOSTNAME=0.0.0.0 ADDRESS=0.0.0.0 BIND_ADDR=0.0.0.0
 export PATH="$PWD/node_modules/.bin:${appDir}/node_modules/.bin:/usr/local/bin:/usr/local/go/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"
-
+${isPython(s) ? `${pythonRunnerEnv}
+EOF_7SERVER_RUNNER
+echo "exec ${normalizedStartCmd}" >> .7server-start.sh` : `
 # 1. Nuxt 3 built server (.output/server/index.mjs)
 if [ -f .output/server/index.mjs ]; then
   exec node .output/server/index.mjs
@@ -70,7 +69,7 @@ elif [ -f dist/index.html ] && [ -f package.json ] && ! node -e 'process.exit(re
   echo "exec npx --yes serve -s dist -l tcp://0.0.0.0:${s.port}" >> .7server-start.sh
 else
   echo "exec ${normalizedStartCmd}" >> .7server-start.sh
-fi
+fi`}
 chmod +x .7server-start.sh
 chown -R "$TARGET_USER:$TARGET_GROUP" ${sq(appDir)} 2>/dev/null || true
 chmod -R u+rwX,go+rX ${sq(appDir)} 2>/dev/null || true

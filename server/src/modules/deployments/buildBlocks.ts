@@ -1,5 +1,6 @@
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
+import { withPythonEnv } from './python.js';
 
 export function buildInstallBlock(s: DeploySpec, appDir: string): string {
   const cmd = s.installCmd.trim();
@@ -34,6 +35,6 @@ export function buildCompileBlock(s: DeploySpec, appDir: string): string {
   const echoed = cmd.replace(/[\\"$`]/g, '\\$&');
   return `export PATH="$PWD/node_modules/.bin:${sq(appDir)}/node_modules/.bin:$PATH"
 echo "$ ${echoed}"
-run_step ${sq(cmd)}`;
+run_step ${sq(withPythonEnv(s, cmd))}`;
 }
 

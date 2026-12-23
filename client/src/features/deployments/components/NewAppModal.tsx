@@ -15,7 +15,7 @@ import { fetchGitHubBranches, inspectGitHubRepo } from '@/features/git/api';
 import { useTaskManager } from '@/shared/tasks/TaskContext';
 import { updateServer, fetchSoftware } from '@/features/servers/api';
 import { MARKETPLACE_CATALOG, generateBatchToolsScript } from '@/features/servers/lib/templates';
-import { requiredSoftware, planInstall, freePort } from '@/features/deployments/lib/requirements';
+import { requiredSoftware, planInstall, freePort, needsStartCmd } from '@/features/deployments/lib/requirements';
 import { fetchListeningPorts } from '@/features/deployments/api';
 import { SudoPasswordModal } from '@/features/servers/components/SudoPasswordModal';
 import { RepoPicker, useRepoPicker } from './RepoPicker';
@@ -118,7 +118,7 @@ const FRAMEWORK_PRESETS: Array<{
     engine: 'native_python',
     preset: 'Python / FastAPI / Gunicorn',
     install: 'pip install -r requirements.txt',
-    build: 'python -m compileall .',
+    build: '',
     start: 'uvicorn main:app --host 0.0.0.0 --port $PORT',
     port: 8000
   },
@@ -768,6 +768,11 @@ export default function NewAppModal({
           toast.error(`App name is required for package ${s.rootDir}`);
           return;
         }
+        if (needsStartCmd(s.detectedEngine, s.startCmd)) {
+          toast.error(`${s.appName}: ${t('gitApp.startCmdRequired')}`);
+          setOverrideBuild(true); // the field is locked otherwise
+          return;
+        }
       }
       setStep('deploying');
       runStackDeploy(selected);
@@ -775,6 +780,11 @@ export default function NewAppModal({
     }
     if (!appName.trim()) {
       toast.error(t('gitApp.nameRequired'));
+      return;
+    }
+    if (needsStartCmd(inspectResult?.detected_engine, startCmd)) {
+      toast.error(t('gitApp.startCmdRequired'));
+      setOverrideBuild(true); // the field is locked otherwise
       return;
     }
     const fw = inspectResult?.framework || 'Node.js';

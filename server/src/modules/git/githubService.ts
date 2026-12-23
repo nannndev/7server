@@ -1,4 +1,5 @@
 import type { NormalizedRepo, InspectResult, DetectedEngine, SuggestedConfig } from './types.js';
+import { detectPython, isPythonProject, pythonFilesToRead, type PythonSources } from './python.js';
 import { getOAuthConfig } from './store.js';
 import { parseDotenv } from '../deployments/dotenv.js';
 import { analyzeCompatibility } from './compatibilityInspector.js';
@@ -219,7 +220,9 @@ export function detectFrameworkFromFiles(
   composerJsonStr: string | null,
   composeStr: string | null = null,
   dockerfileStr: string | null = null,
-  rootFileNames: string[] = []
+  rootFileNames: string[] = [],
+  /** Files below the app's folder, and the text of those that say how it starts. */
+  python?: { paths: string[]; sources: PythonSources }
 ): InspectResult {
   const files = new Set(fileNames.map((f) => f.toLowerCase()));
   const rootFiles = new Set(rootFileNames.map((f) => f.toLowerCase()));
@@ -442,18 +445,13 @@ export function detectFrameworkFromFiles(
   }
 
   // 4. Python
-  if (files.has('requirements.txt') || files.has('pipfile') || files.has('pyproject.toml') || files.has('main.py') || files.has('app.py')) {
+  if (isPythonProject(files)) {
+    const app = detectPython(python?.paths ?? fileNames, python?.sources ?? {});
     return {
       detected_engine: 'native_python',
-      framework: 'Python (FastAPI / Django / Flask)',
-      build_preset: 'Python Application',
-      suggested_config: {
-        root_dir: '/',
-        install_command: files.has('requirements.txt') ? 'pip install -r requirements.txt' : 'pip install -e .',
-        build_command: '',
-        start_command: files.has('main.py') ? 'python main.py' : files.has('app.py') ? 'python app.py' : 'python -m http.server $PORT',
-        internal_port: 8000
-      }
+      framework: app.framework,
+      build_preset: app.framework === 'Python' ? 'Python Application' : `Python / ${app.framework}`,
+      suggested_config: { root_dir: '/', build_command: '', internal_port: 8000, ...app.config }
     };
   }
 
@@ -501,6 +499,7 @@ const MANIFEST_FILES = new Set([
   'requirements.txt',
   'pyproject.toml',
   'pipfile',
+  'manage.py',
   'go.mod',
   'cargo.toml'
 ]);
@@ -650,7 +649,13 @@ export async function inspectGitHubRepo(
     ? await fetchRawFileContent(accessToken, owner, repo, cleanSubDir ? `${cleanSubDir}/${cargoTomlFile}` : cargoTomlFile, branch)
     : null;
 
-  const detected = detectFrameworkFromFiles(directFiles, packageJsonStr, composerJsonStr, composeStr, dockerfileStr, rootFiles);
+  let python: { paths: string[]; sources: PythonSources } | undefined;
+  if (isPythonProject(new Set(directFiles.map((f) => f.toLowerCase())))) {
+    const paths = treeItems.map((i) => i.path).filter((p): p is string => typeof p === 'string' && p.startsWith(targetPrefix)).map((p) => p.slice(targetPrefix.length));
+    const sources = await Promise.all(pythonFilesToRead(paths).map(async (p) => [p, await fetchRawFileContent(accessToken, owner, repo, targetPrefix + p, branch)] as const));
+    python = { paths, sources: Object.fromEntries(sources) };
+  }
+  const detected = detectFrameworkFromFiles(directFiles, packageJsonStr, composerJsonStr, composeStr, dockerfileStr, rootFiles, python);
   if (composeStr && detected.detected_engine !== 'docker') detected.compose_sidecar = true;
   const nvmFile = directFiles.find((f) => f === '.nvmrc' || f === '.node-version') || rootFiles.find((f) => f === '.nvmrc' || f === '.node-version');
   const nvmPath = nvmFile

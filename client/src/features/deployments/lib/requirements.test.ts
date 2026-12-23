@@ -26,6 +26,15 @@ console.log('requirements ok');
   assert.deepEqual(planInstall(['git', 'node', 'pm2', 'nginx'], inst), { missing: ['nginx'], versions: {}, nodeTooOld: false });
   assert.deepEqual(planInstall(['git', 'node'], new Map([['git', null]]), 22).missing, ['node']);
 }
+{
+  const { planInstall, needsStartCmd } = await import('./requirements');
+  const py = new Map<string, string | null>([['python', '3.12.3']]);
+  assert.deepEqual(planInstall(['python'], py).missing, ['python'], 'Python without its venv package');
+  assert.deepEqual(planInstall(['python'], py.set('python-venv', '3.12.3')).missing, []);
+  assert.ok(requiredSoftware({ ...base, engine: 'native_python', installCmd: 'uv sync --frozen' }).includes('python'));
+  assert.ok(needsStartCmd('native_python', ' '));
+  assert.ok(!needsStartCmd('native_python', 'python main.py') && !needsStartCmd('static', '') && !needsStartCmd(undefined, ''));
+}
 console.log('planInstall ok');
 
 {

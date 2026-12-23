@@ -69,11 +69,14 @@ When you select a repository (or a sub-folder of it), 7Server reads its manifest
 | **Node.js API** | Express, Fastify, NestJS, Hono or Koa | PM2 | 3001 |
 | **Node.js** | any other `package.json` | PM2 | 3000 |
 | **Laravel / PHP** | `composer.json` (Laravel via `laravel/framework`) | Nginx + PHP-FPM | 8000 |
-| **Python** | `requirements.txt`, `Pipfile`, `pyproject.toml`, `main.py`, `app.py` | PM2 | 8000 |
+| **FastAPI / Django / Flask** | the dependencies and the file that creates the app (`main.py`, `app/main.py`, `manage.py`, …) | PM2 (Uvicorn for FastAPI, Gunicorn for Django and Flask) | 8000 |
+| **Python** | `requirements.txt`, `Pipfile`, `pyproject.toml`, `uv.lock`, `poetry.lock`, `main.py`, `app.py` | PM2 | 8000 |
 | **Go** | `go.mod` | PM2 (`./app`) | 8080 |
 | **Static** | none of the above | Static files | 3000 |
 
 For Node.js projects the install command follows the lockfile (`pnpm install`, `yarn install`, `bun install` or `npm ci`). The wizard also reads the Node version the repo asks for (`engines.node`, `.nvmrc` or `.node-version`).
+
+Every Python app gets its own virtualenv in `.venv`, so apps on one server can use different package versions. Install, build, start and post-deploy commands all run inside it: `python` and `pip` are the ones of the app. The install command follows the lockfile (`uv.lock`, `poetry.lock` or `Pipfile`, otherwise `requirements.txt`), and Uvicorn or Gunicorn is added when the project does not list it. If the start command cannot be detected, the wizard asks for it.
 
 A compose file that only runs supporting services (a database or cache, no build) next to a Node.js or PHP app is treated as a **sidecar**: the app is deployed normally and `docker compose up -d` starts those services first.
 

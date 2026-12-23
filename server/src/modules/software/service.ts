@@ -35,6 +35,8 @@ const CATALOG: {
   { id: 'php', name: 'PHP', category: 'runtime', bins: ['php'], version: 'php -v', units: ['php*-fpm'] },
   { id: 'composer', name: 'Composer', category: 'runtime', bins: ['composer'], version: 'COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-ansi' },
   { id: 'python', name: 'Python', category: 'runtime', bins: ['python3', 'python'], version: '$BIN --version' },
+  // Debian and Ubuntu package this apart from Python; deploys need it.
+  { id: 'python-venv', name: 'Python venv', category: 'runtime', bins: ['python3'], version: '$BIN -c "import ensurepip, venv, sys; print(sys.version.split()[0])" 2>/dev/null' },
   { id: 'go', name: 'Go', category: 'runtime', bins: ['go'], version: 'go version' },
   { id: 'rust', name: 'Rust (Cargo)', category: 'runtime', bins: ['rustc', 'cargo'], version: '$BIN --version' },
   { id: 'java', name: 'Java (OpenJDK)', category: 'runtime', bins: ['java'], version: 'java -version' },
@@ -123,7 +125,8 @@ export function parseInventory(stdout: string): SoftwareItem[] {
   return CATALOG.map((c) => {
     const [ok, rawVer = '', unit = ''] = rows.get(c.id) || [];
     // `docker compose version` fails on hosts without the plugin while `docker` itself exists.
-    const installed = ok === '1' && !(c.id === 'compose' && !/version/i.test(rawVer));
+    // The same for Python without its venv package: the check prints nothing.
+    const installed = ok === '1' && !(c.id === 'compose' && !/version/i.test(rawVer)) && !(c.id === 'python-venv' && !rawVer.trim());
     return {
       id: c.id,
       name: c.name,

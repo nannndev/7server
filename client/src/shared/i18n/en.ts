@@ -2068,6 +2068,7 @@ export const en = {
   'gitApp.executingStep': "Executing deployment steps…",
   'gitApp.envImportSuccess': "{count} environment variables imported",
   'gitApp.envImportError': "Invalid or empty .env format",
+  'gitApp.startCmdRequired': "Enter a start command: it could not be detected for this Python app",
   'gitApp.nameRequired': "App name is required",
   'gitApp.loadRepoError': "Error loading repositories",
   'gitApp.loadBranchError': "Error loading branches",
