@@ -1,5 +1,6 @@
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
+import { readEnvFunctions } from './dotenv.js';
 
 export function pm2Run(s: DeploySpec, appDir: string): string {
   // Replace hardcoded preset ports in startCmd (e.g. -l 3000, --port 8000) with the chosen port
@@ -28,13 +29,16 @@ if port_probe ${s.port}; then
   exit 1
 fi
 `}
+# Loads .env without executing it. Also sourced by the restart and build actions of the Apps tab.
+cat > .7server-env.sh <<'EOF_7SERVER_ENV'
+${readEnvFunctions}
+[ ! -e .env ] || { _7s_read_env .env && _7s_export_env; }
+EOF_7SERVER_ENV
 # Generate dedicated runner script so PM2 never reuses stale daemon PORT/HOSTNAME env from previous deploys
 cat > .7server-start.sh <<'EOF_7SERVER_RUNNER'
 #!/usr/bin/env bash
 set -e
-set -a
-[ -r .env ] && . ./.env || true
-set +a
+. ./.7server-env.sh || exit 1
 export PORT=${s.port} NITRO_PORT=${s.port} NUXT_PORT=${s.port} SERVER_PORT=${s.port}
 export HOST=0.0.0.0 NITRO_HOST=0.0.0.0 NUXT_HOST=0.0.0.0 HOSTNAME=0.0.0.0 ADDRESS=0.0.0.0 BIND_ADDR=0.0.0.0
 export PATH="$PWD/node_modules/.bin:${appDir}/node_modules/.bin:/usr/local/bin:/usr/local/go/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"

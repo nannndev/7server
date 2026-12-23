@@ -36,14 +36,12 @@ if [ -n "$COMPOSE_FILE" ]; then
       const dotEnvPath = path.resolve(rootDir, ".env");
       if (!fs.existsSync(dotEnvPath)) process.exit(0);
 
-      const cleanEnvLines = (txt) => txt.replace(/\\r/g, "").split("\\n");
+      // A quoted value may span lines.
+      const entryRe = /^[ \\t]*(?:export[ \\t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \\t]*=[ \\t]*(?:"(?:\\\\[^]|[^"\\\\])*"|\\x27[^\\x27]*\\x27|)[^\\n]*/gm;
       const mergeEnv = (baseTxt, overTxt) => {
         const map = new Map();
         for (const src of [baseTxt, overTxt]) {
-          for (const line of cleanEnvLines(src)) {
-            const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-            if (m) map.set(m[1], line);
-          }
+          for (const m of src.replace(/\\r/g, "").matchAll(entryRe)) map.set(m[1], m[0]);
         }
         return Array.from(map.values()).join("\\n") + "\\n";
       };
@@ -403,8 +401,12 @@ EOF_DOCKERFILE
   EXPOSED=$(docker image inspect --format '{{range $p, $conf := .Config.ExposedPorts}}{{$p}} {{end}}' ${name} 2>/dev/null | awk -F/ '{print $1}' | grep -E '^[0-9]+$' | head -n 1 || true)
   CPORT=${s.port}
   if [ -n "$EXPOSED" ]; then CPORT="$EXPOSED"; fi
+  # --env-file knows no quotes and no multi-line values, so the exact values go in as arguments.
+  _7s_read_env .env || exit 1
+  DOCKER_ENV=()
+  for k in "\${_7S_KEYS[@]}"; do DOCKER_ENV+=(-e "$k=\${_7S_ENV[$k]}"); done
   take_down_previous
-  docker run -d --name ${name} --restart unless-stopped --env-file .env \\
+  docker run -d --name ${name} --restart unless-stopped "\${DOCKER_ENV[@]}" \\
     \${VOL_FLAG} \\
     --add-host=host.docker.internal:host-gateway \\
     -e PORT="$CPORT" -e NITRO_PORT="$CPORT" -e NUXT_PORT="$CPORT" \\
@@ -429,7 +431,7 @@ EOF_DOCKERFILE
     if [ -n "$ACTUAL_CPORT" ] && [ "$ACTUAL_CPORT" != "$CPORT" ]; then
       echo "Container listens internally on port $ACTUAL_CPORT (not $CPORT); remapping host :${s.port} -> container :$ACTUAL_CPORT..."
       docker rm -f ${name} >/dev/null 2>&1 || true
-      docker run -d --name ${name} --restart unless-stopped --env-file .env \\
+      docker run -d --name ${name} --restart unless-stopped "\${DOCKER_ENV[@]}" \\
         \${VOL_FLAG} \\
         --add-host=host.docker.internal:host-gateway \\
         -e PORT="$ACTUAL_CPORT" -e NITRO_PORT="$ACTUAL_CPORT" -e NUXT_PORT="$ACTUAL_CPORT" \\

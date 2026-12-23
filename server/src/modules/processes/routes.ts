@@ -5,7 +5,7 @@ import { getServerById } from '../servers/store.js';
 import { manageDockerContainer } from '../docker/service.js';
 import { can, need } from '../../http/auth.js';
 import { isServerAllowed, withServer } from '../../http/handlers.js';
-import { parseDeploySpec, buildRemoveScript, buildPointDomainScript, formatDotenvValue } from '../deployments/deploy.js';
+import { parseDeploySpec, buildRemoveScript, buildPointDomainScript, parseDotenv } from '../deployments/deploy.js';
 import {
   deleteDeployConfig,
   getDeployConfig,
@@ -229,20 +229,12 @@ processesRoutes.put('/servers/:id/webapps/:appName/env', need('service.control')
   const workDir = cfg?.spec.rootDir && cfg.spec.rootDir !== '/'
     ? `${appDir}/${cfg.spec.rootDir.replace(/^\/+|\/+$/g, '')}`
     : appDir;
+  const env = parseDotenv(content); // rejects an unclosed quote before anything is written
   const b64 = Buffer.from(content.replace(/\r\n/g, '\n'), 'utf8').toString('base64');
   await executeCommand(t, `printf '%s' ${sq(b64)} | base64 -d > ${sq(workDir + '/.env')} && chmod 644 ${sq(workDir + '/.env')}`);
   // Sync env array back into saved deploy config if present
   if (cfg) {
-    const parsedEnv = content
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith('#') && line.includes('='))
-      .map((line) => {
-        const idx = line.indexOf('=');
-        return { key: line.slice(0, idx).trim(), value: formatDotenvValue(line.slice(idx + 1).trim()) };
-      })
-      .filter((e) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(e.key));
-    saveDeployConfig(t.id, { ...cfg.spec, env: parsedEnv });
+    saveDeployConfig(t.id, { ...cfg.spec, env });
   }
   return { saved: true, path: `${workDir}/.env` };
 }));

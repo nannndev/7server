@@ -184,6 +184,31 @@ try {
   assert.ok((g = deploy({ commitSha: old })).ok && liveVersion() === 'v1', g.out);
   console.log('commit checkout ok');
 
+  // --- Env values reach the app unchanged ---
+  {
+    const values: Record<string, string> = {
+      DB_URL: 'postgres://u:p@h/db?a=1&b=2', PASS: 'pa$word1', SEMI: 'a;b', PAREN: 'x(y)', QUOTES: `it's "a" \`id\` \\n \${HOME}\\`,
+      KEY: '-----BEGIN KEY-----\nab+/=\n$x "q" \\\n-----END KEY-----\n', LAST: 'hello world', val: '1', key: '2', s: '3'
+    };
+    const env2 = Object.entries(values).map(([key, value]) => ({ key, value }));
+    const example = 'LAST=example\nONLY_EXAMPLE="two\nlines"\nAPP_REF="${LAST}!"\n';
+    commit('env', { '.env.example': example, 'print.js': 'console.log(JSON.stringify(process.env))' });
+    reset();
+    assert.ok((g = deploy({ env: env2, startCmd: 'node print.js' })).ok, g.out);
+    const got = JSON.parse(execFileSync('bash', ['.7server-start.sh'], { cwd: at('www/shop'), env: { PATH: process.env.PATH, HOME: '/h' }, encoding: 'utf8' }));
+    for (const [k, v] of Object.entries({ ...values, ONLY_EXAMPLE: 'two\nlines', APP_REF: 'hello world!' })) assert.equal(got[k], v, k);
+    // An .env edited by hand into something unreadable must not start the app half configured.
+    fs.appendFileSync(at('www/shop/.env'), 'BAD="open\n');
+    assert.throws(() => execFileSync('bash', ['.7server-start.sh'], { cwd: at('www/shop'), stdio: 'pipe' }), (e: any) => /quote of BAD is not closed/.test(String(e.stdout)));
+    reset();
+    commit('env', { Dockerfile: 'FROM scratch\n' });
+    assert.ok((g = deploy({ engine: 'docker', env: env2 })).ok, g.out);
+    const run = state().log.find((l: string) => l.startsWith('docker run -d'));
+    for (const [k, v] of Object.entries(values)) assert.ok(run.includes(` -e ${k}=${v} -e `), k);
+    git('rm', '-q', 'Dockerfile', '.env.example', 'print.js');
+    console.log('env values ok');
+  }
+
   // --- PM2 ---
   reset();
   commit('broken');

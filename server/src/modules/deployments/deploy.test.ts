@@ -113,7 +113,7 @@ assert.ok(spec && buildDeployScript(spec).includes('exit 1\n  fi\n  sleep 2'), '
   assert.ok(nuxt.includes('export PORT=3002 NITRO_PORT=3002 NUXT_PORT=3002'), 'runner script exports chosen port');
   assert.ok(nuxt.includes('export HOST=0.0.0.0 NITRO_HOST=0.0.0.0 NUXT_HOST=0.0.0.0 HOSTNAME=0.0.0.0'), 'runner script forces 0.0.0.0 host binding');
   assert.ok(nuxt.includes('pm2 start ./.7server-start.sh'), 'PM2 starts via isolated runner script');
-  assert.ok(nuxt.includes('[ -r .env ] && . ./.env || true'), 'runner script safely sources .env only if readable');
+  assert.ok(nuxt.includes('. ./.7server-env.sh || exit 1') && !/\. \.\/\.env\b/.test(nuxt), 'runner script never executes .env');
   assert.ok(nuxt.includes('chmod 644 .env'), 'env file has 0644 readable permissions');
   assert.ok(nuxt.includes('cleanup_on_failure'), 'cleanup trap registered for failure rollback');
 }
