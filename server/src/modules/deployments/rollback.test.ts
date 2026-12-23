@@ -369,8 +369,9 @@ try {
   assert.ok(state().log.includes('pm2 save --force'), 'not started again after a reboot');
   assert.ok(site().includes(`root ${at('www/shop/www/site')};`), site());
   // A failed build must not leave its half-finished output behind.
-  r = deploy({ ...web, buildCmd: 'echo half > www/site/index.html; exit 1' });
+  r = deploy({ ...web, buildCmd: 'echo half > www/site/index.html; exit 37' });
   assert.ok(!r.ok && read('www/shop/www/site/index.html') === 'v1', r.out);
+  assert.ok(r.out.includes('DEPLOYMENT FAILED (exit code 37)'), 'the exit code of the failed step');
   // The port of another app is refused before anything is stopped, instead of finding that app healthy.
   fs.writeFileSync(at('taken'), String(PORT + 2));
   const before = site();

@@ -119,7 +119,7 @@ remove_failed() {
 }
 
 cleanup_on_failure() {
-  local rc=$?
+  local rc=$1
   [ "$DEPLOY_SUCCESS" = "1" ] && return 0
   # Bringing the old version back must finish even if the connection drops or the deploy is cancelled.
   trap - ERR
@@ -175,7 +175,8 @@ rm -f "$LOCK.$$"
 trap 'trap : HUP INT TERM; [ -n "$EXITING" ] || exit 143' HUP INT TERM
 # Cancelling closes the output. Without this the next log line would kill the script before it can restore anything.
 trap : PIPE
-trap 'EXITING=1; cleanup_on_failure; rm -f "$LOCK"' EXIT
+# The exit code is read first: any command, even an assignment, resets it.
+trap 'failed_rc=$?; EXITING=1; cleanup_on_failure "$failed_rc"; rm -f "$LOCK"' EXIT
 # Runs a long step with a heartbeat so a silent npm ci / build doesn't look hung, and shows free RAM while it waits.
 run_step() {
   ( while sleep 30; do echo "  ... still running ($(free -m | awk '/^Mem:/{print $7}') MB RAM free, $(free -m | awk '/^Swap:/{print $3"/"$2}') MB swap used)"; done ) 2>/dev/null &

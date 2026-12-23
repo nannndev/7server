@@ -4,6 +4,49 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 
 ---
 
+## v0.7.0 — Deploy Lebih Aman, Pengaturan Aplikasi & Backup di Latar Belakang
+
+### Sebelum memperbarui
+- **Lockfile diikuti persis.** Aplikasi yang lockfile-nya tidak cocok dengan `package.json` akan gagal pada deploy berikutnya; versi yang berjalan tetap hidup. Perbarui lockfile, atau aktifkan *Izinkan instalasi mengubah lockfile* untuk aplikasi itu.
+- **Error HTTP membuat deploy gagal.** Untuk path health check khusus, jawaban 4xx (misalnya 401) tidak lagi dianggap sehat. Perbaiki path-nya atau atur status yang diharapkan.
+- **Aplikasi PM2 berjalan sebagai user SSH, bukan root.** Aplikasi yang memakai port di bawah 1024 atau file khusus root mungkin perlu disesuaikan.
+- **Hak akses diterapkan di semua route.** Operator tidak bisa lagi mengubah pengaturan alert atau mengimpor dan mengekspor server. Membaca isi file butuh izin yang sama dengan menulis.
+- **Menghapus aplikasi tidak menghapus volume Docker-nya.** Hapus lewat tab Docker.
+- **Backup folder dan SQLite memakai nama file baru.** Backup lama tidak lagi dibersihkan otomatis; hapus secara manual.
+- File `.env` dibaca, bukan dijalankan: `$(perintah)` dan `$NAMA` kini menjadi teks biasa untuk aplikasi PM2. `${NAMA}` tetap berfungsi untuk variabel aplikasi yang sama.
+
+### Keamanan
+- Pemeriksaan role dan cakupan server di semua route yang tersisa, termasuk SSH key, fail2ban, file, database, dan ekspor server.
+- Skrip tugas, yang bisa memuat nilai `.env`, hanya bisa dibaca pemiliknya dan dihapus setelah dibatalkan. Server yang pernah membatalkan tugas sebelum versi ini mungkin masih menyimpannya: `sudo rm -f /tmp/__7server_setup_*.sh` saat tidak ada tugas berjalan.
+- Arsip backup baru hanya bisa dibaca oleh user SSH.
+
+### Deploy
+- **Pengaturan aplikasi**: ubah branch, folder, perintah, port, dan health check aplikasi yang sudah di-deploy tanpa wizard. Perubahan yang belum aktif ditampilkan.
+- **Redeploy yang gagal atau dibatalkan mempertahankan versi sebelumnya**, untuk PM2, Docker, dan Compose.
+- **Deploy tetap berjalan saat browser terputus.** Deploy yang berjalan muncul di Background Tasks dengan log langsung dan tombol batal, siapa pun yang memulainya.
+- **Satu deploy per aplikasi dalam satu waktu**, paling banyak dua per server. Dari push yang menunggu, hanya yang terbaru yang dijalankan.
+- **Rollback ke commit mana pun di riwayat**, bisa sekaligus dengan pengaturan deploy itu dan menjeda auto-deploy.
+- **Pengaturan health check**: status yang diharapkan, batas waktu startup, atau tanpa cek HTTP untuk worker.
+- **Python**: satu virtualenv per aplikasi, mendukung uv, Poetry, dan Pipenv.
+- **Situs statis**: folder output bisa diatur, misalnya `dist/my-app/browser`.
+- **Nginx**: perubahan manual dan HTTPS tetap ada setelah redeploy. Direktif sendiri ditaruh di `/etc/nginx/7server/<app>/extra.conf`.
+- **Aplikasi PM2 hidup kembali setelah server reboot**, mulai dari deploy berikutnya.
+- Karakter khusus dan nilai multi-baris di `.env` sampai ke aplikasi tanpa berubah, dan menyimpan `.env` menawarkan restart atau redeploy sesuai kebutuhan.
+- Webhook mengabaikan tag, branch lain, dan branch yang dihapus.
+- Deploy atau penghapusan `shop` tidak lagi menyentuh `shop-admin`.
+
+### Backup
+- **Backup dan restore berjalan di latar belakang** dengan progres, tombol batal, dan batas waktu per backup (bawaan 240 menit).
+- Dump yang gagal dilaporkan dan tidak lagi menimpa atau membersihkan backup yang baik.
+- Backup berfungsi untuk user SSH dengan sudo.
+- Koneksi SSH yang terputus tidak lagi dianggap backup berhasil.
+- Upload ke S3 lebih cepat.
+
+### Firewall
+- Panel firewall berfungsi lagi, dengan deteksi port SSH yang tepat agar tidak terkunci dari server. Perintah `ufw` yang gagal ditampilkan.
+
+---
+
 ## v0.3.1 — Universal AI Gateway 2.0, Rotasi Multi-Account, Custom `SKILL.md` & `/compact`
 
 ### Universal AI Gateway (27 Provider Bawaan)
