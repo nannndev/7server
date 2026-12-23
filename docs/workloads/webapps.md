@@ -147,6 +147,8 @@ Details that keep small servers and odd repos working:
 
 ### When it finishes
 
+**PM2 apps come back after a reboot.** Apps run in the PM2 of the SSH user, also when 7Server uses sudo. At the end of a deploy, 7Server registers PM2 as a systemd service for that user (`pm2-<user>`) if it is not there yet. If that is not possible, the log shows a warning with the command to run. Apps deployed before this feature are covered after their next deploy.
+
 **Redeploys keep the live version safe.** Before a redeploy changes anything, 7Server saves the current commit, build output, `.env` files, process or containers, and Nginx site. If the install or build fails, the running app is not stopped. If the new version fails to start or fails its health check, the previous version is started again. The copy is removed afterwards. It needs free disk space for the build output plus 1 GB; without it the log shows a warning. Database migrations run by a deploy are not undone.
 
 **Rolling back.** The deploy history of an app has a **Rollback** button on every successful deploy. Any commit works as long as it still exists on GitHub, also when it is on another branch or older than the current clone. Two options:

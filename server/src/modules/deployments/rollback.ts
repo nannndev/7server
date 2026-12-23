@@ -1,6 +1,7 @@
 // Keeps the live version of an app while a redeploy runs, and brings it back when the redeploy fails.
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
+import { pm2Functions } from './pm2Users.js';
 
 /** Where the live version is kept during a redeploy. The dot hides it from the app list, which globs /var/www/*. */
 export const snapshotDir = (appName: string) => `/var/www/.7server-prev-${appName}`;
@@ -37,9 +38,7 @@ COMPOSE_DOWN=0
 PORT_RE='listen[[:space:]]+([^;]*:)?${s.port}[[:space:];]'
 has() { command -v "$1" >/dev/null 2>&1; }
 
-# PM2 keeps a process list per user. "self" is the user running this script (root under sudo).
-pm2_users() { echo self; if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then echo "$SUDO_USER"; fi; }
-pm2_as() { local u=$1; shift; if [ "$u" = self ]; then pm2 "$@"; else sudo -u "$u" -H pm2 "$@"; fi; }
+${pm2Functions}
 pm2_delete_app() {
   has pm2 || return 0
   local u
@@ -79,6 +78,7 @@ save_previous() {
 
   local u f id live=0
   if has pm2 && has node; then
+    pm2_own_home
     for u in $(pm2_users); do
       # Lines: folder, script, interpreter, status, then one line per argument.
       pm2_as "$u" jlist 2>/dev/null | node -e '

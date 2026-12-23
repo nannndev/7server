@@ -254,7 +254,7 @@ ${healthCheck(s, site)}
 ${s.domain ? '' : `echo "No domain set: the app is served directly on port ${s.port} (not through Nginx). Add a domain to get Nginx + SSL."`}
 ${wantsSsl(s) ? 'site_ssl\n' : ''}DEPLOY_SUCCESS=1
 drop_previous
-rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
+${!isDocker && s.startCmd ? 'pm2_boot || true\n' : ''}rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
 echo "Deployment finished"
 `;
 }
