@@ -115,6 +115,12 @@ for (const [m, p] of [['PUT', ''], ['DELETE', ''], ['GET', '/ping'], ['GET', '/d
 }
 assert.equal((await call(scoped, 'GET', `/api/servers/${mine.id}/history`)).status, 200);
 
+// 5) Adding a server keeps every credential the form sends, and never returns it.
+const added = await call(admin, 'POST', '/api/servers', { name: 'new', host: '127.0.0.1', authType: 'key', privateKey: 'k', sudoPassword: 's3cret' });
+assert.equal(added.status, 201);
+assert.equal(added.json.data.hasSudoPassword, true);
+assert.ok(!JSON.stringify(added.json).includes('s3cret'));
+
 http.close();
 console.log(`rbac tests ok (${routes.length} routes)`);
 process.exit(0);

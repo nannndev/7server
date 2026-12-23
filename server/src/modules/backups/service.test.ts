@@ -55,6 +55,7 @@ for (const { req, cmd, ok } of engines) {
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(list(), [path.basename(r.file), s.mine[2], ...s.theirs].sort(), cmd);
   assert.ok(gunzipSync(fs.readFileSync(r.file)).length > 0);
+  assert.equal(fs.statSync(r.file).mode & 0o777, 0o600, 'dumps are private');
   assert.equal(classifyArchive(path.basename(r.file)).engine, req.engine);
 }
 

@@ -1,9 +1,9 @@
 import path from 'path';
 import crypto from 'crypto';
 import { executeCommand } from '../../infra/ssh.js';
-import { sq } from '../../databases/shell.js';
+import { executeAsRoot } from '../../infra/sudo.js';
 import { listDocs, replaceDocs } from '../../infra/db.js';
-import { uploadArchive, pruneArchives } from './s3.js';
+import { BACKUP_DIR, OWN_BY_SSH_USER, uploadArchive, pruneArchives } from './s3.js';
 import { badRequest } from '../../http/errors.js';
 import type { ServerCredentials } from '../servers/types.js';
 import type {
@@ -98,7 +98,6 @@ done
   return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
-const BACKUP_DIR = '/var/backups/7server';
 // One long request for now; move to executeCommandStream for progress and cancel (issue 38)
 const BACKUP_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -165,12 +164,14 @@ export function buildBackupScript(req: CreateBackupRequest, ts: string, dir = BA
   const mine = `"${dir}/${prefix}"${'[0-9]'.repeat(14)}.${ext}`;
   const script = `set -eo pipefail
 mkdir -p "${dir}"
+umask 077 # dumps hold credentials and user data
 OUT="${file}"
 TMP="$OUT.partial"
 trap 'rm -f "$TMP"' EXIT
 ${dump}
 [ -s "$TMP" ] || { echo "The backup is empty" >&2; exit 1; }
 ${ext.endsWith('gz') ? 'gzip -t "$TMP"\n' : ''}mv "$TMP" "$OUT"
+${OWN_BY_SSH_USER} "${dir}" "$OUT"
 ${keep > 0 ? `{ ls -1t ${mine} 2>/dev/null | tail -n +${keep + 1} | xargs -r rm -f; } || true\n` : ''}`;
   return { script, file, prefix };
 }
@@ -183,7 +184,7 @@ export async function executeBackup(
   const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14); // YYYYMMDDHHMMSS
   const { script, file: expectedFile, prefix } = buildBackupScript(req, ts);
 
-  const res = await executeCommand(target, `bash -c ${sq(script)}`, BACKUP_TIMEOUT_MS);
+  const res = await executeAsRoot(target, script, BACKUP_TIMEOUT_MS);
 
   // Verify file was created and get size
   let item: BackupItem | undefined = undefined;
@@ -273,7 +274,7 @@ test -f "${file}" || { echo "File not found: ${file}" >&2; exit 1; }\n`;
     script += `mkdir -p "${dest}" && tar -xzf "${file}" -C "${dest}"`;
   }
 
-  const res = await executeCommand(target, `bash -c ${sq(script)}`, BACKUP_TIMEOUT_MS);
+  const res = await executeAsRoot(target, script, BACKUP_TIMEOUT_MS);
   const durationMs = Date.now() - start;
 
   return {
@@ -301,7 +302,7 @@ export async function deleteBackupFile(target: ServerCredentials, filepath: stri
     throw new Error('Cannot delete non-archive file');
   }
 
-  const res = await executeCommand(target, `rm -f "${clean}"`);
+  const res = await executeAsRoot(target, `rm -f "${clean}"`);
   if (res.code !== 0) {
     throw new Error(res.stderr || 'Failed to delete backup file');
   }

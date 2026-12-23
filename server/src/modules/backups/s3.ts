@@ -7,8 +7,13 @@ import path from 'path';
 import { listDocs, replaceDocs } from '../../infra/db.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { withSftp } from '../../infra/ssh.js';
+import { executeAsRoot } from '../../infra/sudo.js';
 import { badRequest, notFound } from '../../http/errors.js';
 import type { ServerCredentials } from '../servers/types.js';
+
+export const BACKUP_DIR = '/var/backups/7server';
+/** Shell prefix for scripts run as root: SFTP downloads and uploads work as the SSH user, so it must own the archives. */
+export const OWN_BY_SSH_USER = '[ -z "$SUDO_UID" ] || chown "$SUDO_UID:$SUDO_GID"';
 
 export interface S3Destination {
   id: string;
@@ -184,16 +189,16 @@ export async function downloadArchive(destId: string, serverName: string, key: s
 
 /** Streams an archive from the bucket back to /var/backups/7server on the VPS, ready for the normal restore. */
 export async function pullArchive(destId: string, target: ServerCredentials, key: string): Promise<string> {
+  const remote = `${BACKUP_DIR}/${path.basename(key)}`;
+  const dir = await executeAsRoot(target, `mkdir -p ${BACKUP_DIR} && { ${OWN_BY_SSH_USER} ${BACKUP_DIR}; }`);
+  if (dir.code !== 0) throw badRequest(dir.stderr.trim() || `Could not create ${BACKUP_DIR}`);
   const { body } = await downloadArchive(destId, target.name, key);
-  const remote = `/var/backups/7server/${path.basename(key)}`;
   await withSftp(target, (sftp) => new Promise<void>((resolve, reject) => {
-    sftp.mkdir('/var/backups/7server', () => {
-      const ws = sftp.createWriteStream(remote, { mode: 0o600 }); // dumps can hold credentials and user data
-      ws.on('error', reject);
-      ws.on('close', () => resolve());
-      body.on('error', reject);
-      body.pipe(ws);
-    });
+    const ws = sftp.createWriteStream(remote, { mode: 0o600 }); // dumps can hold credentials and user data
+    ws.on('error', reject);
+    ws.on('close', () => resolve());
+    body.on('error', reject);
+    body.pipe(ws);
   }));
   return remote;
 }
