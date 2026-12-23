@@ -5,8 +5,15 @@ import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createApp } from '../../app.js';
-import { createUser, createSession } from '../users/store.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Set before the app is imported: config.ts reads VPSHUB_DATA_DIR at load time.
+process.env.VPSHUB_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vpshub-security-rbac-'));
+
+const { createApp } = await import('../../app.js');
+const { createUser, createSession } = await import('../users/store.js');
 
 async function listen(app: ReturnType<typeof createApp>): Promise<{ server: Server; port: number }> {
   const server = createHttpServer(app);
