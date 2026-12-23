@@ -7,7 +7,7 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 ## v0.8.0 — Auto-Deploy Satu Klik & Notifikasi Deploy
 
 ### Sebelum memperbarui
-- **Notifikasi deploy aktif.** Jika Discord, Telegram, atau webhook khusus sudah diatur di Monitoring, deploy yang gagal kini dikirim ke sana beserta baris terakhir log. Matikan per aplikasi di dialog *Auto-Deploy Webhook*.
+- **Notifikasi deploy aktif.** Jika Discord, Telegram, atau webhook khusus sudah diatur di Monitoring, deploy yang gagal kini dikirim ke sana beserta baris terakhir log. Matikan per aplikasi di dialog *Webhook Auto-Deploy*.
 
 ### Keamanan
 - Memperbarui `ws`. Sebelumnya, pengguna yang sudah login dan boleh membuka terminal bisa menghabiskan memori server dengan membanjiri ping.
