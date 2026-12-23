@@ -29,7 +29,7 @@ export interface DeployHistoryRecord {
   commit?: string;
   trigger: 'manual' | 'redeploy' | 'rollback' | 'webhook';
   triggeredBy?: string;
-  status: 'running' | 'success' | 'failed';
+  status: 'queued' | 'running' | 'success' | 'failed' | 'skipped';
   startedAt: string;
   finishedAt?: string;
   durationMs?: number;
@@ -163,7 +163,7 @@ export function createDeployRecord(input: {
     commit: input.commit,
     trigger: input.trigger,
     triggeredBy: input.triggeredBy,
-    status: 'running',
+    status: 'queued',
     startedAt: new Date().toISOString()
   };
   list.unshift(rec);
@@ -171,9 +171,32 @@ export function createDeployRecord(input: {
   return rec;
 }
 
+/** The deploy left the queue: its duration counts from here. */
+export function startDeployRecord(id: string) {
+  const list = readHistory();
+  const rec = list.find((r) => r.id === id);
+  if (!rec) return;
+  rec.status = 'running';
+  rec.startedAt = new Date().toISOString();
+  writeHistory(list);
+}
+
+/** The queue lives in memory, so whatever was waiting or running when 7Server stopped will never finish. */
+export function failInterruptedDeploys() {
+  const list = readHistory();
+  const stuck = list.filter((r) => r.status === 'queued' || r.status === 'running');
+  if (!stuck.length) return;
+  for (const rec of stuck) {
+    rec.logSnippet = rec.status === 'queued' ? '7Server restarted before this deploy started.' : '7Server restarted while this deploy was running.';
+    rec.status = 'failed';
+    rec.finishedAt = new Date().toISOString();
+  }
+  writeHistory(list);
+}
+
 export function finishDeployRecord(
   id: string,
-  outcome: { status: 'success' | 'failed'; commit?: string; log?: string }
+  outcome: { status: 'success' | 'failed' | 'skipped'; commit?: string; log?: string }
 ): DeployHistoryRecord | null {
   const list = readHistory();
   const rec = list.find((r) => r.id === id);

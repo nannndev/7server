@@ -66,7 +66,7 @@ export interface DeployHistoryRecord {
   commit?: string;
   trigger: 'manual' | 'redeploy' | 'rollback' | 'webhook';
   triggeredBy?: string;
-  status: 'running' | 'success' | 'failed';
+  status: 'queued' | 'running' | 'success' | 'failed' | 'skipped';
   startedAt: string;
   finishedAt?: string;
   durationMs?: number;
