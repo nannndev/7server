@@ -4,6 +4,24 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 
 ---
 
+## v0.8.0 — One-Click Auto-Deploy & Deploy Alerts
+
+### Before you update
+- **Deploy alerts are on.** If Discord, Telegram or a custom webhook is set up under Monitoring, failed deploys are now sent there, with the last lines of the log. Turn it off per app in the *Auto-Deploy Webhook* dialog.
+
+### Security
+- Updated `ws`. Before, a signed-in user who may open a terminal could use up the server's memory with a flood of pings.
+
+### Deploys
+- **Auto-deploy with one click**: 7Server adds the webhook on GitHub, from the wizard or for an existing app. It also updates it when the secret changes and removes it with the app.
+- **Watched paths**: in a monorepo, a push only deploys the apps whose folders it changes.
+- **`[skip deploy]`** in the commit message skips a push.
+- **Latest webhook calls** shows the last 20 calls per app, and why a push was not deployed.
+- **Deploy alerts** when a deploy fails and when it works again, or for every deploy. Values from `.env` are hidden in the log excerpt.
+- **Commit status on GitHub**: pending, success, or the stage that failed. On by default for apps whose webhook 7Server set up.
+
+---
+
 ## v0.7.0 — Safer Deploys, App Settings & Backup Jobs
 
 ### Before you update

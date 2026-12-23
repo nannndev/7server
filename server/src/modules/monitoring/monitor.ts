@@ -226,6 +226,8 @@ export const notify = (text: string, level: AlertLevel) => {
   }
 };
 
+export const hasAlertChannel = () => !!(settings.discordWebhook || (settings.telegramBotToken && settings.telegramChatId) || settings.customWebhookUrl);
+
 // Escape Discord markdown so names like "my_app" or "*prod*" render literally.
 export const esc = (s: string) => s.replace(/[\\*_~`|>]/g, (c) => `\\${c}`);
 

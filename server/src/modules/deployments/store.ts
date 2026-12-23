@@ -12,6 +12,9 @@ const HISTORY_KEY = 'deploy_history';
 const MAX_HISTORY_TOTAL = 200;
 const MAX_LOG_CHARS = 12_000;
 
+export const DEPLOY_NOTIFY = ['failures', 'all', 'off'] as const;
+export type DeployNotify = (typeof DEPLOY_NOTIFY)[number];
+
 export interface SavedDeployConfig {
   id: string; // `${serverId}:${appName}`
   serverId: string;
@@ -23,6 +26,12 @@ export interface SavedDeployConfig {
   autoDeploy: boolean;
   /** The webhook 7Server set up on GitHub. One added by hand is not known here. */
   githubHook?: GitHubHook;
+  /** Which deploys are sent to the alert channels. Default: failures, and the first success after one. */
+  notify?: DeployNotify;
+  /** A failure was sent, so the next success is worth a message. */
+  failureNotified?: boolean;
+  /** Show the result on the commit on GitHub. Default: only with the webhook 7Server set up. */
+  commitStatus?: boolean;
   lastDeployAt?: string;
   lastCommit?: string;
   lastStatus?: 'success' | 'failed';
@@ -30,7 +39,9 @@ export interface SavedDeployConfig {
 }
 
 /** What the API returns. */
-export type PublicDeployConfig = Omit<SavedDeployConfig, 'webhookSecret' | 'deployedSpec' | 'githubHook'> & {
+export type PublicDeployConfig = Omit<SavedDeployConfig, 'webhookSecret' | 'deployedSpec' | 'githubHook' | 'failureNotified'> & {
+  notify: DeployNotify;
+  commitStatus: boolean;
   /** Settings that are saved but not live yet. */
   pending: string[];
   /** What makes the pending env variables live. */
@@ -98,17 +109,21 @@ const decryptConfig = (c: SavedDeployConfig): SavedDeployConfig => ({
   ...(c.deployedSpec ? { deployedSpec: decryptSpecEnv(c.deployedSpec) } : {})
 });
 
+export const commitStatusOn = (cfg: Pick<SavedDeployConfig, 'commitStatus' | 'githubHook'>) => cfg.commitStatus ?? !!cfg.githubHook;
+
 export function publicDeployConfig(cfg: SavedDeployConfig): PublicDeployConfig {
-  const { webhookSecret: _secret, githubHook: _hook, deployedSpec, ...rest } = cfg;
+  const { webhookSecret: _secret, githubHook: _hook, failureNotified: _notified, deployedSpec, ...rest } = cfg;
   const env = changedEnvKeys(deployedSpec?.env ?? cfg.spec.env, cfg.spec.env);
   return {
     ...rest,
+    notify: cfg.notify ?? 'failures',
+    commitStatus: commitStatusOn(cfg),
     pending: pendingChanges(cfg.spec, deployedSpec),
     envNeeds: envNeeds(deployedSpec ?? cfg.spec, [...env.added, ...env.changed, ...env.removed])
   };
 }
 
-type ConfigPatch = Partial<Pick<SavedDeployConfig, 'autoDeploy' | 'lastDeployAt' | 'lastCommit' | 'lastStatus' | 'deployedSpec'>> & { regenerateWebhook?: boolean; githubHook?: GitHubHook | null };
+type ConfigPatch = Partial<Pick<SavedDeployConfig, 'autoDeploy' | 'lastDeployAt' | 'lastCommit' | 'lastStatus' | 'deployedSpec' | 'notify' | 'failureNotified' | 'commitStatus'>> & { regenerateWebhook?: boolean; githubHook?: GitHubHook | null };
 
 export function saveDeployConfig(serverId: string, spec: DeploySpec, patch: ConfigPatch = {}): SavedDeployConfig {
   const list = readConfigs();
@@ -131,6 +146,9 @@ export function saveDeployConfig(serverId: string, spec: DeploySpec, patch: Conf
         : existing.webhookSecret,
     autoDeploy: patch.autoDeploy !== undefined ? patch.autoDeploy : spec.autoDeploy !== undefined ? spec.autoDeploy : existing?.autoDeploy ?? false,
     ...(githubHook ? { githubHook } : {}),
+    notify: patch.notify ?? existing?.notify,
+    failureNotified: patch.failureNotified ?? existing?.failureNotified,
+    commitStatus: patch.commitStatus ?? existing?.commitStatus,
     lastDeployAt: patch.lastDeployAt ?? existing?.lastDeployAt,
     lastCommit: patch.lastCommit ?? existing?.lastCommit,
     lastStatus: patch.lastStatus ?? existing?.lastStatus,
@@ -224,16 +242,17 @@ export function startDeployRecord(id: string) {
 }
 
 /** The queue lives in memory, so whatever was waiting or running when 7Server stopped will never finish. */
-export function failInterruptedDeploys() {
+export function failInterruptedDeploys(): DeployHistoryRecord[] {
   const list = readHistory();
   const stuck = list.filter((r) => r.status === 'queued' || r.status === 'running');
-  if (!stuck.length) return;
+  if (!stuck.length) return [];
   for (const rec of stuck) {
     rec.logSnippet = rec.status === 'queued' ? '7Server restarted before this deploy started.' : '7Server restarted while this deploy was running.';
     rec.status = 'failed';
     rec.finishedAt = new Date().toISOString();
   }
   writeHistory(list);
+  return stuck;
 }
 
 export function finishDeployRecord(

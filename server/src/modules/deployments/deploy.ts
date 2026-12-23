@@ -62,13 +62,16 @@ export function runtimeDefaults(s: DeploySpec): Array<{ key: string; value: stri
   ];
 }
 
+/** The token as git sends it. Also a secret to hide in logs. */
+export const gitAuth = (token: string) => Buffer.from(`x-access-token:${token}`).toString('base64');
+
 /** Lines starting with "@@STAGE <id>" let the UI move its pipeline stages; the rest is plain build output. */
 export function buildDeployScript(s: DeploySpec, token?: string): string {
   const appDir = `/var/www/${s.appName}`;
   const workDir = workDirOf(s);
   const url = `https://github.com/${s.repo}.git`;
   // Header instead of a token-in-URL: nothing ends up in .git/config. shortcut: the header is briefly visible in ps on the VPS; use a git credential helper if that matters.
-  const auth = token ? `-c http.extraHeader=${sq(`Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`)} ` : '';
+  const auth = token ? `-c http.extraHeader=${sq(`Authorization: Basic ${gitAuth(token)}`)} ` : '';
   const site = `7server-${s.appName}`;
   const isDocker = s.engine === 'docker' || s.engine === 'nixpacks';
   const envKeys = new Set(s.env.map((e) => e.key.toUpperCase()));

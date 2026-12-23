@@ -7,7 +7,7 @@ import { useT } from '@/shared/i18n';
 import { useCan } from '@/features/auth/AuthContext';
 import { fetchAppWebhook, setupAutoDeploy, updateDeployConfig } from '../api';
 import { splitPaths, suggestedOrigin, suggestedPaths } from '../lib/autoDeploy';
-import type { AppWebhook, WebhookDelivery } from '../types';
+import type { AppWebhook, DeployNotify, WebhookDelivery } from '../types';
 
 const hint = 'text-[11px] text-[var(--muted-foreground)] leading-relaxed';
 const box = 'p-3 rounded-xl border border-[var(--border)] bg-[var(--background)]/50';
@@ -217,6 +217,38 @@ export function AutoDeployModal({
                   className="rounded border-[var(--border)]"
                 />
               </label>
+
+              <div className={`space-y-3 ${box}`}>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <label htmlFor={`${id}-notify`} className="font-medium text-[var(--foreground)]">{t('deploy.notify')}</label>
+                    <p id={`${id}-notify-hint`} className={hint}>{t(data.hasAlertChannel ? 'deploy.notifyHint' : 'deploy.notifyNoChannel')}</p>
+                  </div>
+                  <select
+                    id={`${id}-notify`}
+                    aria-describedby={`${id}-notify-hint`}
+                    value={data.notify}
+                    disabled={busy}
+                    onChange={(e) => update({ notify: e.target.value as DeployNotify })}
+                    className="h-8 px-2 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"
+                  >
+                    {(['failures', 'all', 'off'] as const).map((v) => <option key={v} value={v}>{t(`deploy.notify.${v}`)}</option>)}
+                  </select>
+                </div>
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span>
+                    <span className="font-medium text-[var(--foreground)]">{t('deploy.commitStatus')}</span>
+                    <span className={`block ${hint}`}>{t(data.githubConnected ? 'deploy.commitStatusHint' : 'deploy.commitStatusNoGithub')}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={data.commitStatus}
+                    disabled={busy || !data.githubConnected}
+                    onChange={(e) => update({ commitStatus: e.target.checked })}
+                    className="rounded border-[var(--border)]"
+                  />
+                </label>
+              </div>
 
               <section className="space-y-1.5">
                 <div className="flex items-center justify-between">

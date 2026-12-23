@@ -275,6 +275,22 @@ Paths start at the repository root, also when the app has another root directory
 
 **Latest webhook calls** in the same dialog shows the last 20 calls, and for each push that was not deployed, why. Of calls with a wrong secret, only the last one is kept.
 
+### Deploy alerts and commit status
+
+Both are set per app under **Actions → Auto-Deploy Webhook** and also apply to deploys you start yourself.
+
+**Deploy alerts** go to the channels from [Monitoring](../servers/telemetry.md) (Discord, Telegram, custom webhook):
+
+| Setting | Sends |
+| :--- | :--- |
+| **Failed, and working again** (default) | every failed deploy, and the first one that works after it |
+| **Every deploy** | successful deploys too |
+| **None** | nothing |
+
+A failure message has the app, server, branch, commit, trigger, the stage that failed and the last lines of the log. The values from the app's `.env`, the sudo password and the GitHub token are replaced with `***`. Values shorter than 4 characters are not, and neither are secrets that the app or the build gets from somewhere else and prints. Cancelled and skipped deploys send nothing.
+
+**Show the result on the commit on GitHub** sets a commit status named `7server/<app>`: pending, success, or failed with the stage. It is on for apps whose webhook 7Server set up, and can be turned on for others. The token needs the `repo` scope (fine-grained tokens: **Commit statuses**, read and write). If GitHub refuses, the deploy continues and its log says why. Log lines are never sent to GitHub.
+
 ### Editing .env
 
 After **Edit .env** is saved, 7Server tells you what makes the new values live:
