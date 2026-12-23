@@ -308,7 +308,7 @@ console.log('nginx reload fallback ok');
   const { buildRemoveScript } = await import('./deploy.js');
   const docker = buildDeployScript(parseDeploySpec({ ...base, appName: 'shop', engine: 'docker' }));
   const filters = [...docker.matchAll(/name=\^\/7server-shop(.)/g)].map((m) => m[1]);
-  assert.ok(filters.length >= 3 && filters.every((c) => c === '$'), `prefix filter left: ${filters}`);
+  assert.ok(filters.length >= 2 && filters.every((c) => c === '$'), `prefix filter left: ${filters}`);
 
   const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vpshub-remove-'));

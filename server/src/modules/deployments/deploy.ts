@@ -5,6 +5,7 @@ import { buildInstallBlock, buildCompileBlock } from './buildBlocks.js';
 import { dockerRun } from './docker.js';
 import { pm2Run } from './pm2.js';
 import { nginxSite } from './nginx.js';
+import { rollbackFunctions } from './rollback.js';
 
 // Re-export all sub-modules for clean backward compatibility
 export * from './types.js';
@@ -65,17 +66,13 @@ port_probe() { (exec 3<>/dev/tcp/127.0.0.1/$1) 2>/dev/null; }
 # Any unexpected failure under set -e names the command instead of exiting silently.
 trap 'echo "Deploy script stopped at line $LINENO: $BASH_COMMAND" >&2' ERR
 
-IS_NEW_DEPLOY=0
-[ ! -d ${sq(appDir)} ] && IS_NEW_DEPLOY=1
 DEPLOY_SUCCESS=0
+${rollbackFunctions(s, appDir, site)}
 
-cleanup_on_failure() {
-  local rc=$?
-  if [ "$DEPLOY_SUCCESS" != "1" ] && [ $rc -ne 0 ]; then
-    echo "=== DEPLOYMENT FAILED (exit code $rc) ===" >&2
-    echo "Tearing down broken process / containers for ${s.appName}..." >&2
-    ${isDocker
-      ? `if [ -d ${sq(appDir)} ]; then
+# Stops whatever this deploy started.
+remove_failed() {
+  ${isDocker
+    ? `if [ -d ${sq(appDir)} ]; then
       for cf in $(find ${sq(appDir)} -maxdepth 3 \\( -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose*.yml' -o -name 'compose*.yaml' \\) 2>/dev/null); do
         for cn in $( (grep -E '^[[:space:]]*container_name:' "$cf" 2>/dev/null || true) | awk '{gsub(/[\\x22\\x27]/, ""); print $NF}'); do
           docker rm -f "$cn" >/dev/null 2>&1 || true
@@ -89,14 +86,50 @@ cleanup_on_failure() {
     docker ps -a --filter "label=com.docker.compose.project=7server-${s.appName}" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
     docker ps -a --filter "name=^/7server-${s.appName}\$" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
     docker rm -f ${sq(`7server-${s.appName}`)} >/dev/null 2>&1 || true`
-      : `if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then sudo -u "$SUDO_USER" -H pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true; fi
-    pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true`}
-    rm -f /etc/nginx/sites-available/${site} /etc/nginx/sites-enabled/${site} 2>/dev/null || true
-    rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
+    : 'pm2_delete_app'}
+  return 0
+}
+
+cleanup_on_failure() {
+  local rc=$?
+  [ "$DEPLOY_SUCCESS" = "1" ] && return 0
+  # Bringing the old version back must finish even if the connection drops or the deploy is cancelled.
+  trap - ERR
+  # ":" and not "": ignored signals are inherited, and an app started here would then ignore SIGTERM.
+  trap : HUP INT TERM PIPE
+  set +e
+  echo "=== DEPLOYMENT FAILED (exit code $rc) ===" >&2
+  if [ "$SWAPPED" = "1" ]; then
+    echo "Tearing down broken process / containers for ${s.appName}..." >&2
+    remove_failed
+  fi
+  if [ "$HAS_PREV" = "1" ]; then
+    local ok=1
+    echo "Restoring the previous version ($(cut -c1-7 "$SNAP/commit"))..." >&2
+    restore_files || ok=0
+    restore_images || ok=0
+    if [ "$SWAPPED" = "1" ]; then restore_running || ok=0; restore_nginx; fi
+    if [ "$ok" = "1" ] && [ "$SWAPPED" = "1" ]; then
+      echo "The previous version is running again." >&2
+    elif [ "$ok" = "1" ]; then
+      echo "The previous version was not stopped and keeps running." >&2
+    else
+      echo "Warning: the previous version could not be fully restored. Check the app, then redeploy a working commit." >&2
+    fi
+    if [ "$ok" = "1" ]; then drop_previous; fi
+  else
+    # Also covers a live version that could not be saved completely: start what is known of it.
+    if [ "$SWAPPED" = "1" ]; then restore_running; restore_nginx; fi
+    rm -rf "\${SNAP:?}"
     echo "Files preserved in ${appDir} for log inspection and fast retry." >&2
   fi
+  rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null
 }
-trap cleanup_on_failure EXIT
+# A cancel can send TERM more than once; a second "exit" would cut off the restore that the first one started.
+trap 'trap : HUP INT TERM; [ -n "$EXITING" ] || exit 143' HUP INT TERM
+# Cancelling closes the output. Without this the next log line would kill the script before it can restore anything.
+trap : PIPE
+trap 'EXITING=1; cleanup_on_failure' EXIT
 # Runs a long step with a heartbeat so a silent npm ci / build doesn't look hung, and shows free RAM while it waits.
 run_step() {
   ( while sleep 30; do echo "  ... still running ($(free -m | awk '/^Mem:/{print $7}') MB RAM free, $(free -m | awk '/^Swap:/{print $3"/"$2}') MB swap used)"; done ) 2>/dev/null &
@@ -105,6 +138,7 @@ run_step() {
   pkill -P $hb 2>/dev/null || true; kill $hb 2>/dev/null || true; wait $hb 2>/dev/null || true
   if [ $rc -ne 0 ]; then
     dmesg 2>/dev/null | tail -n 20 | grep -qiE 'out of memory|oom-kill|killed process' && echo "The kernel killed the process: out of memory. Add swap (Software > Swap) or use a bigger server, then redeploy."
+    trap : HUP INT TERM
     exit $rc
   fi
 }
@@ -117,6 +151,8 @@ if [ "$swp" -eq 0 ] && [ "$mem" -lt 3000 ]; then
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 command -v git >/dev/null 2>&1 || { echo "git is not installed on this server (install it from Software)"; exit 1; }
+
+save_previous || echo "Warning: could not save the live version. If this deploy fails it may not come back on its own."
 
 step clone
 mkdir -p /var/www
@@ -178,6 +214,7 @@ echo "Running post-deploy command: ${s.postDeployCmd.replace(/"/g, '\\"')}"
 run_step ${sq(`cd ${sq(workDir)} && ${s.postDeployCmd}`)}
 ` : ''}
 step health
+mark_swapped
 ${nginxSite(s, site, workDir)}
 ${isDocker ? `docker_project_containers() {
   {
@@ -364,6 +401,7 @@ else
   echo "Warning: certbot is not installed; skipping Auto-SSL (install certbot from Software)"
 fi
 ` : ''}DEPLOY_SUCCESS=1
+drop_previous
 rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
 echo "Deployment finished"
 `;

@@ -5,10 +5,7 @@ export function dockerRun(s: DeploySpec, appDir: string): string {
   const name = sq(`7server-${s.appName}`);
   const bindPrefix = s.domain ? '127.0.0.1:' : '';
   return `command -v docker >/dev/null 2>&1 || { echo "Docker is not installed on this server"; exit 1; }
-# Clean up any previous PM2 process or Docker container for this app so the port is free
-if command -v pm2 >/dev/null 2>&1; then pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true; fi
-docker rm -f ${name} >/dev/null 2>&1 || true
-docker ps -a --filter "name=^/7server-${s.appName}\$" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
+# The live version keeps running until the new images are built; take_down_previous then frees the port.
 
 COMPOSE_FILE=""
 for cf in docker-compose.prod.yml docker-compose.production.yml docker-compose.yml docker-compose.yaml compose.yml compose.yaml docker-compose.dev.yml compose.dev.yml; do
@@ -174,6 +171,25 @@ if [ -n "$COMPOSE_FILE" ]; then
     fi
   fi
 
+  # Only activate compose profiles automatically if the compose file defines NO default (unprofiled) services.
+  # Otherwise optional/dev profiles (e.g. devtools, minio, seaweedfs, test) would be pulled and started unintentionally.
+  if [ -z "\${COMPOSE_PROFILES:-}" ] && (grep -qE '^[[:space:]]*profiles:' "$COMPOSE_FILE" 2>/dev/null || true); then
+    DEFAULT_SVCS=$(docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} config --services 2>/dev/null || true)
+    if [ -z "$DEFAULT_SVCS" ]; then
+      if grep -qE '^[[:space:]]*-[[:space:]]*["'"'"']?(prod|production)["'"'"']?[[:space:]]*$|profiles:[[:space:]]*\\[[^]]*(prod|production)' "$COMPOSE_FILE" 2>/dev/null; then
+        export COMPOSE_PROFILES="prod,production"
+      else
+        export COMPOSE_PROFILES="*"
+      fi
+    fi
+  fi
+  # Pull and build while the old stack still runs: a failure here must not cause downtime.
+  # "--policy" needs a recent Compose; without it, missing images are pulled by "up" below.
+  docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} pull --quiet --ignore-buildable --policy missing 2>/dev/null || true
+  docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} build
+
+  take_down_previous
+  COMPOSE_DOWN=1
   # Clean up any broken or previously half-started containers from compose
   CP_PROJECT=$( (grep -E '^name:' "$COMPOSE_FILE" 2>/dev/null || true) | head -n 1 | awk '{gsub(/[\\x22\\x27]/, ""); print $NF}')
   # No -v here: keeping volumes preserves database data across redeploys
@@ -304,18 +320,6 @@ if [ -n "$COMPOSE_FILE" ]; then
     ' "$COMPOSE_FILE" "${s.port}" "${bindPrefix}" "$USED_PORTS" ${sq(s.appName)} 2>/dev/null || true
   fi
   export HOST=0.0.0.0
-  # Only activate compose profiles automatically if the compose file defines NO default (unprofiled) services.
-  # Otherwise optional/dev profiles (e.g. devtools, minio, seaweedfs, test) would be pulled and started unintentionally.
-  if [ -z "\${COMPOSE_PROFILES:-}" ] && (grep -qE '^[[:space:]]*profiles:' "$COMPOSE_FILE" 2>/dev/null || true); then
-    DEFAULT_SVCS=$(docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} config --services 2>/dev/null || true)
-    if [ -z "$DEFAULT_SVCS" ]; then
-      if grep -qE '^[[:space:]]*-[[:space:]]*["'"'"']?(prod|production)["'"'"']?[[:space:]]*$|profiles:[[:space:]]*\\[[^]]*(prod|production)' "$COMPOSE_FILE" 2>/dev/null; then
-        export COMPOSE_PROFILES="prod,production"
-      else
-        export COMPOSE_PROFILES="*"
-      fi
-    fi
-  fi
   if ! docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} up -d --build; then
     echo "Docker compose up encountered an error. Collecting container logs..."
     docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} ps -a 2>/dev/null || true
@@ -399,6 +403,7 @@ EOF_DOCKERFILE
   EXPOSED=$(docker image inspect --format '{{range $p, $conf := .Config.ExposedPorts}}{{$p}} {{end}}' ${name} 2>/dev/null | awk -F/ '{print $1}' | grep -E '^[0-9]+$' | head -n 1 || true)
   CPORT=${s.port}
   if [ -n "$EXPOSED" ]; then CPORT="$EXPOSED"; fi
+  take_down_previous
   docker run -d --name ${name} --restart unless-stopped --env-file .env \\
     \${VOL_FLAG} \\
     --add-host=host.docker.internal:host-gateway \\

@@ -10,11 +10,7 @@ export function pm2Run(s: DeploySpec, appDir: string): string {
   command -v npm >/dev/null 2>&1 || { echo "pm2/npm not found: install Node.js from Software first"; exit 1; }
   npm install -g pm2
 fi
-if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then
-  sudo -u "$SUDO_USER" -H pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true
-fi
-pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true
-if command -v docker >/dev/null 2>&1; then docker rm -f ${sq(`7server-${s.appName}`)} >/dev/null 2>&1 || true; fi
+take_down_previous
 # Our own old process is gone now, so anything still on the port is another app; the health check would
 # otherwise get that app's 200 and report this deploy as live.
 sleep 1
