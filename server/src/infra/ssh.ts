@@ -19,6 +19,8 @@ export function createSSHClient(serverConfig: ServerCredentials): Promise<Client
       if (!isSettled) {
         isSettled = true;
         clearTimeout(timeout);
+        // Like the ssh program: otherwise every SFTP read can wait 40 ms for the server's acknowledgement.
+        conn.setNoDelay(true);
         resolve(conn);
       }
     });
@@ -216,7 +218,7 @@ export async function executeCommandStream(
           isDone = true;
           cleanup();
           conn.end();
-          resolve({ stdout, stderr, code: code !== undefined ? code : 0, signal });
+          resolve({ stdout, stderr, code: code !== undefined ? code : 0, signal, ...(code === undefined && !signal ? { lost: true } : {}) });
         }
       });
 

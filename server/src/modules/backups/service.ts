@@ -1,16 +1,17 @@
 import path from 'path';
 import crypto from 'crypto';
 import { executeCommand } from '../../infra/ssh.js';
-import { executeAsRoot } from '../../infra/sudo.js';
+import { executeAsRoot, streamAsRoot } from '../../infra/sudo.js';
 import { listDocs, replaceDocs } from '../../infra/db.js';
 import { BACKUP_DIR, OWN_BY_SSH_USER, uploadArchive, pruneArchives } from './s3.js';
 import { badRequest } from '../../http/errors.js';
-import type { ServerCredentials } from '../servers/types.js';
+import type { CommandResult, ServerCredentials } from '../servers/types.js';
 import type {
   BackupItem,
   BackupProfile,
   BackupRunResult,
   BackupRestoreResult,
+  BackupRunOptions,
   CreateBackupRequest,
   RestoreBackupRequest,
   DbEngine,
@@ -98,8 +99,43 @@ done
   return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
-// One long request for now; move to executeCommandStream for progress and cancel (issue 38)
-const BACKUP_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_TIMEOUT_MINUTES = 240;
+
+export function timeoutMinutes(value: unknown): number {
+  if (value === undefined || value === null || value === '') return DEFAULT_TIMEOUT_MINUTES;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 1440) throw badRequest('The time limit must be between 1 and 1440 minutes');
+  return n;
+}
+
+/**
+ * Prints how far the work is every few seconds, and runs `cleanup` however the script ends. After a signal the cleanup
+ * can't be interrupted by a second one: a cancel reaches the script directly and again through sudo.
+ */
+const withProgress = (status: string, cleanup: string) => `cleanup() {
+  trap '' HUP INT TERM
+  [ -z "$PROGRESS" ] || kill $PROGRESS 2>/dev/null || true
+  ${cleanup}
+}
+trap cleanup EXIT
+trap "trap '' HUP INT TERM; exit 143" INT TERM
+# 7Server went away: finish without it, "echo" just fails.
+trap '' HUP
+trap : PIPE
+say() { echo "$@" || true; }
+{ N=0; while sleep $((N < 12 ? 5 : 15)) >/dev/null 2>&1; do N=$((N + 1)); ${status}; done; } &
+PROGRESS=$!
+disown`;
+
+/** Runs a backup or restore script with the time limit in its error message. */
+async function runScript(target: ServerCredentials, script: string, minutes: number, { onLog, signal }: BackupRunOptions): Promise<CommandResult> {
+  try {
+    return await streamAsRoot(target, script, { onChunk: onLog, timeoutMs: minutes * 60_000, signal });
+  } catch (err: any) {
+    if (err?.name === 'TimeoutError') err.message = err.message.replace(/^Command timed out after \d+s/, `Stopped at the time limit of ${minutes} minutes`);
+    throw err;
+  }
+}
 
 /** Folders and SQLite files are named by their last path part, so a short hash keeps /a/public and /b/public apart. */
 const pathTag = (p: string) => `${path.basename(p) || 'files'}_${crypto.createHash('sha1').update(p).digest('hex').slice(0, 6)}`;
@@ -167,24 +203,37 @@ mkdir -p "${dir}"
 umask 077 # dumps hold credentials and user data
 OUT="${file}"
 TMP="$OUT.partial"
-trap 'rm -f "$TMP"' EXIT
+# Left by a backup that lost its server (power cut, kill -9). A running one keeps its file fresh.
+find "${dir}" -maxdepth 1 -name '*.partial' -mmin +1440 -delete 2>/dev/null || true
+${withProgress('S=$(du -h "$TMP" 2>/dev/null | cut -f1) || true; echo "Written so far: ${S:-nothing yet} (${SECONDS}s)"', 'rm -f "$TMP"')}
+say "Writing $OUT"
 ${dump}
 [ -s "$TMP" ] || { echo "The backup is empty" >&2; exit 1; }
-${ext.endsWith('gz') ? 'gzip -t "$TMP"\n' : ''}mv "$TMP" "$OUT"
+${ext.endsWith('gz') ? 'say "Checking the archive"\ngzip -t "$TMP"\n' : ''}mv "$TMP" "$OUT"
 ${OWN_BY_SSH_USER} "${dir}" "$OUT"
 ${keep > 0 ? `{ ls -1t ${mine} 2>/dev/null | tail -n +${keep + 1} | xargs -r rm -f; } || true\n` : ''}`;
   return { script, file, prefix };
 }
 
+/** Rejects a bad request before anything starts, and says what the backup is about. */
+export function checkBackup(req: CreateBackupRequest): { prefix: string; name: string } {
+  timeoutMinutes(req.timeoutMinutes);
+  const { prefix } = backupPlan(req);
+  const what = req.type === 'database' ? [req.engine || 'mysql', req.database].filter(Boolean).join(' ') : req.sourcePath || '/var/www';
+  return { prefix, name: String(req.name || what).slice(0, 120) };
+}
+
 export async function executeBackup(
   target: ServerCredentials,
-  req: CreateBackupRequest
+  req: CreateBackupRequest,
+  run: BackupRunOptions = {}
 ): Promise<BackupRunResult> {
   const start = Date.now();
+  const minutes = timeoutMinutes(req.timeoutMinutes);
   const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14); // YYYYMMDDHHMMSS
   const { script, file: expectedFile, prefix } = buildBackupScript(req, ts);
 
-  const res = await executeAsRoot(target, script, BACKUP_TIMEOUT_MS);
+  const res = await runScript(target, script, minutes, run);
 
   // Verify file was created and get size
   let item: BackupItem | undefined = undefined;
@@ -210,12 +259,24 @@ export async function executeBackup(
   // Off-site copy. A failed upload doesn't fail the backup: the local archive is still good.
   let s3: BackupRunResult['s3'];
   if (req.destinationId && res.code === 0 && item && item.sizeBytes > 0) {
+    const log = run.onLog ?? (() => {});
+    log(`${item.sizeFormatted} saved on the server\n`);
+    // The time limit covers both steps, so a stuck upload ends too.
+    const limit = AbortSignal.timeout(Math.max(60_000, start + minutes * 60_000 - Date.now()));
     try {
-      const up = await uploadArchive(req.destinationId, target, item.filepath);
+      const up = await uploadArchive(req.destinationId, target, item.filepath, {
+        signal: run.signal ? AbortSignal.any([run.signal, limit]) : limit,
+        onProgress: (sent, size) => log(`Copied to S3: ${formatBytes(sent)} of ${formatBytes(size)}\n`)
+      });
       const pruned = req.retentionCount ? await pruneArchives(req.destinationId, target.name, prefix, req.retentionCount) : 0;
       s3 = { ...up, pruned };
     } catch (e: any) {
-      s3 = { error: e.message || String(e) };
+      if (run.signal?.aborted) {
+        log(`The copy to S3 was cancelled. The backup itself is complete: ${item.filepath}\n`);
+        throw e;
+      }
+      s3 = { error: limit.aborted ? `Stopped at the time limit of ${minutes} minutes` : e.message || String(e) };
+      log(`The copy to S3 failed: ${s3.error}\n`);
     }
   }
 
@@ -230,58 +291,86 @@ export async function executeBackup(
   };
 }
 
-export async function restoreBackup(
-  target: ServerCredentials,
-  req: RestoreBackupRequest
-): Promise<BackupRestoreResult> {
-  const start = Date.now();
-  const file = sanitizeArg(req.filepath);
+/** Rejects a bad request before anything starts, and says what would be overwritten. */
+export function checkRestore(req: RestoreBackupRequest): { name: string; destination: string } {
+  timeoutMinutes(req.timeoutMinutes);
+  const name = path.basename(sanitizeArg(String(req.filepath || '')));
+  const { engine } = classifyArchive(name);
+  buildRestoreScript(req);
+  return { name, destination: req.type === 'database' ? `${engine}:${req.targetDatabase || req.targetDir || ''}` : `files:${req.targetDir || '/'}` };
+}
+
+const HALF_RESTORED = 'The restore stopped before the end, so only part of the data may be restored. Run it again to complete it.';
+/** Everything else is restored bit by bit, which can't be undone when it stops halfway. */
+const replacesWhole = (file: string) => /\.(rdb|sqlite)$/.test(file);
+
+/**
+ * The archive is read through fd 9: every process started here shares its position, which shows how far the restore is.
+ * Files that are replaced whole (Redis, SQLite) are copied next to the old one first, so stopping never leaves half of one.
+ */
+export function buildRestoreScript(req: RestoreBackupRequest): string {
+  const file = sanitizeArg(String(req.filepath || ''));
   const isPg = classifyArchive(path.basename(file)).engine === 'postgres';
+  const db = req.targetDatabase ? sanitizeArg(req.targetDatabase) : '';
+  const client = isPg ? `psql -U postgres "${db || 'postgres'}"` : `mysql ${db ? `"${db}"` : ''}`;
+  let cleanup = ':';
+  let run: string;
 
-  let script = `set -o pipefail
-test -f "${file}" || { echo "File not found: ${file}" >&2; exit 1; }\n`;
-
-  if (req.type === 'database') {
-    const db = req.targetDatabase ? sanitizeArg(req.targetDatabase) : '';
-    if (file.endsWith('.sql.gz')) {
-      if (isPg) {
-        const pgDb = db || 'postgres';
-        script += `gunzip < "${file}" | psql -U postgres "${pgDb}"`;
-      } else {
-        const mysqlTarget = db ? `"${db}"` : '';
-        script += `gunzip < "${file}" | mysql ${mysqlTarget}`;
-      }
-    } else if (file.endsWith('.sql')) {
-      if (isPg) {
-        const pgDb = db || 'postgres';
-        script += `psql -U postgres "${pgDb}" < "${file}"`;
-      } else {
-        const mysqlTarget = db ? `"${db}"` : '';
-        script += `mysql ${mysqlTarget} < "${file}"`;
-      }
-    } else if (file.endsWith('.archive.gz')) {
-      const mDb = db ? `--nsInclude="${db}.*"` : '';
-      script += `mongorestore --archive="${file}" --gzip ${mDb}`;
-    } else if (file.endsWith('.rdb')) {
-      script += `systemctl stop redis && cp "${file}" /var/lib/redis/dump.rdb && chown redis:redis /var/lib/redis/dump.rdb && systemctl start redis`;
-    } else if (file.endsWith('.sqlite')) {
-      const targetPath = req.targetDir ? sanitizeArg(req.targetDir) : '/var/www/database.sqlite';
-      script += `cp "${file}" "${targetPath}"`;
-    }
-  } else {
-    // Files restore
+  if (req.type !== 'database') {
     const dest = req.targetDir ? sanitizeArg(req.targetDir) : '/';
-    script += `mkdir -p "${dest}" && tar -xzf "${file}" -C "${dest}"`;
+    run = `mkdir -p "${dest}" && tar -xzf - -C "${dest}" <&9`;
+  } else if (file.endsWith('.sql.gz')) {
+    run = `gunzip <&9 | ${client}`;
+  } else if (file.endsWith('.sql')) {
+    run = `${client} <&9`;
+  } else if (file.endsWith('.archive.gz')) {
+    run = `mongorestore --archive --gzip ${db ? `--nsInclude="${db}.*"` : ''} <&9`;
+  } else if (file.endsWith('.rdb')) {
+    cleanup = 'rm -f "$NEW"; [ -z "$STOPPED" ] || systemctl start redis';
+    run = `NEW=/var/lib/redis/dump.rdb.partial
+cat <&9 > "$NEW" && chown redis:redis "$NEW" && STOPPED=1 && systemctl stop redis && mv "$NEW" /var/lib/redis/dump.rdb && systemctl start redis && STOPPED=`;
+  } else if (file.endsWith('.sqlite')) {
+    cleanup = 'rm -f "$NEW"';
+    run = `DEST=$(readlink -f "${req.targetDir ? sanitizeArg(req.targetDir) : '/var/www/database.sqlite'}")
+NEW="$DEST.partial"
+cat <&9 > "$NEW" && { [ ! -e "$DEST" ] || { chown --reference="$DEST" "$NEW" && chmod --reference="$DEST" "$NEW"; }; } &&
+  rm -f "$DEST-wal" "$DEST-shm" && mv "$NEW" "$DEST" # an old journal would be replayed into the new file`;
+  } else {
+    throw badRequest(`Restoring ${path.basename(file) || 'this file'} is not supported`);
   }
 
-  const res = await executeAsRoot(target, script, BACKUP_TIMEOUT_MS);
-  const durationMs = Date.now() - start;
+  return `set -o pipefail
+test -f "${file}" || { echo "File not found: ${file}" >&2; exit 1; }
+exec 9< "${file}"
+SIZE=$(stat -c %s "${file}")
+NEW= STOPPED= DONE=
+${withProgress(
+    `P=$(awk '/^pos/{print $2}' /proc/self/fdinfo/9 2>/dev/null); [ -z "$P" ] || echo "Read so far: $((P * 100 / (SIZE + 1)))% (\${SECONDS}s)"`,
+    `${replacesWhole(file) ? '' : `[ -n "$DONE" ] || say "${HALF_RESTORED}"\n  `}${cleanup}`
+  )}
+say "Restoring ${path.basename(file)}"
+${run}
+CODE=$?
+[ $CODE -ne 0 ] || DONE=1
+exit $CODE`;
+}
 
+export async function restoreBackup(
+  target: ServerCredentials,
+  req: RestoreBackupRequest,
+  run: BackupRunOptions = {}
+): Promise<BackupRestoreResult> {
+  const start = Date.now();
+  const res = await runScript(target, buildRestoreScript(req), timeoutMinutes(req.timeoutMinutes), run).catch((err) => {
+    // The script says this too, but nobody listens to it after a cancel, a timeout or a lost connection.
+    if (!replacesWhole(req.filepath)) run.onLog?.(`${HALF_RESTORED}\n`);
+    throw err;
+  });
   return {
     success: res.code === 0,
     stdout: res.stdout,
     stderr: res.stderr,
-    durationMs,
+    durationMs: Date.now() - start,
     code: res.code
   };
 }
@@ -317,6 +406,7 @@ export function saveProfile(
   serverId: string,
   data: Omit<BackupProfile, 'id' | 'createdAt'> & { id?: string }
 ): BackupProfile {
+  timeoutMinutes(data.timeoutMinutes);
   const all = readProfilesData();
   const now = new Date().toISOString();
 

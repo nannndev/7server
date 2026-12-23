@@ -1,12 +1,13 @@
 import { Router, Request, Response } from 'express';
-import { withServer, sftpTarget } from '../../http/handlers.js';
 import { withSftp } from '../../infra/ssh.js';
 import { need } from '../../http/auth.js';
+import { isServerAllowed, sftpTarget, withServer } from '../../http/handlers.js';
+import { notFound } from '../../http/errors.js';
+import { streamJob } from '../../infra/jobs.js';
 import path from 'path';
+import { answerWithJob, getBackupJob, listBackupJobs, startBackup, startRestore } from './jobs.js';
 import {
   scanBackups,
-  executeBackup,
-  restoreBackup,
   deleteBackupFile,
   getProfiles,
   saveProfile,
@@ -34,23 +35,39 @@ backupRoutes.get(
   })
 );
 
-// Trigger a backup immediately
+// Trigger a backup immediately. With ?stream=1 the answer is its live log (see answerWithJob).
 backupRoutes.post(
   '/servers/:id/backups/run',
   need('service.control'),
-  withServer(async (target, req: Request) => {
-    return await executeBackup(target, req.body);
-  })
+  withServer((target, req, res) => answerWithJob(req, res, startBackup(target, req.body, req.user?.username)))
 );
 
 // Restore a backup
 backupRoutes.post(
   '/servers/:id/backups/restore',
   need('service.control'),
-  withServer(async (target, req: Request) => {
-    return await restoreBackup(target, req.body);
-  })
+  withServer((target, req, res) => answerWithJob(req, res, startRestore(target, req.body, req.user?.username)))
 );
+
+// Running and recently ended backups and restores on every server the user may see, scheduled ones too.
+backupRoutes.get('/backups/jobs', (req: Request, res: Response) => {
+  res.json({ success: true, data: listBackupJobs((serverId) => isServerAllowed(req.user?.servers, serverId)) });
+});
+
+const backupJob = (serverId: string, req: Request) => {
+  const job = getBackupJob(serverId, String(req.params.jobId || ''));
+  if (!job) throw notFound('This backup job is no longer running');
+  return job;
+};
+
+// ?after=<offset>: continue where an interrupted stream stopped.
+backupRoutes.get('/servers/:id/backups/jobs/:jobId/log', withServer(async (target, req, res) => {
+  streamJob(backupJob(target.id, req), res, Math.max(0, Number(req.query.after) || 0));
+}));
+
+backupRoutes.post('/servers/:id/backups/jobs/:jobId/cancel', need('service.control'), withServer(async (target, req) =>
+  ({ cancelled: backupJob(target.id, req).cancel(req.user?.username) })
+));
 
 // Delete a backup archive file
 backupRoutes.delete(

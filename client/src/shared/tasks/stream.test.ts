@@ -23,6 +23,8 @@ const run = async (src: Partial<StreamSource>) => {
 // Plain tasks: done, failed, sudo needed, and a connection that ends without a result is not a success.
 assert.equal((await run({ open: async () => sse([{ type: 'chunk', chunk: 'a' }, ': ping\n\n', { type: 'done', ok: true }]) })).end.ok, true);
 assert.equal((await run({ open: async () => sse([{ type: 'done', ok: false, exitCode: 2 }]) })).end.error, 'Exit code 2');
+assert.equal((await run({ open: async () => sse([{ type: 'done', ok: false, exitCode: 2, error: 'Access denied' }]) })).end.error, 'Access denied');
+assert.deepEqual((await run({ open: async () => sse([{ type: 'done', ok: true, result: { item: 1 } }]) })).end.result, { item: 1 });
 assert.equal((await run({ open: async () => sse([{ type: 'done', ok: false, exitCode: 126 }]) })).end.sudoRequired, true);
 await assert.rejects(run({ open: async () => sse([{ type: 'chunk', chunk: 'a' }]) }), /connection was lost/);
 await assert.rejects(run({ open: async () => new Response('{"error":"Bad port"}', { status: 400 }) }), /Bad port/);

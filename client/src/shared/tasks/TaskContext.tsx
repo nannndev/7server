@@ -21,7 +21,7 @@ interface TaskContextType {
   setSelectedTaskId: (id: string | null) => void;
   viewTaskLogs: (id: string) => void;
   runStreamTask: (params: StreamTaskParams) => Promise<void>;
-  /** Shows deploys that run on the server and are not in the list yet. */
+  /** Shows jobs that run on the server and are not in the list yet. */
   followJobs: (jobs: ServerJob[]) => void;
 }
 
@@ -33,7 +33,7 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const activeCountRef = useRef(0);
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
-  // Deploys are jobs on the server: task id -> URL of its job, jobs already shown once, and tasks still being sent.
+  // Deploys and backups are jobs on the server: task id -> URL of its job, jobs already shown once, and tasks still being sent.
   const jobUrlsRef = useRef<Map<string, string>>(new Map());
   const seenJobsRef = useRef<Set<string>>(new Set());
   const startingRef = useRef<Set<string>>(new Set());
@@ -61,7 +61,7 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
       );
     }, 1000);
 
-    // Deploys go on without this page; other tasks stop with it.
+    // Jobs go on without this page; other tasks stop with it.
     const stopsWithPage = tasks.some((t) => t.status === 'running' && !t.jobId);
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -176,8 +176,8 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
 
   /** Reads a started task to its end and reports the result. */
   const track = useCallback(
-    async (taskId: string, params: Pick<StreamTaskParams, 'serverId' | 'title' | 'onDone' | 'onError'>, source: { open?: () => Promise<Response>; jobId?: string }, signal: AbortSignal) => {
-      const jobUrl = (jobId: string) => `${API_BASE}/servers/${encodeURIComponent(params.serverId)}/deploys/${jobId}`;
+    async (taskId: string, params: Pick<StreamTaskParams, 'serverId' | 'title' | 'jobsPath' | 'onDone' | 'onError'>, source: { open?: () => Promise<Response>; jobId?: string }, signal: AbortSignal) => {
+      const jobUrl = (jobId: string) => `${API_BASE}/servers/${encodeURIComponent(params.serverId)}/${params.jobsPath ?? 'deploys'}/${jobId}`;
       const onJob = (jobId: string) => {
         seenJobsRef.current.add(jobId);
         jobUrlsRef.current.set(taskId, jobUrl(jobId));
@@ -211,7 +211,7 @@ export function TaskManagerProvider({ children }: { children: React.ReactNode })
         finishTask(taskId, { ok: r.ok, error: r.error });
         if (r.ok) {
           toast.success(`${params.title} completed successfully!`);
-          params.onDone?.({ ok: true, output: r.output, exitCode: 0 });
+          params.onDone?.({ ok: true, output: r.output, exitCode: 0, result: r.result });
           return;
         }
         // The caller asks for the sudo password instead, when there is one.

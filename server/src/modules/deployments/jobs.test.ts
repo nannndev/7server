@@ -19,9 +19,9 @@ const until = async (check: () => unknown, what: string) => {
   assert.fail(`timed out: ${what}`);
 };
 
-const { DeployJob } = await import('./jobs.js');
+const { Job } = await import('../../infra/jobs.js');
 {
-  const job = new DeployJob({ id: 'x', serverId: 's', appName: 'a' } as any);
+  const job = new Job({ id: 'x', serverId: 's' });
   const seen: any[] = [];
   job.append('one ');
   const stop = job.follow(0, (e) => seen.push(e));
@@ -35,7 +35,7 @@ const { DeployJob } = await import('./jobs.js');
   assert.equal(seen[2].offset, 13);
 
   // A huge log keeps its end, and offsets still count from the start.
-  const big = new DeployJob({ id: 'y', serverId: 's', appName: 'a' } as any);
+  const big = new Job({ id: 'y', serverId: 's' });
   const line = `${'x'.repeat(999)}\n`;
   for (let i = 0; i < 1500; i++) big.append(line);
   const got: any[] = [];

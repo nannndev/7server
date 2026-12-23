@@ -3,11 +3,13 @@
 import { S3Client, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command, GetObjectCommand } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import type { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import path from 'path';
 import { listDocs, replaceDocs } from '../../infra/db.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { withSftp } from '../../infra/ssh.js';
 import { executeAsRoot } from '../../infra/sudo.js';
+import { sq } from '../../databases/shell.js';
 import { badRequest, notFound } from '../../http/errors.js';
 import type { ServerCredentials } from '../servers/types.js';
 
@@ -112,7 +114,16 @@ export async function testDestination(id: string): Promise<{ ok: true }> {
 export const objectKey = (d: Pick<S3Destination, 'prefix'>, serverName: string, filename: string) =>
   `${d.prefix}${serverName.replace(/[^a-zA-Z0-9._-]/g, '_')}/${path.basename(filename)}`;
 
-export async function uploadArchive(destId: string, target: ServerCredentials, remoteFile: string): Promise<{ key: string; size: number }> {
+const PROGRESS_MS = 5000;
+/** An SFTP stream that was stopped fails once more when its connection closes. Unhandled, that would end 7Server. */
+const ignoreLate = () => {};
+
+export async function uploadArchive(
+  destId: string,
+  target: ServerCredentials,
+  remoteFile: string,
+  { signal, onProgress }: { signal?: AbortSignal; onProgress?: (sent: number, size: number) => void } = {}
+): Promise<{ key: string; size: number }> {
   const d = getDestination(destId);
   const s3 = client(d);
   const key = objectKey(d, target.name, remoteFile);
@@ -120,7 +131,29 @@ export async function uploadArchive(destId: string, target: ServerCredentials, r
     return await withSftp(target, async (sftp) => {
       const size = await new Promise<number>((res, rej) => sftp.stat(remoteFile, (err, st) => (err ? rej(err) : res(st.size))));
       const body = sftp.createReadStream(remoteFile);
-      await new Upload({ client: s3, params: { Bucket: d.bucket, Key: key, Body: body }, queueSize: 2, partSize: 8 * 1024 * 1024 }).done();
+      body.on('error', ignoreLate);
+      const upload = new Upload({ client: s3, params: { Bucket: d.bucket, Key: key, Body: body }, queueSize: 2, partSize: 8 * 1024 * 1024 });
+      let shown = Date.now();
+      upload.on('httpUploadProgress', ({ loaded = 0 }) => {
+        if (Date.now() - shown < PROGRESS_MS) return;
+        shown = Date.now();
+        onProgress?.(loaded, size);
+      });
+      // Ending the source makes the upload remove its parts from the bucket before it fails; upload.abort() doesn't wait
+      // for that. It is only for a bucket that no longer answers.
+      let force: NodeJS.Timeout | undefined;
+      const stop = () => {
+        body.destroy(new Error('The upload was stopped'));
+        force = setTimeout(() => upload.abort(), 15_000);
+      };
+      if (signal?.aborted) stop();
+      else signal?.addEventListener('abort', stop, { once: true });
+      try {
+        await upload.done();
+      } finally {
+        clearTimeout(force);
+        signal?.removeEventListener('abort', stop);
+      }
       return { key, size };
     });
   } finally {
@@ -193,13 +226,20 @@ export async function pullArchive(destId: string, target: ServerCredentials, key
   const dir = await executeAsRoot(target, `mkdir -p ${BACKUP_DIR} && { ${OWN_BY_SSH_USER} ${BACKUP_DIR}; }`);
   if (dir.code !== 0) throw badRequest(dir.stderr.trim() || `Could not create ${BACKUP_DIR}`);
   const { body } = await downloadArchive(destId, target.name, key);
-  await withSftp(target, (sftp) => new Promise<void>((resolve, reject) => {
-    const ws = sftp.createWriteStream(remote, { mode: 0o600 }); // dumps can hold credentials and user data
-    ws.on('error', reject);
-    ws.on('close', () => resolve());
-    body.on('error', reject);
-    body.pipe(ws);
-  }));
+  // Renamed once complete, so a broken copy never looks like a backup.
+  const partial = `${remote}.partial`;
+  try {
+    await withSftp(target, (sftp) => {
+      const ws = sftp.createWriteStream(partial, { mode: 0o600 }); // dumps can hold credentials and user data
+      ws.on('error', ignoreLate);
+      return pipeline(body, ws);
+    });
+    const moved = await executeAsRoot(target, `mv -f ${sq(partial)} ${sq(remote)}`);
+    if (moved.code !== 0) throw new Error(moved.stderr.trim() || `Could not write ${remote}`);
+  } catch (err) {
+    await executeAsRoot(target, `rm -f ${sq(partial)}`).catch(() => {});
+    throw err;
+  }
   return remote;
 }
 
