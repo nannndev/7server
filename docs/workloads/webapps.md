@@ -147,6 +147,11 @@ Details that keep small servers and odd repos working:
 
 **Redeploys keep the live version safe.** Before a redeploy changes anything, 7Server saves the current commit, build output, `.env` files, process or containers, and Nginx site. If the install or build fails, the running app is not stopped. If the new version fails to start or fails its health check, the previous version is started again. The copy is removed afterwards. It needs free disk space for the build output plus 1 GB; without it the log shows a warning. Database migrations run by a deploy are not undone.
 
+**Rolling back.** The deploy history of an app has a **Rollback** button on every successful deploy. Any commit works as long as it still exists on GitHub, also when it is on another branch or older than the current clone. Two options:
+
+- **Also restore the settings and env variables of that deploy** (off by default): uses the commands, env variables and health check settings saved with that deploy, and keeps them once the rollback succeeds. Domain, port and branch stay as they are now. Deploys from before this feature have no saved settings.
+- **Pause auto-deploy** (on by default when auto-deploy is enabled): otherwise the next push replaces the rollback. If the rollback fails, auto-deploy is turned on again.
+
 A successful deploy shows **Visit App**. A failed one stops at the stage that broke, keeps the full log, and offers **Retry Deploy**, **Back to Configuration** and **Fix with AI Copilot**.
 
 <img class="only-light" src="/screenshots/deploy-success-light.png" alt="Deployment successful with all stages done">

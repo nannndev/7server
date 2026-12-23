@@ -10,7 +10,9 @@ import {
   deleteDeployConfig,
   getDeployConfig,
   listDeployConfigs,
+  getDeployRecord,
   listDeployHistory,
+  withRecordedConfig,
   saveDeployConfig,
   updateDeployMeta
 } from '../deployments/store.js';
@@ -161,13 +163,19 @@ processesRoutes.post('/servers/:id/webapps/:appName/redeploy', need('service.con
   const appName = String(req.params.appName || '');
   const cfg = getDeployConfig(t.id, appName);
   if (!cfg) throw notFound('No saved deploy config found for this app. Deploy it via the wizard once first.');
-  const commitSha = typeof req.body?.commitSha === 'string' && req.body.commitSha.trim() ? req.body.commitSha.trim() : undefined;
+  // From the history: the record knows its commit and the settings it ran with.
+  const rec = req.body?.historyId ? getDeployRecord(t.id, appName, String(req.body.historyId)) : null;
+  if (req.body?.historyId && !rec?.commit) throw notFound('This deploy is no longer in the history');
+  const restoreConfig = req.body?.restoreConfig === true;
+  if (restoreConfig && !rec) throw badRequest('restoreConfig needs a historyId');
+  const commitSha = rec?.commit ?? (typeof req.body?.commitSha === 'string' && req.body.commitSha.trim() ? req.body.commitSha.trim() : undefined);
   const branch = typeof req.body?.branch === 'string' && req.body.branch.trim() ? req.body.branch.trim() : cfg.spec.branch;
-  const spec = parseDeploySpec({ ...cfg.spec, branch, ...(commitSha ? { commitSha } : {}) });
+  const spec = parseDeploySpec({ ...(restoreConfig ? withRecordedConfig(cfg.spec, rec!) : cfg.spec), branch, ...(commitSha ? { commitSha } : {}) });
   return runStreamTrackedDeploy(t, req, res, spec, {
     trigger: commitSha ? 'rollback' : 'redeploy',
     triggeredBy: req.user?.username,
-    persistSpec: !commitSha
+    persistSpec: restoreConfig ? 'on-success' : !commitSha,
+    pauseAutoDeploy: !!commitSha && req.body?.pauseAutoDeploy === true
   });
 }));
 

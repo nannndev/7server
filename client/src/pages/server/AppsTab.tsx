@@ -763,18 +763,19 @@ export default function AppsTab() {
         <DeployHistoryModal
           serverId={server.id}
           appName={historyFor}
+          autoDeploy={!!deployConfigs[historyFor]?.autoDeploy}
           onClose={() => setHistoryFor(null)}
-          onRollback={(commitSha) => {
+          onRollback={(rec, options) => {
             const target = historyFor;
             setHistoryFor(null);
             runStreamTask({
               id: `rollback-${server.id}-${target}-${Date.now()}`,
               serverId: server.id,
               serverName: server.name,
-              title: `Rollback ${target} → ${commitSha.slice(0, 7)}`,
+              title: `Rollback ${target} → ${rec.commit!.slice(0, 7)}`,
               category: 'git',
               url: `/api/servers/${server.id}/webapps/${encodeURIComponent(target)}/redeploy?stream=1`,
-              body: { commitSha },
+              body: { historyId: rec.id, ...options },
               onDone: () => loadWebAppsData(true)
             });
           }}

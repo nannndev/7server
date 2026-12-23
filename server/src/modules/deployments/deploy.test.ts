@@ -310,6 +310,58 @@ console.log('nginx reload fallback ok');
   console.log('deploy lifecycle ok');
 }
 
+// Settings saved per deploy, and what a rollback does with them.
+{
+  const { getDeployRecord, updateDeployMeta, withRecordedConfig } = await import('./store.js');
+  const { executeTrackedDeploy } = await import('./runner.js');
+  const { waitForDeployTurn, DeploySkipped } = await import('./queue.js');
+  const { getKv } = await import('../../infra/db.js');
+  const sid = '__test_rollback_config__';
+  const secret = 'old-secret-value';
+  const old = parseDeploySpec({ ...base, appName: 'rb', buildCmd: 'old build', startupTimeout: 90, env: [{ key: 'TOKEN', value: secret }, { key: 'EMPTY', value: '' }] });
+  const now = parseDeploySpec({ ...base, appName: 'rb', buildCmd: 'new build', port: 4000, branch: 'next', domain: 'new.example.com', env: [{ key: 'TOKEN', value: 'new' }] });
+  const rec = createDeployRecord({ serverId: sid, appName: 'rb', branch: 'main', trigger: 'manual' });
+  finishDeployRecord(rec.id, { status: 'success', commit: 'a'.repeat(40), spec: old });
+  const raw = () => JSON.stringify(getKv<any[]>('deploy_history', []).filter((r) => r.serverId === sid));
+  assert.ok(raw().includes('TOKEN') && !raw().includes(secret), 'env values are encrypted');
+  const [listed] = listDeployHistory(sid, 'rb');
+  assert.ok(listed.hasConfig && !JSON.stringify(listed).includes('TOKEN'), 'viewers never get the settings');
+  assert.equal(getDeployRecord(sid, 'other', rec.id), null, 'a record only belongs to its own app');
+
+  const restored = withRecordedConfig(now, getDeployRecord(sid, 'rb', rec.id)!);
+  assert.deepEqual(restored.env, old.env);
+  assert.deepEqual([restored.buildCmd, restored.startupTimeout], ['old build', 90]);
+  assert.deepEqual([restored.port, restored.branch, restored.domain], [4000, 'next', 'new.example.com'], 'where the app is reached stays');
+  const damaged = getDeployRecord(sid, 'rb', rec.id)!;
+  damaged.spec!.env[0].value = '00:00:00';
+  assert.throws(() => withRecordedConfig(now, damaged), /decrypted/);
+
+  // autoDeploy inside a saved spec must not undo a later "off".
+  saveDeployConfig(sid, { ...now, autoDeploy: true });
+  assert.equal(getDeployConfig(sid, 'rb')!.autoDeploy, true);
+  updateDeployMeta(sid, 'rb', { autoDeploy: false });
+  updateDeployMeta(sid, 'rb', { lastStatus: 'success' });
+  assert.equal(getDeployConfig(sid, 'rb')!.autoDeploy, false);
+
+  // Paused from the moment the rollback is asked for, and on again when it fails (nothing listens on port 1).
+  updateDeployMeta(sid, 'rb', { autoDeploy: true });
+  const server = { id: sid, host: '127.0.0.1', port: 1, username: 'x', password: 'x' } as any;
+  const release = await waitForDeployTurn({ serverId: sid, appName: 'rb', replaceable: false });
+  const failing = executeTrackedDeploy(server, restored, { trigger: 'rollback', persistSpec: 'on-success', pauseAutoDeploy: true }).then((r) => r.ok, () => false);
+  assert.equal(getDeployConfig(sid, 'rb')!.autoDeploy, false);
+  release();
+  assert.equal(await failing, false);
+  assert.equal(getDeployConfig(sid, 'rb')!.autoDeploy, true);
+  assert.equal(getDeployConfig(sid, 'rb')!.spec.buildCmd, 'new build', 'a failed rollback changes no settings');
+  // A push that waited behind a rollback which paused auto-deploy.
+  await assert.rejects(executeTrackedDeploy(server, now, { trigger: 'webhook', persistSpec: false, currentSpec: () => { throw new DeploySkipped('off'); } }), DeploySkipped);
+  assert.equal(listDeployHistory(sid, 'rb')[0].status, 'skipped');
+
+  deleteDeployConfig(sid, 'rb');
+  assert.ok(raw().includes(rec.id) && !raw().includes('TOKEN'), 'removing the app drops its saved env');
+  console.log('rollback settings ok');
+}
+
 // Point Domain: the file Nginx reads must hold real variables, not "\$host".
 {
   const { buildPointDomainScript } = await import('./deploy.js');

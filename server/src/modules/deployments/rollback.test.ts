@@ -146,6 +146,44 @@ const assertFiles = (sha: string, version: string, mode: string, out: string) =>
 };
 
 try {
+  // --- Commits outside the shallow clone ---
+  const liveVersion = () => state().pm2.shop?.version;
+  const old = commit('v1');
+  commit('v2');
+  const tip = commit('v3');
+  let g: ReturnType<typeof deploy>;
+  // Deployed again after a removal: the old history still lists v1, the new clone only holds v3.
+  reset();
+  assert.ok((g = deploy()).ok && g.out.includes(`Commit: ${tip}`), g.out);
+  assert.ok((g = deploy({ commitSha: old })).ok && g.out.includes(`Commit: ${old}`), g.out);
+  assert.equal(liveVersion(), 'v1');
+  assert.equal(execFileSync('git', ['-C', at('www/shop'), 'rev-list', '--all', '--count', 'HEAD'], { encoding: 'utf8' }).trim(), '2', 'only the needed commits are fetched');
+  assert.ok((g = deploy()).ok && liveVersion() === 'v3', g.out);
+  // Records from before the full SHA was stored.
+  reset();
+  assert.ok(deploy().ok);
+  assert.ok((g = deploy({ commitSha: old.slice(0, 7) })).ok && liveVersion() === 'v1', g.out);
+  assert.ok((g = deploy({ commitSha: tip.slice(0, 7) })).ok && liveVersion() === 'v3', g.out);
+  // The watched branch was switched: the pushed commit is on a branch the clone does not know.
+  reset();
+  assert.ok(deploy().ok);
+  git('checkout', '-q', '-b', 'next');
+  const pushed = commit('v4');
+  git('checkout', '-q', 'main');
+  assert.ok((g = deploy({ branch: 'next', commitSha: pushed })).ok && liveVersion() === 'v4', g.out);
+  // Gone from the remote: a clear message, and the live version stays.
+  for (const gone of ['f'.repeat(40), 'fffffff']) {
+    g = deploy({ commitSha: gone });
+    assert.ok(!g.ok && g.out.includes('could not be fetched from acme/web') && g.out.includes('keeps running'), g.out);
+    assert.equal(liveVersion(), 'v4');
+  }
+  // Also as the very first deploy.
+  reset();
+  assert.ok(!deploy({ commitSha: 'f'.repeat(40) }).ok);
+  assert.deepEqual(fs.readdirSync(at('www')), []);
+  assert.ok((g = deploy({ commitSha: old })).ok && liveVersion() === 'v1', g.out);
+  console.log('commit checkout ok');
+
   // --- PM2 ---
   reset();
   commit('broken');
