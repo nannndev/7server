@@ -42,6 +42,7 @@ export interface DeploySpec {
   installCmd: string;
   buildCmd: string;
   startCmd: string;
+  outputDir?: string; // static sites: the folder Nginx serves, relative to rootDir; found by name when empty
   port: number;
   domain: string;
   exposure?: ExposureType;
@@ -96,6 +97,9 @@ export function parseDeploySpec(body: any): DeploySpec {
   if (healthCheckStatus && !parseStatusRanges(healthCheckStatus)) throw badRequest('Invalid expected status (use e.g. 200, 2xx or 200-399, separated by commas)');
   const startupTimeout = Number(body?.startupTimeout || 0);
   if (startupTimeout !== 0 && (!Number.isInteger(startupTimeout) || startupTimeout < 10 || startupTimeout > 900)) throw badRequest('Startup timeout must be 10 to 900 seconds');
+  const rawOutput = str(body?.outputDir);
+  const outputDir = /^\.?\/*$/.test(rawOutput) ? (rawOutput ? '.' : '') : rawOutput.replace(/^(\.?\/)+|\/+$/g, '');
+  if (outputDir && (!/^[\w./@-]{1,200}$/.test(outputDir) || outputDir.split('/').includes('..'))) throw badRequest('Invalid output folder');
   const commitSha = str(body?.commitSha);
   if (commitSha && !/^[0-9a-fA-F]{7,40}$/.test(commitSha)) throw badRequest('Invalid commit SHA');
   return {
@@ -114,6 +118,7 @@ export function parseDeploySpec(body: any): DeploySpec {
     tunnelName,
     engine,
     env,
+    ...(outputDir ? { outputDir } : {}),
     ...(healthCheckPath ? { healthCheckPath } : {}),
     ...(healthCheckStatus ? { healthCheckStatus } : {}),
     ...(body?.healthCheck === 'none' ? { healthCheck: 'none' as const } : {}),

@@ -29,7 +29,7 @@ export function JobsWatcher() {
           jobId: j.id, serverId: j.serverId, serverName: j.serverName, startedAt: Date.now() - j.elapsedMs, finished: j.finished
         });
         const jobs: ServerJob[] = [
-          ...deploys.map((j) => ({ ...common(j), title: title(j), category: 'git' as const })),
+          ...deploys.map((j) => ({ ...common(j), title: title(j), category: 'git' as const, metadata: { app: j.appName } })),
           ...backups.map((j) => ({
             ...common(j), title: t(j.kind === 'backup' ? 'backup.taskBackup' : 'backup.taskRestore', { name: j.name }),
             category: 'database' as const, jobsPath: 'backups/jobs' as const, metadata: { backup: true }

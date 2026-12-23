@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { buildDeployScript, parseDeploySpec } from './deploy.js';
+import { buildDeployScript, buildRestartScript, parseDeploySpec } from './deploy.js';
 
 if (process.platform !== 'linux') {
   console.log('rollback skipped (needs Linux)');
@@ -27,6 +27,8 @@ bin('ss', `#!/usr/bin/env node
 const fs = require('fs'); const s = JSON.parse(fs.readFileSync('${at('state.json')}'));
 const out = Object.values(s.pm2).length ? ['127.0.0.1:${PORT} node'] : [];
 try { if (/listen 192/.test(fs.readFileSync('${at('nginx/sites-enabled/7server-shop')}', 'utf8'))) out.push('192.0.2.1:${PORT} nginx'); } catch {}
+try { out.push('0.0.0.0:' + fs.readFileSync('${at('taken')}', 'utf8') + ' other'); } catch {}
+try { if (/listen ${PORT};/.test(fs.readFileSync('${at('nginx/sites-enabled/7server-shop')}', 'utf8'))) out.push('0.0.0.0:${PORT} nginx'); } catch {}
 for (const o of out) console.log('LISTEN 0 1 ' + o.replace(' ', ' 0.0.0.0:* '));
 `);
 bin('sleep', '#!/bin/bash\n[ "$1" -ge 30 ] && exec /bin/sleep "$1"\nexit 0\n');
@@ -35,7 +37,8 @@ bin('sleep', '#!/bin/bash\n[ "$1" -ge 30 ] && exec /bin/sleep "$1"\nexit 0\n');
 bin('curl', `#!/usr/bin/env node
 const fs = require('fs'); const s = JSON.parse(fs.readFileSync('${at('state.json')}'));
 const app = [...Object.values(s.pm2), ...Object.values(s.containers)].find((x) => x.running && !['broken', 'worker', 'crashloop'].includes(x.version));
-let code = app ? 200 : 0; const url = process.argv.at(-1);
+let code = app || fs.existsSync('${at('static')}') ? 200 : 0; const url = process.argv.at(-1);
+if (fs.existsSync('${at('noanswer')}') && !app) code = 0;
 if (app?.version === 'http500') code = 500;
 if (app?.version === 'warming') { s.hits = (s.hits || 0) + 1; fs.writeFileSync('${at('state.json')}', JSON.stringify(s)); if (s.hits <= 8) code = 503; }
 if (code === 200 && url.endsWith('/missing')) code = 404;
@@ -47,6 +50,7 @@ const opt = (k) => a[a.indexOf(k) + 1];
 if (a[0] !== 'jlist') s.log.push('pm2 ' + a.slice(0, 2).join(' '));
 if (a[0] === 'jlist') { console.log('[PM2] Spawning daemon'); console.log(JSON.stringify(Object.entries(s.pm2).map(([name, p]) => ({ name, pm2_env: { pm_cwd: p.cwd, pm_exec_path: p.script, exec_interpreter: 'bash', status: 'online', restart_time: p.version === 'crashloop' ? 4 : 0, args: [] } })))); }
 if (a[0] === 'delete') delete s.pm2[a[1]];
+if (a[0] === 'restart') { if (!s.pm2[a[1]]) process.exit(1); s.pm2[a[1]].version = fs.readFileSync(s.pm2[a[1]].cwd + '/dist/app.txt', 'utf8').trim(); }
 if (a[0] === 'start') { const cwd = opt('--cwd'); s.pm2[opt('--name')] = { cwd, script: require('path').resolve(cwd, a[1]), running: true, version: fs.readFileSync(cwd + '/dist/app.txt', 'utf8').trim() }; }
 fs.writeFileSync(F, JSON.stringify(s));
 `);
@@ -333,6 +337,85 @@ try {
   assert.ok((r = deploy(local)).ok, r.out);
   assert.equal(site(), bridge);
   console.log('rollback pm2 ok');
+
+  // --- Settings changed between deploys ---
+  // Another port: the bridge on the old one goes, and comes back when the deploy fails.
+  const moved = { ...local, port: PORT + 1 };
+  commit('broken');
+  assert.ok(!(r = deploy(moved)).ok && r.out.includes('is running again'), r.out);
+  assert.equal(site(), bridge);
+  commit('v3');
+  r = deploy({ ...moved, healthCheck: 'none' });
+  assert.ok(r.ok && !fs.existsSync(at('nginx/sites-available/7server-shop')), r.out);
+
+  // The start command was cleared: Nginx takes over the port of the old process, which is back when the new site fails.
+  const web = { ...local, engine: 'static', startCmd: '', outputDir: 'www/site', buildCmd: 'rm -rf www; mkdir -p www/site; cp app.txt www/site/index.html; mkdir -p dist; cp app.txt dist/app.txt' };
+  reset();
+  commit('v1');
+  assert.ok((r = deploy(local)).ok, r.out);
+  r = deploy({ ...web, outputDir: 'www/typo' });
+  assert.ok(!r.ok && r.out.includes('www/typo does not exist after the build') && /^  www\/site$/m.test(r.out) && r.out.includes('was not stopped'), r.out);
+  assert.equal(liveVersion(), 'v1');
+  r = deploy({ ...web, buildCmd: `${web.buildCmd}; touch ${at('noanswer')}` });
+  assert.ok(!r.ok && r.out.includes('stopping its old process') && r.out.includes('is running again'), r.out);
+  assert.equal(liveVersion(), 'v1');
+  assert.match(site(), /listen 192\.0\.2\.1/);
+  fs.rmSync(at('noanswer'));
+  clearLog();
+  fs.writeFileSync(at('static'), '');
+  r = deploy(web);
+  assert.ok(r.ok, r.out);
+  assert.deepEqual(state().pm2, {});
+  assert.ok(state().log.includes('pm2 save --force'), 'not started again after a reboot');
+  assert.ok(site().includes(`root ${at('www/shop/www/site')};`), site());
+  // A failed build must not leave its half-finished output behind.
+  r = deploy({ ...web, buildCmd: 'echo half > www/site/index.html; exit 1' });
+  assert.ok(!r.ok && read('www/shop/www/site/index.html') === 'v1', r.out);
+  // The port of another app is refused before anything is stopped, instead of finding that app healthy.
+  fs.writeFileSync(at('taken'), String(PORT + 2));
+  const before = site();
+  r = deploy({ ...web, port: PORT + 2 });
+  assert.ok(!r.ok && r.out.includes(`Port ${PORT + 2} is already used by another app`), r.out);
+  assert.equal(site(), before);
+  fs.rmSync(at('taken'));
+  // And back to a process.
+  fs.rmSync(at('static'));
+  assert.ok((r = deploy(local)).ok && liveVersion() === 'v1', r.out);
+  assert.match(site(), /listen 192\.0\.2\.1/);
+  console.log('changed settings ok');
+
+  // --- Restart ---
+  const restart = (over: object = {}) => {
+    const s = buildRestartScript(parseDeploySpec({ appName: 'shop', repo: 'acme/web', branch: 'main', port: PORT, startCmd: 'node server.js', ...over }));
+    fs.writeFileSync(at('restart.sh'), s.replaceAll('/var/www', at('www')).replaceAll('/etc/nginx', at('nginx')));
+    try { return { ok: true, out: execFileSync('bash', ['-c', `bash ${at('restart.sh')} 2>&1`], { env, encoding: 'utf8' }) }; }
+    catch (e: any) { return { ok: false, out: String(e.stdout) }; }
+  };
+  clearLog();
+  r = restart();
+  assert.ok(r.ok && r.out.includes('-> HTTP 200') && r.out.includes('runs with the new .env'), r.out);
+  assert.deepEqual(state().log, ['pm2 restart shop', 'pm2 reset shop']);
+  assert.ok((r = restart({ healthCheck: 'none' })).ok, r.out);
+  fs.writeFileSync(at('www/shop/dist/app.txt'), 'broken');
+  r = restart({ startupTimeout: 10 });
+  assert.ok(!r.ok && r.out.includes('Nothing is answering'), r.out);
+  fs.writeFileSync(at('www/shop/dist/app.txt'), 'v1');
+  // An unreadable .env and a running deploy leave the process alone.
+  clearLog();
+  fs.appendFileSync(at('www/shop/.env'), 'BAD="open\n');
+  r = restart();
+  assert.ok(!r.ok && r.out.includes('quote of BAD is not closed') && r.out.includes('was not restarted'), r.out);
+  const holder = spawn('bash', ['-c', '/bin/sleep 30; :']);
+  fs.writeFileSync(at('www/.7server-lock-shop'), String(holder.pid));
+  r = restart();
+  holder.kill();
+  assert.ok(!r.ok && r.out.includes('A deploy of shop is running'), r.out);
+  assert.deepEqual(state().log, []);
+  fs.rmSync(at('www/.7server-lock-shop'));
+  reset();
+  fs.mkdirSync(at('www/shop'));
+  assert.ok(!(r = restart()).ok && r.out.includes('no process named shop'), r.out);
+  console.log('restart ok');
 
   // --- One container ---
   const dockerfile = { Dockerfile: 'FROM scratch\nCOPY . .\n' };

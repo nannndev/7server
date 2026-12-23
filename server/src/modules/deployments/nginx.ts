@@ -19,7 +19,33 @@ interface SiteOptions {
   port?: number;
   proxied: boolean;
   workDir: string;
+  outputDir?: string;
   autoSsl: boolean;
+}
+
+/** Bash that sets WEBROOT to the folder with the built files. */
+const findWebroot = (workDir: string, outputDir?: string) => outputDir
+  ? `WEBROOT=${sq(outputDir === '.' ? workDir : `${workDir}/${outputDir}`)}
+[ -d "$WEBROOT" ] || { echo "The output folder ${outputDir} does not exist in ${workDir}"; exit 1; }`
+  : `WEBROOT=${sq(workDir)}
+for d in dist build out .output/public public; do if [ -d "${workDir}/$d" ]; then WEBROOT="${workDir}/$d"; break; fi; done`;
+
+/** Bash for right after the build of a static site: a wrong output folder is reported while the old version still runs. */
+export function checkOutput(s: DeploySpec, workDir: string): string {
+  const suggest = `(find . -maxdepth 5 \\( -name node_modules -o -name .git \\) -prune -o -name index.html -printf '%h\\n' 2>/dev/null || true) | sed -n '1,10{s|^\\./||;s|^|  |;p}'`;
+  if (s.outputDir) {
+    const dir = s.outputDir === '.' ? workDir : `${workDir}/${s.outputDir}`;
+    return `if [ ! -d ${sq(dir)} ]; then
+  echo "The output folder ${s.outputDir} does not exist after the build. Folders with an index.html:"
+  ${suggest}
+  exit 1
+fi`;
+  }
+  return `${findWebroot(workDir)}
+if [ ! -e "$WEBROOT/index.html" ] && [ ! -e "$WEBROOT/index.php" ]; then
+  echo "Warning: no index.html in $WEBROOT. Set the output folder in the settings of this app. Folders with an index.html:"
+  ${suggest}
+fi`;
 }
 
 export const isProxied = (s: DeploySpec) => !!s.startCmd || s.engine === 'docker' || s.engine === 'nixpacks';
@@ -54,7 +80,7 @@ ${body}
 SITE_LINK=/etc/nginx/sites-enabled/${site}
 SITE_DIR=${dir}
 WEBROOT=${sq(o.workDir)}; FALLBACK=/index.html; PHPBLOCK=""
-${o.proxied ? '' : `for d in dist build out .output/public public; do if [ -d "${o.workDir}/$d" ]; then WEBROOT="${o.workDir}/$d"; break; fi; done
+${o.proxied ? '' : `${findWebroot(o.workDir, o.outputDir)}
 if [ -f "$WEBROOT/index.php" ]; then
   SOCK=$(ls /run/php/php*-fpm.sock 2>/dev/null | head -n 1 || true)
   FALLBACK='/index.php?$query_string'
@@ -210,7 +236,7 @@ ${o.domain ? `site_ssl() {
 export function nginxSite(s: DeploySpec, workDir: string): string {
   const proxied = isProxied(s);
   if (!s.domain && proxied) return 'echo "No domain set: skipping Nginx"';
-  return `${siteFunctions({ appName: s.appName, domain: s.domain, port: s.port, proxied, workDir, autoSsl: wantsSsl(s) })}
+  return `${siteFunctions({ appName: s.appName, domain: s.domain, port: s.port, proxied, workDir, outputDir: s.outputDir, autoSsl: wantsSsl(s) })}
 if ! command -v nginx >/dev/null 2>&1; then
   echo "Nginx is not installed: skipping reverse proxy"
 else
@@ -302,7 +328,7 @@ export function buildPointDomainScript(opts: {
   const proxied = spec ? isProxied(spec) : !!port;
   const sub = (spec?.rootDir || '/').replace(/^\/+|\/+$/g, '');
   const site = siteFunctions({
-    appName, domain: cleanDomain, port: spec?.port ?? port, proxied, autoSsl: enableSsl,
+    appName, domain: cleanDomain, port: spec?.port ?? port, proxied, autoSsl: enableSsl, outputDir: spec?.outputDir,
     workDir: `/var/www/${appName}${sub ? `/${sub}` : ''}`
   });
   // The port found on the server only counts when the app does not listen on its configured one.

@@ -101,7 +101,7 @@ You can switch to a different framework preset and edit every command and the po
 | **Startup Timeout** | 60 seconds | 10 to 900 seconds. Raise it for apps that start slowly. |
 | **No HTTP health check** | off | For apps that open no port, such as queue workers and bots. The deploy succeeds when the process keeps running for 16 seconds without being restarted. |
 
-The settings are saved per app and used again by redeploys, rollbacks and auto-deploys. They can only be set in this wizard for now.
+The settings are saved per app and used again by redeploys, rollbacks and auto-deploys. Change them later in [App Settings](#app-settings).
 
 ---
 
@@ -186,6 +186,7 @@ When a domain is set, or the app is static/PHP without a start command:
 - The site is written to `/etc/nginx/sites-available/7server-<app>` and symlinked into `sites-enabled`.
 - Apps with a process (PM2/Docker) are proxied with `proxy_pass http://127.0.0.1:<port>`, including WebSocket upgrade headers (`Upgrade`, `Connection "upgrade"`) and `Host` / `X-Real-IP` / `X-Forwarded-*` headers.
 - Static and PHP apps are served from the first build folder found (`dist`, `build`, `out`, `.output/public`, `public`), with PHP-FPM when the root contains `index.php`.
+- **Output Folder** sets that folder yourself, relative to the root directory, for example `dist/my-app/browser` for Angular or `_site` for Eleventy. If the build does not create it, the deploy stops before the running version is touched, and the log lists the folders that do contain an `index.html`.
 - The config is only rewritten when the app's domain, port or folder changed. Otherwise a redeploy leaves the file alone, including your own edits and the HTTPS block from Certbot. After a rewrite, the old file is in `/etc/nginx/7server/<app>/previous.bak`.
 - Settings that must survive every rewrite, such as `client_max_body_size` or timeouts, go in `/etc/nginx/7server/<app>/extra.conf`. It is included in the app's server block and 7Server never changes it.
 - The config is checked with `nginx -t` before Nginx is reloaded. If Nginx rejects a new config, the previous one is put back and the deploy fails.
@@ -232,7 +233,35 @@ The **Apps** tab lists every folder in `/var/www` with its detected framework, N
 - git status / `git pull`, Laravel log and `artisan` helpers, PM2 restart, `npm run build` (+ restart), Docker restart, folder size
 - **Point Domain (Nginx)**: create an Nginx site for an existing app and, optionally, a Let's Encrypt certificate
 - **Point to Cloudflare Tunnel**: add a tunnel route for the app (when `cloudflared` is installed)
+- **App Settings**, **Deploy History & Rollback**, **Auto-Deploy Webhook** and **Edit .env**, for apps deployed with 7Server
 - **Delete app**
+
+### App Settings
+
+**Actions → App Settings** changes what the wizard asked for: branch, root directory, install, build, start and post-deploy commands, output folder, port and health check. The domain is changed with **Point Domain**.
+
+- Saving does not touch the running app. The page lists the settings that are **saved, but not live yet**, and the app's **Redeploy** button gets an amber dot until a deploy with them succeeds. A failed deploy leaves them on the list.
+- With auto-deploy on, a new branch counts at once: from then on, only pushes to that branch start a deploy.
+- When the port changes, a `PORT` variable that had the old port follows it.
+- Clearing the start command of a Node.js app turns it into a static site: the next deploy stops the old process and Nginx serves the build output.
+- Every change is in the [audit log](/security/sessions-audit) with the old and new value. For environment variables, only the names are logged.
+- Viewers can open the page but not change anything.
+
+### Editing .env
+
+After **Edit .env** is saved, 7Server tells you what makes the new values live:
+
+| App | Needed |
+| :--- | :--- |
+| Node.js or Python process | **Restart app**. It checks that the app comes back, with the same health check as a deploy. |
+| A changed variable is used by the build (`VITE_`, `NEXT_PUBLIC_`, `REACT_APP_`, `NUXT_` with `nuxt generate`, a variable named in the build command, …) | **Redeploy** |
+| Static site with a build command | **Redeploy** |
+| Docker, Compose and Nixpacks | **Redeploy**, the container gets its variables when it is created |
+| PHP | Nothing, unless `artisan config:cache` or `optimize` runs during the deploy; then **Redeploy** |
+
+A redeploy also brings in the latest commit of the branch.
+
+### Delete app
 
 **Delete app** removes everything a deploy set up for that folder:
 

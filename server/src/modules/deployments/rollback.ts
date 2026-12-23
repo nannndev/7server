@@ -1,6 +1,7 @@
 // Keeps the live version of an app while a redeploy runs, and brings it back when the redeploy fails.
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
+import { isProxied } from './nginx.js';
 import { pm2Functions } from './pm2Users.js';
 
 /** Where the live version is kept during a redeploy. The dot hides it from the app list, which globs /var/www/*. */
@@ -26,6 +27,12 @@ const label = (key: string) => `{{index .Config.Labels "com.docker.compose.${key
  * - drop_previous: deletes the saved copy after a successful deploy.
  */
 export function rollbackFunctions(s: DeploySpec, appDir: string, site: string): string {
+  // A build output folder with a name of its own.
+  const own = !s.startCmd && s.outputDir && s.outputDir !== '.' && !s.outputDir.split('/').some((d) => BUILD_DIRS.includes(d) || SKIP_DIRS.includes(d))
+    ? `./${s.rootDir}/${s.outputDir}`.replace(/\/+/g, '/') : '';
+  const ownDir = own ? ` -o -type d -path ${sq(own)} -prune -print0` : '';
+  // Without a domain, only a static site or a bridge on the app's own port answers to any name.
+  const ownPortSite = !s.domain && isProxied(s) ? ` || grep -qsE '^[[:space:]]*server_name _;' $SITE_FILES` : '';
   return `APP_NAME=${sq(s.appName)}
 APP_DIR=${sq(appDir)}
 SNAP=${sq(snapshotDir(s.appName))}
@@ -51,7 +58,7 @@ saved_tag() { echo "7server-prev:$APP_NAME-\${1: -12}"; }
 saved_images() { docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E ${sq(savedImages(s.appName))} || true; }
 
 build_dirs() {
-  (cd "$APP_DIR" && find . -maxdepth 5 ${names(SKIP_DIRS)} -prune -o -type d ${names(BUILD_DIRS)} -prune -print0) |
+  (cd "$APP_DIR" && find . -maxdepth 5 ${names(SKIP_DIRS)} -prune -o -type d ${names(BUILD_DIRS)} -prune -print0${ownDir}) |
   while IFS= read -r -d '' d; do
     # Folders that only hold tracked files come back with git reset.
     if [ -n "$(git -C "$APP_DIR" ls-files --others -- "$d" 2>/dev/null | head -n 1)" ]; then printf '%s\\0' "$d"; fi
@@ -141,7 +148,7 @@ take_down_previous() {
   pm2_delete_app
   # The bridge an earlier deploy made for an app that only listens on localhost holds the same port.
   # It is written again if the new version still needs it, and restored if this deploy fails.
-  if grep -qsE "$PORT_RE" $SITE_FILES; then
+  if grep -qsE "$PORT_RE" $SITE_FILES${ownPortSite}; then
     rm -f $SITE_FILES
     if has nginx; then systemctl reload nginx 2>/dev/null || nginx -s reload 2>/dev/null || true; sleep 1; fi
   fi

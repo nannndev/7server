@@ -3,6 +3,7 @@ import { getKv, setKv } from '../../infra/db.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { badRequest } from '../../http/errors.js';
 import type { DeploySpec } from './types.js';
+import { changedEnvKeys, envNeeds, pendingChanges } from './settings.js';
 
 const CONFIGS_KEY = 'deploy_configs';
 const HISTORY_KEY = 'deploy_history';
@@ -14,6 +15,8 @@ export interface SavedDeployConfig {
   serverId: string;
   appName: string;
   spec: DeploySpec;
+  /** What the last successful deploy ran with. Missing when no deploy succeeded, or not since this is recorded. */
+  deployedSpec?: DeploySpec;
   webhookSecret: string;
   autoDeploy: boolean;
   lastDeployAt?: string;
@@ -21,6 +24,14 @@ export interface SavedDeployConfig {
   lastStatus?: 'success' | 'failed';
   updatedAt: string;
 }
+
+/** What the API returns. */
+export type PublicDeployConfig = Omit<SavedDeployConfig, 'webhookSecret' | 'deployedSpec'> & {
+  /** Settings that are saved but not live yet. */
+  pending: string[];
+  /** What makes the pending env variables live. */
+  envNeeds: 'restart' | 'redeploy' | null;
+};
 
 export interface DeployHistoryRecord {
   id: string;
@@ -77,21 +88,38 @@ function decryptSpecEnv(spec: DeploySpec): DeploySpec {
   };
 }
 
-export function saveDeployConfig(
-  serverId: string,
-  spec: DeploySpec,
-  patch: Partial<Pick<SavedDeployConfig, 'autoDeploy' | 'lastDeployAt' | 'lastCommit' | 'lastStatus'>> & { regenerateWebhook?: boolean } = {}
-): SavedDeployConfig {
+const decryptConfig = (c: SavedDeployConfig): SavedDeployConfig => ({
+  ...c,
+  spec: decryptSpecEnv(c.spec),
+  ...(c.deployedSpec ? { deployedSpec: decryptSpecEnv(c.deployedSpec) } : {})
+});
+
+export function publicDeployConfig(cfg: SavedDeployConfig): PublicDeployConfig {
+  const { webhookSecret: _secret, deployedSpec, ...rest } = cfg;
+  const env = changedEnvKeys(deployedSpec?.env ?? cfg.spec.env, cfg.spec.env);
+  return {
+    ...rest,
+    pending: pendingChanges(cfg.spec, deployedSpec),
+    envNeeds: envNeeds(deployedSpec ?? cfg.spec, [...env.added, ...env.changed, ...env.removed])
+  };
+}
+
+type ConfigPatch = Partial<Pick<SavedDeployConfig, 'autoDeploy' | 'lastDeployAt' | 'lastCommit' | 'lastStatus' | 'deployedSpec'>> & { regenerateWebhook?: boolean };
+
+export function saveDeployConfig(serverId: string, spec: DeploySpec, patch: ConfigPatch = {}): SavedDeployConfig {
   const list = readConfigs();
   const id = `${serverId}:${spec.appName}`;
   const idx = list.findIndex((c) => c.id === id);
   const existing = idx >= 0 ? list[idx] : undefined;
 
+  // Apps deployed before this was recorded: until now, the saved settings were the ones of the last deploy.
+  const live = patch.deployedSpec ? encryptSpecEnv(patch.deployedSpec) : existing?.deployedSpec ?? (existing?.lastStatus === 'success' ? existing.spec : undefined);
   const next: SavedDeployConfig = {
     id,
     serverId,
     appName: spec.appName,
     spec: encryptSpecEnv(spec),
+    ...(live ? { deployedSpec: live } : {}),
     webhookSecret:
       patch.regenerateWebhook || !existing?.webhookSecret
         ? crypto.randomBytes(24).toString('hex')
@@ -106,23 +134,20 @@ export function saveDeployConfig(
   if (idx >= 0) list[idx] = next;
   else list.unshift(next);
   writeConfigs(list);
-  return { ...next, spec: decryptSpecEnv(next.spec) };
+  return decryptConfig(next);
 }
 
 export function getDeployConfig(serverId: string, appName: string): SavedDeployConfig | null {
   const id = `${serverId}:${appName}`;
   const found = readConfigs().find((c) => c.id === id);
   if (!found) return null;
-  return { ...found, spec: decryptSpecEnv(found.spec) };
+  return decryptConfig(found);
 }
 
-export function listDeployConfigs(serverId: string): Omit<SavedDeployConfig, 'webhookSecret'>[] {
+export function listDeployConfigs(serverId: string): PublicDeployConfig[] {
   return readConfigs()
     .filter((c) => c.serverId === serverId)
-    .map(({ webhookSecret: _secret, spec, ...rest }) => ({
-      ...rest,
-      spec: decryptSpecEnv(spec)
-    }));
+    .map((c) => publicDeployConfig(decryptConfig(c)));
 }
 
 export function deleteDeployConfig(serverId: string, appName: string) {
@@ -135,7 +160,7 @@ export function deleteDeployConfig(serverId: string, appName: string) {
 export function updateDeployMeta(
   serverId: string,
   appName: string,
-  patch: Partial<Pick<SavedDeployConfig, 'autoDeploy' | 'lastDeployAt' | 'lastCommit' | 'lastStatus'>> & { regenerateWebhook?: boolean }
+  patch: ConfigPatch
 ): SavedDeployConfig | null {
   const existing = getDeployConfig(serverId, appName);
   if (!existing) return null;

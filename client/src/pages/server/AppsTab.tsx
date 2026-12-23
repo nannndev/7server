@@ -22,7 +22,8 @@ import {
   RotateCcw,
   ScrollText,
   Webhook,
-  KeyRound
+  KeyRound,
+  Settings2
 } from 'lucide-react';
 import NewAppModal from '@/features/deployments/components/NewAppModal';
 import {
@@ -31,6 +32,8 @@ import {
   AppLogsModal,
   AppEnvModal
 } from '@/features/deployments/components/AppLifecycleModals';
+import { AppSettings } from '@/features/deployments/components/AppSettings';
+import { isContainer } from '@/features/deployments/lib/settings';
 import { useTaskManager } from '@/shared/tasks/TaskContext';
 import { updateServer } from '@/features/servers/api';
 import { SudoPasswordModal } from '@/features/servers/components/SudoPasswordModal';
@@ -66,12 +69,14 @@ export default function AppsTab() {
   // Fixed position from the button: the table's overflow-x-auto wrapper would clip an absolute dropdown.
   const [menuPos, setMenuPos] = useState<{ top: number; right: number; up: boolean }>({ top: 0, right: 0, up: false });
   const { tasks, runStreamTask } = useTaskManager();
-  const [sudoFor, setSudoFor] = useState<WebAppInfo | null>(null);
+  /** What to run again once the sudo password is known. */
+  const [sudoFor, setSudoFor] = useState<{ run: (password: string) => void; reason?: string } | null>(null);
   const [deployConfigs, setDeployConfigs] = useState<Record<string, SavedDeployConfig>>({});
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [webhookFor, setWebhookFor] = useState<string | null>(null);
   const [logsFor, setLogsFor] = useState<string | null>(null);
   const [envFor, setEnvFor] = useState<string | null>(null);
+  const [settingsFor, setSettingsFor] = useState<string | null>(null);
 
   // Pointing state (Nginx Domain & Cloudflare Tunnel)
   const [tunnelStatus, setTunnelStatus] = useState<CloudflareTunnelStatus | null>(null);
@@ -196,9 +201,43 @@ export default function AppsTab() {
         loadWebAppsData(true);
       },
       onError: (err: any) => {
-        if (err.sudoRequired) setSudoFor(app);
+        if (err.sudoRequired) setSudoFor({ run: (pw) => removeApp(app, pw), reason: t('webapps.removeSudo') });
       }
     });
+
+  const redeployApp = (name: string, sudoPassword?: string) =>
+    runStreamTask({
+      id: `redeploy-${server.id}-${name}-${Date.now()}`,
+      serverId: server.id,
+      serverName: server.name,
+      title: `Redeploy ${name}`,
+      category: 'git',
+      url: `/api/servers/${server.id}/webapps/${encodeURIComponent(name)}/redeploy?stream=1`,
+      isJob: true,
+      body: { sudoPassword },
+      metadata: { app: name },
+      onDone: () => loadWebAppsData(true),
+      onError: (err: any) => {
+        if (err.sudoRequired) setSudoFor({ run: (pw) => redeployApp(name, pw) });
+      }
+    });
+
+  /** Makes a saved .env live. Unlike a plain "pm2 restart", this checks that the app comes back. */
+  const restartApp = (name: string, sudoPassword?: string) =>
+    runStreamTask({
+      serverId: server.id,
+      serverName: server.name,
+      title: `Restart ${name}`,
+      category: 'git',
+      url: `/api/servers/${server.id}/webapps/${encodeURIComponent(name)}/restart?stream=1`,
+      body: { sudoPassword },
+      metadata: { app: name },
+      onDone: () => loadWebAppsData(true),
+      onError: (err: any) => {
+        if (err.sudoRequired) setSudoFor({ run: (pw) => restartApp(name, pw) });
+      }
+    });
+  const appBusy = (name: string) => tasks.some((tk) => tk.serverId === server.id && tk.metadata?.app === name && tk.status === 'running');
 
   const confirmRemove = async (app: WebAppInfo) => {
     setAppMenu(null);
@@ -233,8 +272,13 @@ export default function AppsTab() {
       list.push({ label: t('webapps.artisanClear'), cmd: `${cd}php artisan optimize:clear 2>&1`, confirm: true });
       list.push({ label: t('webapps.artisanMigrate'), cmd: `${cd}php artisan migrate:status 2>&1` });
     }
+    const spec = deployConfigs[app.name]?.spec;
+    const ownRestart = !!spec?.startCmd && !isContainer(spec.engine);
+    if (ownRestart) {
+      list.push({ label: t('appSettings.restart'), cmd: '', confirm: true, action: () => restartApp(app.name) });
+    }
     if (app.type.includes('Node') || app.type.includes('Next') || app.type.includes('Vite') || app.type.includes('Nuxt')) {
-      list.push({ label: t('webapps.pm2Restart'), cmd: `${cd}${withEnv(`pm2 restart ${sq(app.name)} --update-env 2>&1`)}`, confirm: true });
+      if (!ownRestart) list.push({ label: t('webapps.pm2Restart'), cmd: `${cd}${withEnv(`pm2 restart ${sq(app.name)} --update-env 2>&1`)}`, confirm: true });
       list.push({ label: t('webapps.npmBuildAndRestart'), cmd: `${cd}${withEnv(`npm run build 2>&1 && pm2 restart ${sq(app.name)} --update-env 2>&1`)}`, confirm: true });
       list.push({ label: t('webapps.npmBuild'), cmd: `${cd}${withEnv('npm run build 2>&1 | tail -n 40')}`, confirm: true });
     }
@@ -311,17 +355,16 @@ export default function AppsTab() {
     return ports.some((p) => livePorts.has(p)) ? 'live' : 'down';
   };
 
+  const loadDeployConfigs = () =>
+    fetchDeployConfigs(server.id)
+      .then((r) => setDeployConfigs(Object.fromEntries((r || []).map((c) => [c.appName, c]))))
+      .catch(() => {});
+
   const loadWebAppsData = async (manual?: unknown) => {
     fetchListeningPorts(server.id)
       .then((r) => setLivePorts(new Set(r.ports.map((p) => p.port))))
       .catch(() => setLivePorts(null));
-    fetchDeployConfigs(server.id)
-      .then((r) => {
-        const map: Record<string, SavedDeployConfig> = {};
-        for (const c of r || []) map[c.appName] = c;
-        setDeployConfigs(map);
-      })
-      .catch(() => {});
+    loadDeployConfigs();
     try {
       const localMocks = getLocalMocks();
       await swr(
@@ -360,6 +403,10 @@ export default function AppsTab() {
   // Layout effect: cached data is applied before the first paint, so there's no empty-state flash.
   useLayoutEffect(() => { loadWebAppsData(); }, [server.id]);
 
+  // Every deploy that starts or ends, also a push or one that fails, changes what is live.
+  const runningApps = tasks.filter((tk) => tk.serverId === server.id && tk.metadata?.app && tk.status === 'running').length;
+  useEffect(() => { loadDeployConfigs(); }, [runningApps]);
+
   if (showNewAppModal) {
     return (
       <NewAppModal
@@ -371,6 +418,56 @@ export default function AppsTab() {
           window.location.hash = '#/settings/integrations';
         }}
       />
+    );
+  }
+
+  const sudoModal = (
+    <SudoPasswordModal
+      isOpen={!!sudoFor}
+      onClose={() => setSudoFor(null)}
+      onConfirm={async (pw, remember) => {
+        const { run } = sudoFor!;
+        setSudoFor(null);
+        if (remember) await updateServer(server.id, { sudoPassword: pw }).catch(() => {});
+        run(pw);
+      }}
+      serverName={server.name}
+      username={server.username}
+      hasExistingPassword={server.hasSudoPassword}
+      reason={sudoFor?.reason}
+    />
+  );
+  const envModal = envFor && (
+    <AppEnvModal
+      serverId={server.id}
+      appName={envFor}
+      onClose={() => setEnvFor(null)}
+      onSaved={() => loadWebAppsData(true)}
+      onRestart={() => restartApp(envFor)}
+      onRedeploy={() => redeployApp(envFor)}
+    />
+  );
+
+  const settings = settingsFor ? deployConfigs[settingsFor] : undefined;
+  if (settings) {
+    const own = webApps.find((a) => a.name === settings.appName)?.ports?.split(',').map((p) => p.trim()) ?? [];
+    return (
+      <>
+        <AppSettings
+          key={settings.id}
+          serverId={server.id}
+          config={settings}
+          usedPorts={new Set([...(livePorts ?? [])].filter((p) => !own.includes(p)))}
+          busy={appBusy(settings.appName)}
+          onBack={() => setSettingsFor(null)}
+          onSaved={(cfg) => setDeployConfigs((prev) => ({ ...prev, [cfg.appName]: cfg }))}
+          onRedeploy={() => redeployApp(settings.appName)}
+          onRestart={() => restartApp(settings.appName)}
+          onEditEnv={() => setEnvFor(settings.appName)}
+        />
+        {envModal}
+        {sudoModal}
+      </>
     );
   }
 
@@ -603,7 +700,8 @@ export default function AppsTab() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => ctx.openFiles(app.path, `${app.path}/.env`)}
+                            // The file editor would not save the variables with the app, so the next deploy would undo them.
+                            onClick={() => (deployConfigs[app.name] ? setEnvFor(app.name) : ctx.openFiles(app.path, `${app.path}/.env`))}
                             className="h-6 px-2 text-[10px] gap-1 font-mono"
                             title={t('webapps.editEnv')}
                           >
@@ -628,22 +726,12 @@ export default function AppsTab() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => {
-                              runStreamTask({
-                                id: `redeploy-${server.id}-${app.name}-${Date.now()}`,
-                                serverId: server.id,
-                                serverName: server.name,
-                                title: `Redeploy ${app.name}`,
-                                category: 'git',
-                                url: `/api/servers/${server.id}/webapps/${encodeURIComponent(app.name)}/redeploy?stream=1`,
-                                isJob: true,
-                                body: {},
-                                onDone: () => loadWebAppsData(true)
-                              });
-                            }}
-                            disabled={!!ctx.quickActionRunning}
+                            onClick={() => redeployApp(app.name)}
+                            disabled={!!ctx.quickActionRunning || appBusy(app.name)}
                             title={
-                              deployConfigs[app.name].autoDeploy
+                              deployConfigs[app.name].pending?.length
+                                ? t('appSettings.pending')
+                                : deployConfigs[app.name].autoDeploy
                                 ? 'Redeploy (Auto-deploy webhook active)'
                                 : '1-Click Redeploy'
                             }
@@ -651,7 +739,9 @@ export default function AppsTab() {
                           >
                             <RotateCcw className="w-3 h-3" />
                             {t('deploy.redeploy')}
-                            {deployConfigs[app.name].autoDeploy && (
+                            {deployConfigs[app.name].pending?.length ? (
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                            ) : deployConfigs[app.name].autoDeploy && (
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                             )}
                           </Button>
@@ -681,6 +771,15 @@ export default function AppsTab() {
                                 className="fixed w-52 z-30 bg-[var(--card)] border border-[var(--border)] rounded-lg shadow-2xl py-1 text-left"
                                 style={{ top: menuPos.top, right: menuPos.right, transform: menuPos.up ? 'translateY(-100%)' : undefined }}
                               >
+                                {deployConfigs[app.name] && (
+                                  <button
+                                    onClick={() => { setAppMenu(null); setSettingsFor(app.name); }}
+                                    className="w-full px-3 py-1.5 text-[11px] text-left hover:bg-[var(--muted)] flex items-center gap-2"
+                                  >
+                                    <Settings2 className="w-3 h-3 text-[var(--muted-foreground)]" />
+                                    {t('appSettings.title')}
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => { setAppMenu(null); setHistoryFor(app.name); }}
                                   className="w-full px-3 py-1.5 text-[11px] text-left hover:bg-[var(--muted)] flex items-center gap-2"
@@ -747,20 +846,7 @@ export default function AppsTab() {
             </table>
           </div>
         )}
-      <SudoPasswordModal
-        isOpen={!!sudoFor}
-        onClose={() => setSudoFor(null)}
-        onConfirm={async (pw, remember) => {
-          const app = sudoFor!;
-          setSudoFor(null);
-          if (remember) await updateServer(server.id, { sudoPassword: pw }).catch(() => {});
-          removeApp(app, pw);
-        }}
-        serverName={server.name}
-        username={server.username}
-        hasExistingPassword={server.hasSudoPassword}
-        reason={t('webapps.removeSudo')}
-      />
+      {sudoModal}
 
       {historyFor && (
         <DeployHistoryModal
@@ -803,13 +889,7 @@ export default function AppsTab() {
         />
       )}
 
-      {envFor && (
-        <AppEnvModal
-          serverId={server.id}
-          appName={envFor}
-          onClose={() => setEnvFor(null)}
-        />
-      )}
+      {envModal}
 
       {/* Point App to Domain or Cloudflare Tunnel Modal */}
       {pointModalApp && (

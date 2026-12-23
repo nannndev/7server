@@ -42,6 +42,7 @@ export interface SavedDeployConfig {
     installCmd: string;
     buildCmd: string;
     startCmd: string;
+    outputDir?: string;
     port: number;
     domain: string;
     exposure?: 'public' | 'tunnel' | 'none';
@@ -60,6 +61,10 @@ export interface SavedDeployConfig {
   lastCommit?: string;
   lastStatus?: 'success' | 'failed';
   updatedAt: string;
+  /** Settings that are saved but not live yet. */
+  pending?: string[];
+  /** What makes the pending env variables live. */
+  envNeeds?: 'restart' | 'redeploy' | null;
 }
 
 export interface DeployHistoryRecord {
