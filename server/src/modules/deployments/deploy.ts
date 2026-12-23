@@ -4,7 +4,7 @@ import { DeploySpec } from './types.js';
 import { buildInstallBlock, buildCompileBlock } from './buildBlocks.js';
 import { dockerRun } from './docker.js';
 import { pm2Run } from './pm2.js';
-import { nginxSite } from './nginx.js';
+import { nginxSite, wantsSsl } from './nginx.js';
 import { rollbackFunctions } from './rollback.js';
 import { healthCheck } from './health.js';
 import { formatDotenvValue, readEnvFunctions } from './dotenv.js';
@@ -249,16 +249,10 @@ run_step ${sq(`cd ${sq(workDir)} && ${s.postDeployCmd}`)}
 ` : ''}
 step health
 mark_swapped
-${nginxSite(s, site, workDir)}
+${nginxSite(s, workDir)}
 ${healthCheck(s, site)}
 ${s.domain ? '' : `echo "No domain set: the app is served directly on port ${s.port} (not through Nginx). Add a domain to get Nginx + SSL."`}
-${s.autoSsl && s.domain && s.exposure !== 'none' ? `if command -v certbot >/dev/null 2>&1; then
-  echo "Issuing Let's Encrypt SSL certificate for ${s.domain}..."
-  certbot --nginx -d ${sq(s.domain)} --non-interactive --agree-tos --register-unsafely-without-email --redirect || echo "Warning: Auto-SSL failed (ensure DNS A/AAAA record points to this server)"
-else
-  echo "Warning: certbot is not installed; skipping Auto-SSL (install certbot from Software)"
-fi
-` : ''}DEPLOY_SUCCESS=1
+${wantsSsl(s) ? 'site_ssl\n' : ''}DEPLOY_SUCCESS=1
 drop_previous
 rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
 echo "Deployment finished"

@@ -84,6 +84,10 @@ if [ -n "$CHANGED" ] && command -v nginx >/dev/null 2>&1; then
   nginx -t && { systemctl reload nginx 2>/dev/null || nginx -s reload; } && echo "nginx reloaded"
 fi
 
+EXTRA=/etc/nginx/7server/${appName}
+if grep -qsE '^[[:space:]]*[^#[:space:]]' "$EXTRA/extra.conf"; then cp "$EXTRA/extra.conf" "$BACKUP/nginx-extra.conf"; fi
+rm -rf -- "$EXTRA"
+
 if command -v certbot >/dev/null 2>&1; then
   for d in $DOMAINS; do
     certbot delete --cert-name "$d" --non-interactive >/dev/null 2>&1 && echo "deleted certificate $d"

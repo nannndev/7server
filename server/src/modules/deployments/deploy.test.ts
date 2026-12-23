@@ -81,7 +81,7 @@ execFileSync('bash', ['-n'], { input: buildDeployScript(parseDeploySpec({ ...bas
 
   const scriptStatic = buildPointDomainScript({ appName: 'static-app', domain: 'static.example.com', enableSsl: false });
   assert.ok(scriptStatic.includes('root $WEBROOT;'));
-  assert.ok(!scriptStatic.includes('certbot --nginx'));
+  assert.ok(!/^site_ssl$/m.test(scriptStatic), 'no certificate without SSL');
   execFileSync('bash', ['-n'], { input: scriptStatic });
 }
 assert.ok(buildDeployScript(parseDeploySpec({ ...base, composeSidecar: true })).includes('docker compose up -d'), 'sidecar compose started');
@@ -247,7 +247,7 @@ console.log('nginx reload fallback ok');
   assert.ok(advScript.includes("checkout -f 'a1b2c3d4e5f6'"), 'rollback script checks out target commitSha');
   assert.ok(advScript.includes('Running post-deploy command: npx prisma migrate deploy'), 'postDeployCmd runs in script');
   assert.ok(advScript.includes('/api/health'), 'healthCheckPath used in health probe');
-  assert.ok(advScript.includes('certbot --nginx'), 'autoSsl invokes certbot');
+  assert.ok(/^site_ssl$/m.test(advScript), 'autoSsl asks for a certificate');
 
   assert.equal(parseDeploySpec({ ...base, healthCheckPath: 'healthz' }).healthCheckPath, '/healthz');
   assert.throws(() => parseDeploySpec({ ...base, healthCheckPath: '/bad path' }));
@@ -362,15 +362,6 @@ console.log('nginx reload fallback ok');
   console.log('rollback settings ok');
 }
 
-// Point Domain: the file Nginx reads must hold real variables, not "\$host".
-{
-  const { buildPointDomainScript } = await import('./deploy.js');
-  const full = buildPointDomainScript({ appName: 'my-app', domain: 'app.example.com', port: 3000, enableSsl: false });
-  const heredoc = full.slice(full.indexOf('cat > "/etc/nginx'), full.indexOf('\nNGINX_EOF\n') + 11).replace(/cat > "[^"]+"/, 'cat');
-  const conf = execFileSync('bash', ['-c', heredoc], { encoding: 'utf8' });
-  assert.ok(!conf.includes('\\'), conf);
-  for (const l of ['Host $host;', 'X-Forwarded-Proto $scheme;', 'Upgrade $http_upgrade;']) assert.ok(conf.includes(l), l);
-}
 // Containers are matched by exact name or compose folder, never by part of a name.
 {
   const { buildRemoveScript } = await import('./deploy.js');

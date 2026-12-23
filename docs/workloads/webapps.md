@@ -171,8 +171,11 @@ When a domain is set, or the app is static/PHP without a start command:
 - The site is written to `/etc/nginx/sites-available/7server-<app>` and symlinked into `sites-enabled`.
 - Apps with a process (PM2/Docker) are proxied with `proxy_pass http://127.0.0.1:<port>`, including WebSocket upgrade headers (`Upgrade`, `Connection "upgrade"`) and `Host` / `X-Real-IP` / `X-Forwarded-*` headers.
 - Static and PHP apps are served from the first build folder found (`dist`, `build`, `out`, `.output/public`, `public`), with PHP-FPM when the root contains `index.php`.
-- The config is checked with `nginx -t` before Nginx is reloaded.
-- With a public domain, Certbot runs `certbot --nginx -d <domain> --redirect`, which issues the certificate and redirects HTTP to HTTPS. If the request fails (usually DNS not pointing at the server yet), the deploy logs a warning and the site stays on HTTP.
+- The config is only rewritten when the app's domain, port or folder changed. Otherwise a redeploy leaves the file alone, including your own edits and the HTTPS block from Certbot. After a rewrite, the old file is in `/etc/nginx/7server/<app>/previous.bak`.
+- Settings that must survive every rewrite, such as `client_max_body_size` or timeouts, go in `/etc/nginx/7server/<app>/extra.conf`. It is included in the app's server block and 7Server never changes it.
+- The config is checked with `nginx -t` before Nginx is reloaded. If Nginx rejects a new config, the previous one is put back and the deploy fails.
+- With **Auto-issue Let's Encrypt SSL** on and a public domain, Certbot requests a certificate after the health check, and only when the site has no valid one. If the request fails (usually DNS not pointing at the server yet), the deploy logs a warning and the site stays on HTTP. With the option off, Certbot does not run. A site that already has a valid certificate keeps HTTPS either way.
+- A domain set with **Point Domain** is saved in the app's deploy settings, so the next redeploy keeps it.
 
 The **SSL & Certificates** tab lists certificates and flags the ones that expire within 30 days.
 

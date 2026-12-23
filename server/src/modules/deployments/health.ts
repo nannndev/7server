@@ -128,10 +128,10 @@ NGINX_BRIDGE_EOF
       ACTUAL_PORT=$(ss -ltnpH 2>/dev/null | grep -E "pid=($APP_PID|$(pgrep -P "$APP_PID" 2>/dev/null | tr '\\n' '|' | sed 's/|$//'))," | awk '{print $4}' | sed 's/.*://' | grep -E '^[0-9]+$' | head -n 1 || true)
       if [ -n "$ACTUAL_PORT" ] && [ "$ACTUAL_PORT" != "${s.port}" ] && command -v nginx >/dev/null 2>&1; then
         echo "App hardcoded internal port $ACTUAL_PORT instead of ${s.port}; bridging ${s.domain ? `80 (${s.domain})` : s.port} -> 127.0.0.1:$ACTUAL_PORT via Nginx..."
-        cat > /etc/nginx/sites-available/${site} <<NGINX_REMAP_EOF
+${s.domain ? '        site_remap "$ACTUAL_PORT"\n' : `        cat > /etc/nginx/sites-available/${site} <<NGINX_REMAP_EOF
 server {
-  listen ${s.domain ? '80' : s.port};
-  server_name ${s.domain || '_'};
+  listen ${s.port};
+  server_name _;
   location / {
     proxy_pass http://127.0.0.1:$ACTUAL_PORT;
     proxy_http_version 1.1;
@@ -146,7 +146,7 @@ server {
 NGINX_REMAP_EOF
         ln -sf /etc/nginx/sites-available/${site} /etc/nginx/sites-enabled/${site}
         nginx -t 2>/dev/null && { systemctl reload nginx 2>/dev/null || nginx -s reload; } || true
-      fi
+`}      fi
     fi
   fi
   ${isDocker ? `if [ "$i" -ge 5 ] && docker_crashed; then
