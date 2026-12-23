@@ -10,7 +10,7 @@ export interface GitHubHook {
 
 interface ApiHook { id: number; events?: string[]; config?: { url?: string; insecure_ssl?: string | number } }
 
-async function call(token: string, method: string, path: string, body?: unknown) {
+export async function repoCall(token: string, method: string, path: string, body?: unknown) {
   let res: Response;
   try {
     res = await fetch(`${GITHUB_API_BASE}/repos/${path}`, {
@@ -41,7 +41,7 @@ function failure(res: Response, data: any, repo: string) {
 async function listHooks(token: string, repo: string): Promise<ApiHook[]> {
   const all: ApiHook[] = [];
   for (let page = 1; page <= 10; page++) {
-    const { res, data } = await call(token, 'GET', `${repo}/hooks?per_page=100&page=${page}`);
+    const { res, data } = await repoCall(token, 'GET', `${repo}/hooks?per_page=100&page=${page}`);
     if (!res.ok || !Array.isArray(data)) throw failure(res, data, repo);
     all.push(...data);
     if (data.length < 100) break;
@@ -54,7 +54,7 @@ export async function ensurePushHook(token: string, repo: string, url: string, s
   const hooks = await listHooks(token, repo);
   const mine = known?.repo === repo ? hooks.find((h) => h.id === known.id) : undefined;
   const found = hooks.find((h) => h.config?.url === url) ?? mine;
-  const { res, data } = await call(token, found ? 'PATCH' : 'POST', found ? `${repo}/hooks/${found.id}` : `${repo}/hooks`, {
+  const { res, data } = await repoCall(token, found ? 'PATCH' : 'POST', found ? `${repo}/hooks/${found.id}` : `${repo}/hooks`, {
     ...(found ? {} : { name: 'web' }),
     active: true,
     events: [...new Set([...(found?.events ?? []), 'push'])],
@@ -66,12 +66,12 @@ export async function ensurePushHook(token: string, repo: string, url: string, s
 }
 
 export async function updateHookSecret(token: string, hook: GitHubHook, secret: string): Promise<void> {
-  const { res, data } = await call(token, 'PATCH', `${hook.repo}/hooks/${hook.id}/config`, { secret });
+  const { res, data } = await repoCall(token, 'PATCH', `${hook.repo}/hooks/${hook.id}/config`, { secret });
   if (!res.ok) throw failure(res, data, hook.repo);
 }
 
 export async function removeHook(token: string, hook: GitHubHook): Promise<void> {
-  const { res, data } = await call(token, 'DELETE', `${hook.repo}/hooks/${hook.id}`);
+  const { res, data } = await repoCall(token, 'DELETE', `${hook.repo}/hooks/${hook.id}`);
   if (res.ok) return;
   // Already gone, or not visible to this token? Listing fails in the second case.
   if (res.status === 404 && !(await listHooks(token, hook.repo)).some((h) => h.id === hook.id)) return;

@@ -1,5 +1,5 @@
 import { API_BASE, apiFetch, jsonPost, unwrap } from '@/shared/api/client';
-import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployHistoryRecord, DeployJobInfo, AppWebhook } from '@/features/deployments/types';
+import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployHistoryRecord, DeployJobInfo, AppWebhook, DeployNotify } from '@/features/deployments/types';
 
 export async function fetchWebApps(id: string): Promise<WebAppInfo[]> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/webapps`);
@@ -35,7 +35,7 @@ export async function fetchAppWebhook(serverId: string, appName: string): Promis
 export async function updateDeployConfig(
   serverId: string,
   appName: string,
-  patch: { autoDeploy?: boolean; regenerateWebhook?: boolean; specPatch?: Record<string, any> }
+  patch: { autoDeploy?: boolean; regenerateWebhook?: boolean; notify?: DeployNotify; commitStatus?: boolean; specPatch?: Record<string, any> }
 ): Promise<SavedDeployConfig & { warning?: string }> {
   const res = await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/config`, {
     method: 'PATCH',

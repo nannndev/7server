@@ -4,12 +4,13 @@ import type { ServerCredentials } from '../servers/types.js';
 import { getServerById } from '../servers/store.js';
 import { executeSoftwareScript } from '../software/service.js';
 import { getActiveIntegration, getDecryptedAccessToken } from '../git/store.js';
-import { buildDeployScript } from './deploy.js';
+import { buildDeployScript, gitAuth } from './deploy.js';
 import type { DeploySpec } from './types.js';
 import { DeploySkipped, waitForDeployTurn } from './queue.js';
 import { streamJob } from '../../infra/jobs.js';
 import { recordDelivery, recordRejected } from './deliveries.js';
 import { skipReason } from './pushFilter.js';
+import { lastStage, notifyDeploy, reportCommit } from './report.js';
 import { startDeployJob, type DeployJob } from './jobs.js';
 import {
   createDeployRecord,
@@ -91,12 +92,27 @@ async function queueDeploy(server: ServerCredentials, spec: DeploySpec, opts: Tr
 async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts: TrackedDeployOpts, rec: DeployHistoryRecord, job: DeployJob) {
   let accLog = '';
   let spec = queuedSpec;
+  let token: string | undefined;
+  let pending: Promise<unknown> = Promise.resolve();
+  /** Alert and commit status of a finished deploy. */
+  const report = async (ok: boolean, log: string, commit: string | undefined, needsPassword = false) => {
+    // Someone is there to cancel, or to enter the password the deploy asks for: no news for the channels.
+    const attended = job.signal.aborted || (needsPassword && opts.trigger !== 'webhook');
+    const done = { ...rec, commit };
+    if (!attended) notifyDeploy(server.name, done, { ok, log, secrets: [...spec.env.map((e) => e.value), opts.sudoPassword, token, token && gitAuth(token)] });
+    await pending; // or it could arrive last and stay
+    const stage = lastStage(log);
+    const [state, text] = ok ? (['success', 'Deployed'] as const) : job.signal.aborted ? (['error', 'Cancelled'] as const) : (['failure', stage ? `Failed: ${stage}` : 'Failed'] as const);
+    const warning = await reportCommit(done, spec.repo, state, text);
+    if (warning) job.append(`\n${warning}\n`);
+  };
   try {
     if (opts.currentSpec) spec = opts.currentSpec();
     if (opts.persistSpec !== false && opts.persistSpec !== 'on-success') saveDeployConfig(server.id, spec);
 
     const integration = getActiveIntegration('github');
-    const token = integration ? getDecryptedAccessToken(integration) : undefined;
+    token = integration ? getDecryptedAccessToken(integration) : undefined;
+    pending = reportCommit({ ...rec, commit: spec.commitSha }, spec.repo, 'pending', 'Deploying');
     const pre = opts.preScript ? `${opts.preScript}\n` : '';
     const script = pre + buildDeployScript(spec, token);
 
@@ -126,6 +142,7 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
     if (result.ok && opts.afterSuccess) {
       job.append(`\n${await opts.afterSuccess().catch((err: any) => `Warning: ${err?.message || err}`)}\n`);
     }
+    await report(result.ok, fullLog, commit, result.sudoRequired);
     return result;
   } catch (err: any) {
     if (err instanceof DeploySkipped) {
@@ -138,6 +155,7 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
       lastDeployAt: new Date().toISOString(),
       lastStatus: 'failed'
     });
+    await report(false, errLog, extractCommitFromOutput(accLog) || spec.commitSha);
     throw err;
   }
 }

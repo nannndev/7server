@@ -51,7 +51,11 @@ const { createUser, createSession } = await import('../users/store.js');
 const { createServer: addServer } = await import('../servers/store.js');
 const { readAudit } = await import('../../infra/audit.js');
 const { getDeployConfig, saveDeployConfig } = await import('./store.js');
-const { parseDeploySpec } = await import('./deploy.js');
+const { gitAuth, parseDeploySpec } = await import('./deploy.js');
+const { getDeployJob, listDeployJobs } = await import('./jobs.js');
+const { handleDeployWebhook } = await import('./runner.js');
+const { saveIntegration } = await import('../git/store.js');
+const { updateSettings } = await import('../monitoring/monitor.js');
 const srv = addServer({ name: 'one', host: '127.0.0.1', port: (sshd.address() as AddressInfo).port, username: 'x', password: 'x' } as any);
 
 const http = createServer(createApp());
@@ -134,7 +138,7 @@ fs.renameSync(at('www/shop/gone'), at('www/shop/api'));
 // --- Redeploy ---
 const streams: any[] = [];
 deploying = (stream) => { streams.push(stream); };
-const finish = (code: number) => { const s = streams.shift(); s.write(`__7SERVER_EXIT_CODE:${code}\n`); s.exit(0); s.end(); };
+const finish = (code: number, log = '') => { const s = streams.shift(); s.write(`${log}__7SERVER_EXIT_CODE:${code}\n`); s.exit(0); s.end(); };
 const until = async (n: number) => { for (let i = 0; i < 200 && streams.length < n; i++) await wait(25); assert.equal(streams.length, n); };
 const first = call('POST', '/shop/redeploy', {});
 await until(1);
@@ -158,6 +162,56 @@ await until(1);
 finish(1);
 assert.equal((await third).data.ok, false);
 assert.deepEqual((await config()).pending, ['startCmd']);
+
+// --- Alerts and commit status ---
+const alerts: string[] = [];
+const statuses: string[] = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: any, init: any) => {
+  const url = String(input);
+  if (url.startsWith('https://discord.com/')) { alerts.push(JSON.parse(init.body).embeds[0].description); return new Response(null, { status: 204 }); }
+  if (!url.startsWith('https://api.github.com/')) return realFetch(input, init);
+  const { state, description } = JSON.parse(init.body);
+  if (state === 'pending') await wait(150); // slower than the deploy
+  statuses.push(`${url.split('/').at(-1)!.slice(0, 3)} ${state}: ${description}`);
+  return new Response('{}', { status: 201 });
+}) as typeof fetch;
+updateSettings({ enabled: false, discordWebhook: 'https://discord.com/api/webhooks/1/abc' });
+saveIntegration({ provider: 'github', account_id: '1', username: 'me', display_name: 'me', avatar_url: '', scopes: [], access_token: 'gh-token' });
+assert.equal((await call('PATCH', '/shop/config', { notify: 'sometimes' })).status, 400);
+assert.equal((await call('PATCH', '/shop/config', { notify: 'off' }, viewer)).status, 403);
+r = await call('PATCH', '/shop/config', { commitStatus: true, notify: 'failures' });
+assert.deepEqual([r.data.commitStatus, r.data.notify], [true, 'failures']);
+assert.equal(await audit('/shop/config'), 'notify: failures; commitStatus: on');
+r = await call('GET', '/shop/webhook');
+assert.deepEqual([r.data.commitStatus, r.data.notify, r.data.hasAlertChannel], [true, 'failures', true]);
+
+const failing = call('POST', '/shop/redeploy', {});
+await until(1);
+finish(1, `@@STAGE clone\nCommit: ${'c'.repeat(40)}\n@@STAGE build\nlogin with s3cret and ${gitAuth('gh-token')} failed\n`);
+assert.equal((await failing).data.ok, false);
+assert.equal(alerts.length, 1);
+assert.ok(/Stage: Build/.test(alerts[0]) && /login with .* failed/.test(alerts[0]) && /by operator/.test(alerts[0]), alerts[0]);
+assert.ok(!alerts[0].includes('s3cret') && !alerts[0].includes(gitAuth('gh-token')), alerts[0]);
+assert.deepEqual(statuses.splice(0), ['ccc failure: Failed: Build']);
+
+const cancelled = call('POST', '/shop/redeploy', {});
+await until(1);
+listDeployJobs(() => true).filter((j) => !j.finished).forEach((j) => getDeployJob(srv.id, j.id)!.cancel('operator'));
+await cancelled;
+streams.length = 0;
+assert.equal(alerts.length, 1, 'whoever cancels knows it already');
+
+await call('PATCH', '/shop/config', { autoDeploy: true });
+const cfg = getDeployConfig(srv.id, 'shop')!;
+const push = { ref: `refs/heads/${cfg.spec.branch}`, after: 'd'.repeat(40), commits: [] };
+assert.equal(handleDeployWebhook(srv.id, 'shop', Buffer.from(JSON.stringify(push)), push, undefined, cfg.webhookSecret).status, 202);
+await until(1);
+finish(0, `Commit: ${'d'.repeat(40)}\n`);
+for (let i = 0; i < 100 && statuses.length < 2; i++) await wait(25);
+assert.deepEqual(statuses, ['ddd pending: Deploying', 'ddd success: Deployed'], 'the result comes last');
+assert.equal(alerts.length, 2);
+assert.match(alerts[1], /works again/);
 
 // Without a process there is nothing to restart, and PHP reads its .env on every request.
 const php = parseDeploySpec({ ...spec, appName: 'blog', engine: 'native_php', rootDir: '/', startCmd: '', buildCmd: '' });

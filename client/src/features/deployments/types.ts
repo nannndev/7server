@@ -91,7 +91,13 @@ export interface AppWebhook {
   /** The webhook 7Server set up on GitHub; null when there is none or it was added by hand. */
   hook: { repo: string; url: string } | null;
   deliveries: WebhookDelivery[];
+  notify: DeployNotify;
+  hasAlertChannel: boolean;
+  /** Show the result on the commit on GitHub. */
+  commitStatus: boolean;
 }
+
+export type DeployNotify = 'failures' | 'all' | 'off';
 
 export interface DeployHistoryRecord {
   id: string;

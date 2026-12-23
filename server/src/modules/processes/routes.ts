@@ -19,7 +19,10 @@ import {
   runtimeDefaults,
   workDirOf
 } from '../deployments/deploy.js';
+import { hasAlertChannel } from '../monitoring/monitor.js';
 import {
+  DEPLOY_NOTIFY,
+  commitStatusOn,
   deleteDeployConfig,
   getDeployConfig,
   listDeployConfigs,
@@ -198,7 +201,10 @@ processesRoutes.get('/servers/:id/webapps/:appName/webhook', need('service.contr
     watchPaths: cfg.spec.watchPaths ?? [],
     githubConnected: githubConnected(),
     hook: cfg.githubHook ? { repo: cfg.githubHook.repo, url: cfg.githubHook.url } : null,
-    deliveries: listDeliveries(t.id, cfg.appName)
+    deliveries: listDeliveries(t.id, cfg.appName),
+    notify: cfg.notify ?? 'failures',
+    hasAlertChannel: hasAlertChannel(),
+    commitStatus: commitStatusOn(cfg)
   };
 }));
 
@@ -213,25 +219,28 @@ processesRoutes.patch('/servers/:id/webapps/:appName/config', need('service.cont
   const appName = String(req.params.appName || '');
   const existing = getDeployConfig(t.id, appName);
   if (!existing) throw notFound('Deploy configuration not found for this app');
-  const { autoDeploy, regenerateWebhook, specPatch } = req.body || {};
+  const { autoDeploy, regenerateWebhook, specPatch, notify, commitStatus } = req.body || {};
+  if (notify !== undefined && !DEPLOY_NOTIFY.includes(notify)) throw badRequest(`notify must be one of ${DEPLOY_NOTIFY.join(', ')}`);
+  const patch = {
+    ...(typeof autoDeploy === 'boolean' ? { autoDeploy } : {}),
+    ...(typeof commitStatus === 'boolean' ? { commitStatus } : {}),
+    notify,
+    regenerateWebhook: regenerateWebhook === true
+  };
   if (specPatch && typeof specPatch === 'object') {
     const merged = movePort(existing.spec, parseDeploySpec({ ...existing.spec, ...specPatch, appName }));
     if (merged.engine === 'native_python' && !merged.startCmd) throw badRequest('A Python app needs a start command');
-    saveDeployConfig(t.id, merged, {
-      ...(typeof autoDeploy === 'boolean' ? { autoDeploy } : {}),
-      regenerateWebhook: regenerateWebhook === true
-    });
+    saveDeployConfig(t.id, merged, patch);
   } else {
-    updateDeployMeta(t.id, appName, {
-      ...(typeof autoDeploy === 'boolean' ? { autoDeploy } : {}),
-      regenerateWebhook: regenerateWebhook === true
-    });
+    updateDeployMeta(t.id, appName, patch);
   }
   const updated = getDeployConfig(t.id, appName)!;
   const warning = await syncHook(existing, updated);
   auditDetail(res, [
     describeChanges(existing.spec, updated.spec),
     existing.autoDeploy !== updated.autoDeploy ? `autoDeploy: ${updated.autoDeploy ? 'on' : 'off'}` : '',
+    existing.notify !== updated.notify ? `notify: ${updated.notify}` : '',
+    existing.commitStatus !== updated.commitStatus ? `commitStatus: ${updated.commitStatus ? 'on' : 'off'}` : '',
     regenerateWebhook === true ? 'new webhook secret' : '',
     warning ?? ''
   ].filter(Boolean).join('; ') || 'nothing changed');
