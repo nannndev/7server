@@ -76,9 +76,11 @@ export function DeployHistoryModal({
                         ? 'bg-emerald-500/15 text-emerald-500'
                         : rec.status === 'failed'
                         ? 'bg-red-500/15 text-red-500'
+                        : rec.status === 'queued' || rec.status === 'skipped'
+                        ? 'bg-[var(--muted)] text-[var(--muted-foreground)]'
                         : 'bg-sky-500/15 text-sky-400'
                     }`}>
-                      {rec.status}
+                      {t(`deploy.status.${rec.status}`)}
                     </span>
                     <span className="font-mono text-[11px] text-[var(--foreground)]">{rec.branch}</span>
                     {rec.commit && (

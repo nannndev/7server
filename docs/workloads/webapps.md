@@ -129,6 +129,7 @@ Details that keep small servers and odd repos working:
 - **Docker port mapping**: for compose stacks, the app's published port is set to the port you chose, and other host ports that are already taken (for example a second Postgres on 5432) are moved to a free port on `127.0.0.1`.
 - **Honest health check**: 7Server polls `http://127.0.0.1:<port>/` for about 30 seconds. Without a domain it also checks that a process on this server really listens on the port. If nothing answers, the log lists the listening ports and the app's recent logs, and the deploy is marked **failed**, not live.
 - **Wrong port in the app**: if a PM2 app listens on a different port than configured, 7Server bridges the configured port to it with Nginx.
+- **One deploy per app**: a deploy started while another one of the same app is running waits for it. Of several waiting pushes only the newest runs; the others are marked **skipped** in the history. At most 2 deploys run at the same time on one server.
 - A deploy can run for up to 30 minutes.
 
 ### When it finishes

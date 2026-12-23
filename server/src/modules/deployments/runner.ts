@@ -6,12 +6,14 @@ import { executeSoftwareScript } from '../software/service.js';
 import { getActiveIntegration, getDecryptedAccessToken } from '../git/store.js';
 import { buildDeployScript } from './deploy.js';
 import type { DeploySpec } from './types.js';
+import { DeploySkipped, waitForDeployTurn } from './queue.js';
 import {
   createDeployRecord,
   extractCommitFromOutput,
   finishDeployRecord,
   getDeployConfig,
   saveDeployConfig,
+  startDeployRecord,
   updateDeployMeta,
   type DeployHistoryRecord
 } from './store.js';
@@ -24,22 +26,16 @@ export interface TrackedDeployOpts {
   onChunk?: (chunk: string, isStderr: boolean) => void;
   persistSpec?: boolean;
   signal?: AbortSignal;
+  /** Reads the spec again when the deploy's turn comes, so settings changed while it waited are used. */
+  currentSpec?: () => DeploySpec;
 }
 
+/** Waits for its turn (one deploy per app at a time), then runs the deploy. The history shows both states. */
 export async function executeTrackedDeploy(
   server: ServerCredentials,
   spec: DeploySpec,
   opts: TrackedDeployOpts
 ) {
-  if (opts.persistSpec !== false) {
-    saveDeployConfig(server.id, spec);
-  }
-
-  const integration = getActiveIntegration('github');
-  const token = integration ? getDecryptedAccessToken(integration) : undefined;
-  const pre = opts.preScript ? `${opts.preScript}\n` : '';
-  const script = pre + buildDeployScript(spec, token);
-
   const rec = createDeployRecord({
     serverId: server.id,
     appName: spec.appName,
@@ -48,9 +44,46 @@ export async function executeTrackedDeploy(
     trigger: opts.trigger,
     triggeredBy: opts.triggeredBy
   });
-
-  let accLog = '';
+  // A silent stream is closed by proxies, which would cancel the waiting deploy.
+  let heartbeat: NodeJS.Timeout | undefined;
+  let release: () => void;
   try {
+    release = await waitForDeployTurn({
+      serverId: server.id,
+      appName: spec.appName,
+      replaceable: opts.trigger === 'webhook',
+      signal: opts.signal,
+      onWait: (reason) => {
+        opts.onChunk?.(`${reason}\n`, false);
+        heartbeat = setInterval(() => opts.onChunk?.('  ... still waiting\n', false), 20_000);
+      }
+    });
+  } catch (err: any) {
+    finishDeployRecord(rec.id, { status: err instanceof DeploySkipped ? 'skipped' : 'failed', log: err.message });
+    throw err;
+  } finally {
+    clearInterval(heartbeat);
+  }
+  try {
+    startDeployRecord(rec.id);
+    return await runDeploy(server, spec, opts, rec);
+  } finally {
+    release();
+  }
+}
+
+async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts: TrackedDeployOpts, rec: DeployHistoryRecord) {
+  let accLog = '';
+  let spec = queuedSpec;
+  try {
+    if (opts.currentSpec) spec = opts.currentSpec();
+    if (opts.persistSpec !== false) saveDeployConfig(server.id, spec);
+
+    const integration = getActiveIntegration('github');
+    const token = integration ? getDecryptedAccessToken(integration) : undefined;
+    const pre = opts.preScript ? `${opts.preScript}\n` : '';
+    const script = pre + buildDeployScript(spec, token);
+
     const result = await executeSoftwareScript(
       server,
       script,
@@ -206,8 +239,19 @@ export function handleDeployWebhook(
   executeTrackedDeploy(
     server,
     { ...cfg.spec, ...(commitSha ? { commitSha } : {}) },
-    { trigger: 'webhook', triggeredBy: String(sender), persistSpec: false }
+    {
+      trigger: 'webhook',
+      triggeredBy: String(sender),
+      persistSpec: false,
+      currentSpec: () => {
+        const now = getDeployConfig(serverId, appName);
+        if (!now) throw new Error('The app was removed while this deploy was waiting');
+        // Its branch was switched while waiting: the pushed commit no longer applies.
+        return { ...now.spec, ...(commitSha && now.spec.branch === cfg.spec.branch ? { commitSha } : {}) };
+      }
+    }
   ).catch((err) => {
+    if (err instanceof DeploySkipped) return;
     console.warn(`[deploy-webhook] ${serverId}/${appName} failed:`, err?.message);
   });
 

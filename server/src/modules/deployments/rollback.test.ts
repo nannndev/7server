@@ -183,6 +183,14 @@ try {
   assert.equal(state().pm2.shop.version, 'v1');
   assertFiles(v1, 'v1', 'one', r.out);
 
+  // A script that is still busy on the server (cancelled, timed out) makes the next one wait.
+  commit('v4');
+  const order = at('order');
+  const slow = scriptFor({ ...envVar('slow'), postDeployCmd: `echo in >> ${order}; /bin/sleep 1; echo out >> ${order}` });
+  const both = await Promise.all([0, 1].map(() => new Promise((ok) => spawn('bash', [slow], { env, stdio: 'ignore' }).on('exit', ok))));
+  assert.deepEqual(both, [0, 0]);
+  assert.equal(fs.readFileSync(order, 'utf8'), 'in\nout\nin\nout\n');
+
   const v5 = commit('v5');
   r = deploy(envVar('five'));
   assert.ok(r.ok, r.out);

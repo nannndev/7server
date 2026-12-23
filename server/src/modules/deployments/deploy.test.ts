@@ -10,6 +10,8 @@ import {
   createDeployRecord,
   finishDeployRecord,
   listDeployHistory,
+  startDeployRecord,
+  failInterruptedDeploys,
   extractCommitFromOutput
 } from './store.js';
 import { verifyWebhookSignature } from './runner.js';
@@ -283,11 +285,19 @@ console.log('nginx reload fallback ok');
       branch: 'main',
       trigger: 'manual'
     });
+    const statusOf = (id: string) => listDeployHistory(testServerId, 'my-app').find((h) => h.id === id)?.status;
+    assert.equal(statusOf(rec.id), 'queued');
+    startDeployRecord(rec.id);
+    assert.equal(statusOf(rec.id), 'running');
     const sha = extractCommitFromOutput('Commit: abc1234def5678\nLive!');
     assert.equal(sha, 'abc1234def5678');
     finishDeployRecord(rec.id, { status: 'success', commit: sha, log: 'done' });
     const history = listDeployHistory(testServerId, 'my-app');
     assert.ok(history.some((h) => h.id === rec.id && h.status === 'success' && h.commit === 'abc1234def5678'));
+    const stuck = createDeployRecord({ serverId: testServerId, appName: 'my-app', branch: 'main', trigger: 'webhook' });
+    failInterruptedDeploys();
+    assert.equal(statusOf(stuck.id), 'failed', 'nothing stays queued after a restart');
+    assert.equal(statusOf(rec.id), 'success', 'finished deploys are left alone');
   } finally {
     deleteDeployConfig(testServerId, 'my-app');
   }

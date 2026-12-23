@@ -7,6 +7,7 @@ import { openSetup } from './modules/users/setup.js';
 import { attachTerminalWs } from './modules/terminal/ws.js';
 import { startMonitor, notify } from './modules/monitoring/monitor.js';
 import { startBackupScheduler } from './modules/backups/scheduler.js';
+import { failInterruptedDeploys } from './modules/deployments/store.js';
 import { startTelemetry } from './modules/telemetry/telemetry.js';
 
 const server = http.createServer(createApp());
@@ -17,6 +18,7 @@ startTelemetry();
 
 const onListen = async () => {
   const url = `http://${config.host || 'localhost'}:${config.port}`;
+  failInterruptedDeploys(); // only once the port is ours: a second copy must not touch the first one's deploys
   await usersReady;
   const code = openSetup();
   if (code) {

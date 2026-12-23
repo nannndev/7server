@@ -124,8 +124,26 @@ cleanup_on_failure() {
   fi
   rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null
 }
+# 7Server runs one deploy per app at a time, but a cancelled or timed-out script can still be busy here.
+# A file with a PID instead of flock: PM2's daemon would inherit an flock and hold it forever.
+mkdir -p /var/www
+LOCK=${sq(`/var/www/.7server-lock-${s.appName}`)}
+# Linked into place so the file is never seen without its PID.
+echo $$ > "$LOCK.$$"
+until ln "$LOCK.$$" "$LOCK" 2>/dev/null; do
+  holder_pid=$(cat "$LOCK" 2>/dev/null || true)
+  if [ -n "$holder_pid" ] && [ -d "/proc/$holder_pid" ] && tr '\\0' ' ' < "/proc/$holder_pid/cmdline" 2>/dev/null | grep -q bash; then
+    if [ "$SECONDS" -gt 600 ]; then echo "Another deploy of ${s.appName} is still running on this server (PID $holder_pid). Try again later."; rm -f "$LOCK.$$"; exit 1; fi
+    [ -n "\${waited:-}" ] || echo "Waiting for the previous deploy of ${s.appName} to finish on the server..."
+    waited=1
+    sleep 2
+  else
+    rm -f "$LOCK"
+  fi
+done
+rm -f "$LOCK.$$"
 trap 'exit 143' HUP INT TERM
-trap cleanup_on_failure EXIT
+trap 'cleanup_on_failure; rm -f "$LOCK"' EXIT
 # Runs a long step with a heartbeat so a silent npm ci / build doesn't look hung, and shows free RAM while it waits.
 run_step() {
   ( while sleep 30; do echo "  ... still running ($(free -m | awk '/^Mem:/{print $7}') MB RAM free, $(free -m | awk '/^Swap:/{print $3"/"$2}') MB swap used)"; done ) 2>/dev/null &
