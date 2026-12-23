@@ -8,7 +8,7 @@ export function dockerRun(s: DeploySpec, appDir: string): string {
 # Clean up any previous PM2 process or Docker container for this app so the port is free
 if command -v pm2 >/dev/null 2>&1; then pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true; fi
 docker rm -f ${name} >/dev/null 2>&1 || true
-docker ps -a --filter "name=^/7server-${s.appName}" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
+docker ps -a --filter "name=^/7server-${s.appName}\$" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
 
 COMPOSE_FILE=""
 for cf in docker-compose.prod.yml docker-compose.production.yml docker-compose.yml docker-compose.yaml compose.yml compose.yaml docker-compose.dev.yml compose.dev.yml; do

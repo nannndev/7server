@@ -34,7 +34,8 @@ deployWebhookRoutes.post('/webhooks/deploy/:serverId/:appName', (req: Request, r
     : typeof req.body?.token === 'string'
     ? req.body.token
     : undefined);
-  const result = handleDeployWebhook(serverId, appName, rawBody, req.body, sig, token);
+  const event = req.get('x-github-event') || req.get('x-gitlab-event');
+  const result = handleDeployWebhook(serverId, appName, rawBody, req.body, sig, token, event);
   res.status(result.status).json(result.payload);
 });
 
@@ -241,8 +242,8 @@ processesRoutes.put('/servers/:id/webapps/:appName/env', need('service.control')
 // Delete an app folder plus the PM2/Docker/Nginx/SSL setup that points at it.
 processesRoutes.post('/servers/:id/webapps/remove', need('service.control'), withServer((t, req, res) => {
   const name = String(req.body?.name || '');
-  if (name) deleteDeployConfig(t.id, name);
-  return runScript(t, req, res, buildRemoveScript(name));
+  // Only once the app is really gone: a failed removal keeps its redeploy button and webhook.
+  return runScript(t, req, res, buildRemoveScript(name), undefined, () => deleteDeployConfig(t.id, name));
 }));
 
 // Point an existing webapp to a public domain via Nginx + optional Let's Encrypt SSL

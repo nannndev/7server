@@ -168,7 +168,8 @@ export function handleDeployWebhook(
   rawBody: Buffer | string,
   body: any,
   signatureHeader?: string,
-  gitlabTokenOrQueryToken?: string
+  gitlabTokenOrQueryToken?: string,
+  event?: string
 ): { status: number; payload: any } {
   const cfg = getDeployConfig(serverId, appName);
   if (!cfg) return { status: 404, payload: { error: 'Deploy configuration not found' } };
@@ -177,14 +178,22 @@ export function handleDeployWebhook(
     return { status: 401, payload: { error: 'Invalid webhook signature' } };
   }
 
+  // GitHub sends "push", GitLab "Push Hook". A call without an event header is a manual trigger (e.g. curl with ?token=).
+  if (event && !/^push( hook)?$/i.test(event)) {
+    return { status: 200, payload: { ignored: true, reason: `Event "${event}" does not trigger a deploy` } };
+  }
+  if (body?.deleted === true || /^0+$/.test(String(body?.after ?? ''))) {
+    return { status: 200, payload: { ignored: true, reason: 'Branch was deleted' } };
+  }
+
   if (!cfg.autoDeploy) {
     return { status: 200, payload: { ignored: true, reason: 'Auto-deploy is disabled for this app' } };
   }
 
   const expectedRef = `refs/heads/${cfg.spec.branch}`;
   const ref = String(body?.ref || '');
-  if (ref && ref !== expectedRef) {
-    return { status: 200, payload: { ignored: true, reason: `Push was to ${ref}, watching ${expectedRef}` } };
+  if ((ref || event) && ref !== expectedRef) {
+    return { status: 200, payload: { ignored: true, reason: `Push was to ${ref || 'an unknown ref'}, watching ${expectedRef}` } };
   }
 
   const server = getServerById(serverId, true);

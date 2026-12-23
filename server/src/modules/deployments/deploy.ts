@@ -87,7 +87,7 @@ cleanup_on_failure() {
       done
     fi
     docker ps -a --filter "label=com.docker.compose.project=7server-${s.appName}" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
-    docker ps -a --filter "name=^/7server-${s.appName}" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
+    docker ps -a --filter "name=^/7server-${s.appName}\$" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
     docker rm -f ${sq(`7server-${s.appName}`)} >/dev/null 2>&1 || true`
       : `if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then sudo -u "$SUDO_USER" -H pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true; fi
     pm2 delete ${sq(s.appName)} >/dev/null 2>&1 || true`}
@@ -183,7 +183,7 @@ ${isDocker ? `docker_project_containers() {
   {
     docker ps -a --filter "label=com.docker.compose.project=7server-${s.appName}" --format "{{.Names}}" 2>/dev/null || true
     [ -n "\${CP_PROJECT:-}" ] && docker ps -a --filter "label=com.docker.compose.project=\${CP_PROJECT}" --format "{{.Names}}" 2>/dev/null || true
-    docker ps -a --filter "name=^/7server-${s.appName}" --format "{{.Names}}" 2>/dev/null || true
+    docker ps -a --filter "name=^/7server-${s.appName}\$" --format "{{.Names}}" 2>/dev/null || true
     if [ -n "\${COMPOSE_FILE:-}" ] && [ -f "$COMPOSE_FILE" ]; then
       for _cn_cfg in $( (grep -E '^[[:space:]]*container_name:' "$COMPOSE_FILE" 2>/dev/null || true) | awk '{gsub(/[\\x22\\x27]/, ""); print $NF}'); do
         docker ps -a --filter "name=^/$_cn_cfg$" --format "{{.Names}}" 2>/dev/null || true

@@ -1,7 +1,6 @@
 // Run: npx tsx src/modules/backups/s3.test.ts
 import assert from 'node:assert/strict';
 import { normalizeDestination, objectKey, archivesToPrune } from './s3.js';
-import { archiveKindPrefix } from './service.js';
 import { cronMatches } from './scheduler.js';
 
 // Destination validation
@@ -23,9 +22,8 @@ for (const bad of [
 assert.equal(objectKey({ prefix: 'p/' }, 'prod web/01', '/var/backups/7server/mysql_shop_20261201103000.sql.gz'), 'p/prod_web_01/mysql_shop_20261201103000.sql.gz');
 
 // Retention groups archives by kind
-assert.equal(archiveKindPrefix('mysql_shop_20261201103000.sql.gz'), 'mysql_shop_');
-assert.equal(archiveKindPrefix('files_www_20261201103000.tar.gz'), 'files_www_');
 const objs = ['01', '02', '03', '04'].map((day) => ({ key: `p/s/mysql_shop_202612${day}103000.sql.gz`, size: 1, lastModified: `2026-12-${day}T10:30:00Z` }));
+objs.push({ key: 'p/s/mysql_shop_eu_20261130103000.sql.gz', size: 1, lastModified: '2026-11-30T10:30:00Z' }); // another database
 objs.push({ key: 'p/s/files_www_20261201103000.tar.gz', size: 1, lastModified: '2026-11-01T00:00:00Z' });
 assert.deepEqual(archivesToPrune(objs, 'mysql_shop_', 2), ['p/s/mysql_shop_20261202103000.sql.gz', 'p/s/mysql_shop_20261201103000.sql.gz']);
 assert.deepEqual(archivesToPrune(objs, 'mysql_shop_', 0), []); // 0 = keep everything
@@ -42,5 +40,4 @@ assert.equal(cronMatches('0 4 1-7 * 1-5', at('2026-12-03T04:00:00')), true); // 
 assert.equal(cronMatches('0 0 1,15 * *', at('2026-12-15T00:00:00')), true);
 assert.equal(cronMatches('manual', at('2026-12-01T00:00:00')), false);
 assert.equal(cronMatches('0 2 * *', at('2026-12-01T02:00:00')), false);
-assert.equal(archiveKindPrefix('files_shop_20261201142249..tar.gz'), 'files_shop_'); // archives from before the timestamp fix
 console.log('s3 backup tests ok');

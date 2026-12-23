@@ -1,6 +1,18 @@
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
 
+/** Proxy block shared by the wizard and Point Domain. Both write it through an unquoted heredoc, hence the \\$. */
+const proxyLocation = (port: number) => `  location / {
+    proxy_pass http://127.0.0.1:${port};
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade \\$http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host \\$host;
+    proxy_set_header X-Real-IP \\$remote_addr;
+    proxy_set_header X-Forwarded-For \\$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \\$scheme;
+  }`;
+
 export function nginxSite(s: DeploySpec, site: string, workDir: string): string {
   const proxied = !!s.startCmd || s.engine === 'docker' || s.engine === 'nixpacks';
   if (!s.domain && proxied) return 'echo "No domain set: skipping Nginx"';
@@ -14,16 +26,7 @@ export function nginxSite(s: DeploySpec, site: string, workDir: string): string 
     : `listen ${s.port};`;
   const serverName = s.domain ? `${s.domain} _` : '_';
   const body = proxied
-    ? `  location / {
-    proxy_pass http://127.0.0.1:${s.port};
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade \\$http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host \\$host;
-    proxy_set_header X-Real-IP \\$remote_addr;
-    proxy_set_header X-Forwarded-For \\$proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto \\$scheme;
-  }`
+    ? proxyLocation(s.port)
     : `  root $WEBROOT;
   index index.php index.html;
   location / { try_files \\$uri \\$uri/ $FALLBACK; }
@@ -134,21 +137,12 @@ export function buildPointDomainScript(opts: {
   const workDir = `/var/www/${appName}`;
 
   const nginxBlock = port
-    ? `cat > "/etc/nginx/sites-available/${site}" <<'NGINX_EOF'
+    ? `cat > "/etc/nginx/sites-available/${site}" <<NGINX_EOF
 server {
   listen 80;
   server_name ${cleanDomain};
 
-  location / {
-    proxy_pass http://127.0.0.1:${port};
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade \\$http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host \\$host;
-    proxy_set_header X-Real-IP \\$remote_addr;
-    proxy_set_header X-Forwarded-For \\$proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto \\$scheme;
-  }
+${proxyLocation(port)}
 }
 NGINX_EOF`
     : `WEBROOT=${sq(workDir)}

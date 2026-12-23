@@ -141,11 +141,14 @@ export async function listArchives(destId: string, serverName: string): Promise<
   return out.sort((a, b) => (b.lastModified || '').localeCompare(a.lastModified || ''));
 }
 
-/** Keeps the newest `keep` archives of one kind (same filename prefix, e.g. "mysql_shop_"). */
+/** Keeps the newest `keep` archives of one kind: `filePrefix` + timestamp, so "mysql_shop_" leaves "mysql_shop_eu_..." alone. */
 export function archivesToPrune(objects: S3Object[], filePrefix: string, keep: number): string[] {
   if (keep <= 0) return [];
   return objects
-    .filter((o) => path.basename(o.key).startsWith(filePrefix))
+    .filter((o) => {
+      const name = path.basename(o.key);
+      return name.startsWith(filePrefix) && /^\d{14}\./.test(name.slice(filePrefix.length));
+    })
     .sort((a, b) => (b.lastModified || '').localeCompare(a.lastModified || ''))
     .slice(keep)
     .map((o) => o.key);
