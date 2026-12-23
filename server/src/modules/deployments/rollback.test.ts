@@ -19,8 +19,16 @@ for (const d of ['www', 'nginx/sites-available', 'nginx/sites-enabled', 'bin', '
 const bin = (name: string, body: string) => fs.writeFileSync(at('bin', name), body, { mode: 0o755 });
 
 // Never reach the real machine: everything that touches the system is replaced.
-for (const c of ['certbot', 'cloudflared', 'systemctl', 'ufw', 'nginx', 'swapon', 'dmesg', 'ss', 'nsenter', 'sudo', 'chown']) bin(c, '#!/bin/bash\nexit 0\n');
+for (const c of ['certbot', 'cloudflared', 'systemctl', 'ufw', 'nginx', 'swapon', 'dmesg', 'nsenter', 'sudo', 'chown']) bin(c, '#!/bin/bash\nexit 0\n');
 bin('free', '#!/bin/bash\necho "Mem: 8000 1 1 1 1 8000"; echo "Swap: 2000 0 2000"\n');
+// The app only listens on localhost: Nginx bridges the public address to it, and holds the port until its site is gone.
+bin('hostname', '#!/bin/bash\necho 192.0.2.1\n');
+bin('ss', `#!/usr/bin/env node
+const fs = require('fs'); const s = JSON.parse(fs.readFileSync('${at('state.json')}'));
+const out = Object.values(s.pm2).length ? ['127.0.0.1:${PORT} node'] : [];
+try { if (/listen 192/.test(fs.readFileSync('${at('nginx/sites-enabled/7server-shop')}', 'utf8'))) out.push('192.0.2.1:${PORT} nginx'); } catch {}
+for (const o of out) console.log('LISTEN 0 1 ' + o.replace(' ', ' 0.0.0.0:* '));
+`);
 bin('sleep', '#!/bin/bash\n[ "$1" -ge 30 ] && exec /bin/sleep "$1"\nexit 0\n');
 // The app answers when what is running was built from a commit whose app.txt is not "broken".
 bin('curl', `#!/usr/bin/env node
@@ -41,14 +49,19 @@ bin('docker', `#!/usr/bin/env node
 const fs = require('fs'); const F = '${at('state.json')}'; const s = JSON.parse(fs.readFileSync(F)); const a = process.argv.slice(2);
 const save = () => fs.writeFileSync(F, JSON.stringify(s)); const fail = (m) => { save(); console.error(m); process.exit(1); };
 const C = s.containers; const src = () => fs.readFileSync('app.txt', 'utf8').trim();
-const build = (tag) => { const v = src(); if (v === 'nobuild') fail('build failed'); s.images[tag] = 'sha-' + v; };
-const run = (name, tag, labels) => { C[name] = { image: s.images[tag], tag, version: s.images[tag].slice(4), running: s.images[tag] !== 'sha-broken', labels }; };
-if (!['inspect', 'ps', 'image', 'container', 'logs'].includes(a[0])) s.log.push('docker ' + a.join(' '));
+// Like Docker's containerd store: an image is gone once no name points at it.
+const idOf = (v) => 'sha256:' + Buffer.from(v).toString('hex').padStart(64, '0');
+const versionOf = (id) => Buffer.from(id.slice(7), 'hex').toString().replaceAll(String.fromCharCode(0), '');
+const known = (ref) => s.images[ref] || Object.values(s.images).find((i) => i === ref);
+const build = (tag) => { const v = src(); if (v === 'nobuild') fail('build failed'); s.images[tag] = idOf(v); };
+const run = (name, tag, labels) => { if (!s.images[tag]) fail('No such image: ' + tag); C[name] = { image: s.images[tag], tag, version: versionOf(s.images[tag]), running: s.images[tag] !== idOf('broken'), labels }; };
+if (!['inspect', 'ps', 'image', 'images', 'container', 'logs', 'rmi'].includes(a[0]) && !(a[0] === 'rm' && !a.some((n) => C[n]))) s.log.push('docker ' + a.join(' '));
 if (a[0] === 'container' || a[0] === 'inspect') {
   const c = C[a.at(-1)]; if (!c) fail('No such container');
   const f = a.includes('-f') ? a[a.indexOf('-f') + 1] : '';
   if (f === '{{.Image}}') console.log(c.image);
   else if (f.includes('working_dir')) console.log([...['project', 'project.working_dir', 'service', 'project.config_files', 'project.environment_file'].map((k) => c.labels?.[k] || ''), c.image, c.tag].join('|'));
+  else if (f === '{{.State.Status}}|{{.State.ExitCode}}|') console.log(c.running ? 'running|0|' : 'restarting|1|');
   else if (f.includes('State.Status}}|')) console.log((c.running ? 'running|0' : 'exited|1') + '|0|false');
 } else if (a[0] === 'ps') {
   const f = a.includes('--filter') ? a[a.indexOf('--filter') + 1] : '';
@@ -64,7 +77,9 @@ else if (a[0] === 'stop') { if (C[a[1]]) C[a[1]].running = false; }
 else if (a[0] === 'start') { if (!C[a[1]]) fail('No such container'); C[a[1]].running = true; }
 else if (a[0] === 'rename') { if (!C[a[1]] || C[a[2]]) fail('rename conflict'); C[a[2]] = C[a[1]]; delete C[a[1]]; }
 else if (a[0] === 'rm') { for (const n of a.slice(1)) delete C[n]; }
-else if (a[0] === 'tag') s.images[a[2]] = a[1];
+else if (a[0] === 'tag') { const i = known(a[1]); if (!i) fail('No such image'); s.images[a[2]] = i; }
+else if (a[0] === 'images') console.log(Object.keys(s.images).join(' ').replaceAll(' ', String.fromCharCode(10)));
+else if (a[0] === 'rmi') { for (const n of a.slice(1)) delete s.images[n]; }
 else if (a[0] === 'compose') {
   const p = a.includes('-p') ? a[a.indexOf('-p') + 1] : 'default'; const file = a[a.indexOf('-f') + 1]; const n = p + '-web-1'; const tag = p + '-web';
   if (a.includes('build')) build(tag);
@@ -90,6 +105,7 @@ const env = {
   ...process.env, PATH: `${at('bin')}:${process.env.PATH}`, SUDO_USER: '',
   GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.file://${at('repo')}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/acme/web.git'
 };
+const imageId = (v: string) => 'sha256:' + Buffer.from(v).toString('hex').padStart(64, '0');
 const state = () => JSON.parse(read('state.json'));
 const reset = () => {
   fs.rmSync(at('www'), { recursive: true, force: true });
@@ -188,6 +204,23 @@ try {
   assert.ok(r.ok, r.out);
   assert.equal(state().pm2.shop.version, 'v5');
   assertFiles(v5, 'v5', 'five', r.out);
+  // Without a domain the app gets a bridge on its own port, which must not block the next deploy.
+  reset();
+  const b1 = commit('v1');
+  const local = { ...envVar('local'), domain: '' };
+  assert.ok((r = deploy(local)).ok, r.out);
+  assert.match(site(), /listen 192\.0\.2\.1/);
+  const bridge = site();
+  commit('nobuild');
+  assert.ok(!(r = deploy(local)).ok && site() === bridge, r.out);
+  commit('broken');
+  r = deploy(local);
+  assert.ok(!r.ok && r.out.includes('Nothing is answering') && r.out.includes('is running again'), r.out);
+  assertFiles(b1, 'v1', 'local', r.out);
+  assert.equal(site(), bridge);
+  commit('v2');
+  assert.ok((r = deploy(local)).ok, r.out);
+  assert.equal(site(), bridge);
   console.log('rollback pm2 ok');
 
   // --- One container ---
@@ -210,7 +243,7 @@ try {
   r = deploy(docker);
   assert.ok(!r.ok && r.out.includes('is running again'), r.out);
   assert.deepEqual(state().containers, { '7server-shop': live }, 'the same container is back');
-  assert.equal(state().images['7server-shop'], 'sha-v1', 'the image name points at the live image again');
+  assert.equal(state().images['7server-shop'], imageId('v1'), 'the image name points at the live image again');
 
   commit('v2');
   r = deploy(docker);
@@ -238,6 +271,7 @@ try {
   r = deploy(docker);
   assert.ok(!r.ok && r.out.includes('is running again'), r.out);
   assert.equal(state().containers['7server-shop-web-1'].version, 'v1');
+  assert.deepEqual(state().images, { '7server-shop-web': imageId('v1') }, 'the extra image tag is removed');
   assert.equal(read('www/shop/docker-compose.yml'), yml, 'the rewritten compose file is back');
   assert.deepEqual(leftovers(), []);
   console.log('rollback compose ok');

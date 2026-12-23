@@ -7,6 +7,9 @@ export const snapshotDir = (appName: string) => `/var/www/.7server-prev-${appNam
 /** Old container while its replacement starts. Wizard app names can't contain a dot, so no other app owns this name. */
 export const parkedContainer = (appName: string) => `7server-${appName}.prev`;
 
+/** Matches the tags that keep an app's live images during a redeploy, e.g. 7server-prev:shop-1a2b3c4d5e6f. */
+export const savedImages = (appName: string) => `^7server-prev:${appName}-[0-9a-f]{12}$`;
+
 // Folders created by installs and builds.
 const BUILD_DIRS = ['node_modules', 'dist', 'build', 'out', '.output', '.next', '.nuxt', '.svelte-kit', 'vendor', 'venv', '.venv'];
 // Never entered: they usually hold user data, which must not be rolled back.
@@ -31,6 +34,7 @@ SITE_FILES="/etc/nginx/sites-available/${site} /etc/nginx/sites-enabled/${site}"
 HAS_PREV=0      # a live version was found and saved
 SWAPPED=0       # the old version was taken down, or Nginx was changed
 COMPOSE_DOWN=0
+PORT_RE='listen[[:space:]]+([^;]*:)?${s.port}[[:space:];]'
 has() { command -v "$1" >/dev/null 2>&1; }
 
 # PM2 keeps a process list per user. "self" is the user running this script (root under sudo).
@@ -41,6 +45,11 @@ pm2_delete_app() {
   local u
   for u in $(pm2_users); do pm2_as "$u" delete "$APP_NAME" >/dev/null 2>&1 || true; done
 }
+
+# Docker's containerd store deletes an image as soon as a rebuild takes over its name, even while its container
+# runs. A second tag keeps the live images until the deploy is over.
+saved_tag() { echo "7server-prev:$APP_NAME-\${1: -12}"; }
+saved_images() { docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E ${sq(savedImages(s.appName))} || true; }
 
 build_dirs() {
   (cd "$APP_DIR" && find . -maxdepth 5 ${names(SKIP_DIRS)} -prune -o -type d ${names(BUILD_DIRS)} -prune -print0) |
@@ -101,6 +110,9 @@ save_previous() {
       live=1
     fi
   done
+  for f in $(cat "$SNAP/container" 2>/dev/null; cut -d'|' -f6 "$SNAP/compose" 2>/dev/null | sort -u); do
+    docker tag "$f" "$(saved_tag "$f")" 2>/dev/null || echo "Warning: could not keep Docker image $f of the live version"
+  done
   # Nothing is running (an earlier first deploy failed): there is no version to go back to.
   if [ "$live" != 1 ]; then rm -rf "\${SNAP:?}"; return 0; fi
 
@@ -127,6 +139,12 @@ mark_swapped() { SWAPPED=1; if [ "$HAS_PREV" = 1 ]; then touch "$SNAP/swapped"; 
 take_down_previous() {
   mark_swapped
   pm2_delete_app
+  # The bridge an earlier deploy made for an app that only listens on localhost holds the same port.
+  # It is written again if the new version still needs it, and restored if this deploy fails.
+  if grep -qsE "$PORT_RE" $SITE_FILES; then
+    rm -f $SITE_FILES
+    if has nginx; then systemctl reload nginx 2>/dev/null || nginx -s reload 2>/dev/null || true; sleep 1; fi
+  fi
   has docker || return 0
   if docker container inspect "$PARKED" >/dev/null 2>&1; then
     # An interrupted deploy already parked the working container, so the current one is its unfinished replacement.
@@ -164,14 +182,14 @@ restore_files() {
 # A rebuild moves the image name to the new image; point it back at the one that was live.
 restore_images() {
   has docker || return 0
-  local image name
-  if [ -f "$SNAP/container" ]; then docker tag "$(cat "$SNAP/container")" "$CONTAINER" >/dev/null 2>&1; fi
+  local image name bad=0
+  if [ -f "$SNAP/container" ]; then docker tag "$(saved_tag "$(cat "$SNAP/container")")" "$CONTAINER" >/dev/null 2>&1 || bad=1; fi
   if [ -f "$SNAP/compose" ]; then
     while IFS='|' read -r _ _ _ _ _ image name; do
-      case "$name" in *@*|sha256:*) ;; *) docker tag "$image" "$name" >/dev/null 2>&1 ;; esac
+      case "$name" in *@*|sha256:*) ;; *) docker tag "$(saved_tag "$image")" "$name" >/dev/null 2>&1 || bad=1 ;; esac
     done < "$SNAP/compose"
   fi
-  return 0
+  return $bad
 }
 
 # Puts Nginx back as it was; without a previous version the site is removed.
@@ -202,6 +220,11 @@ restore_running() {
       # Naming the services also starts the ones behind a compose profile.
       svcs=$(awk -F'|' -v p="$p" '$1==p{print $3}' "$SNAP/compose" | sort -u)
       (cd "$dir" && docker compose "\${args[@]}" up -d --no-build $svcs) || bad=1
+      sleep 3
+      # "up" also succeeds for containers that crash right after.
+      for f in $(docker ps -aq --filter "label=com.docker.compose.project=$p"); do
+        case "$(docker container inspect -f '{{.State.Status}}|{{.State.ExitCode}}|' "$f")" in 'running|'*|'exited|0|') ;; *) bad=1 ;; esac
+      done
     done
   fi
   for f in "$SNAP"/pm2.*; do
@@ -218,7 +241,7 @@ restore_running() {
 }
 
 drop_previous() {
-  if has docker; then docker rm -f "$PARKED" >/dev/null 2>&1 || true; fi
+  if has docker; then docker rm -f "$PARKED" >/dev/null 2>&1 || true; saved_images | xargs -r docker rmi >/dev/null 2>&1 || true; fi
   rm -rf "\${SNAP:?}"
 }`;
 }

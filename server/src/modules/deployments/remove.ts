@@ -1,7 +1,7 @@
 import { badRequest } from '../../http/errors.js';
 import { sq } from '../../databases/shell.js';
 import { str } from './types.js';
-import { parkedContainer, snapshotDir } from './rollback.js';
+import { parkedContainer, savedImages, snapshotDir } from './rollback.js';
 
 /**
  * Removes an app and everything a deploy set up for it: PM2 processes running from its folder, its Docker
@@ -53,6 +53,7 @@ if command -v docker >/dev/null 2>&1; then
   docker rm -f ${sq(site)} >/dev/null 2>&1 && echo "removed container ${site}"
   docker rm -f ${sq(parkedContainer(appName))} >/dev/null 2>&1 || true
   docker rmi ${sq(site)} >/dev/null 2>&1 || true
+  docker images --format '{{.Repository}}:{{.Tag}}' | grep -E ${sq(savedImages(appName))} | xargs -r docker rmi >/dev/null 2>&1 || true
 fi
 
 echo "==> Nginx"

@@ -106,7 +106,7 @@ cleanup_on_failure() {
     local ok=1
     echo "Restoring the previous version ($(cut -c1-7 "$SNAP/commit"))..." >&2
     restore_files || ok=0
-    restore_images
+    restore_images || ok=0
     if [ "$SWAPPED" = "1" ]; then restore_running || ok=0; restore_nginx; fi
     if [ "$ok" = "1" ] && [ "$SWAPPED" = "1" ]; then
       echo "The previous version is running again." >&2
@@ -115,7 +115,7 @@ cleanup_on_failure() {
     else
       echo "Warning: the previous version could not be fully restored. Check the app, then redeploy a working commit." >&2
     fi
-    if [ "$ok" = "1" ]; then rm -rf "\${SNAP:?}"; fi
+    if [ "$ok" = "1" ]; then drop_previous; fi
   else
     # Also covers a live version that could not be saved completely: start what is known of it.
     if [ "$SWAPPED" = "1" ]; then restore_running; restore_nginx; fi
