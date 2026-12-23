@@ -76,3 +76,16 @@ export interface DeployHistoryRecord {
   logSnippet?: string;
   hasConfig?: boolean;
 }
+
+/** A deploy that is running on the server, or ended recently. */
+export interface DeployJobInfo {
+  id: string;
+  serverId: string;
+  serverName?: string;
+  appName: string;
+  branch: string;
+  trigger: DeployHistoryRecord['trigger'];
+  triggeredBy?: string;
+  finished: boolean;
+  elapsedMs: number;
+}

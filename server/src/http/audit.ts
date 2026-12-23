@@ -1,10 +1,11 @@
 import type { Request, Response, NextFunction } from 'express';
 import { writeAudit, auditSummary } from '../infra/audit.js';
 
-// Records every state-changing call after it finishes (status included). GET/HEAD are reads, not logged.
+// Records every state-changing call after its response ends (status included). GET/HEAD are reads, not logged.
 export function auditMiddleware(req: Request, res: Response, next: NextFunction) {
   if (req.method === 'GET' || req.method === 'HEAD') return next();
-  res.on('finish', () => {
+  // "close" and not "finish": a deploy goes on after its browser left, and must be logged too.
+  res.on('close', () => {
     writeAudit({
       t: new Date().toISOString(),
       ip: req.ip || '',

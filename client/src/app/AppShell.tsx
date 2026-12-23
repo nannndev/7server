@@ -17,6 +17,7 @@ import AiGatewayPage from '@/pages/AiGatewayPage';
 import AiCopilotDrawer from '@/features/copilot/components/AiCopilotDrawer';
 import AiCopilotTrigger from '@/features/copilot/components/AiCopilotTrigger';
 import type { CopilotBubbleAction, CopilotLiveStatus } from '@/features/copilot/types';
+import { DeployJobsWatcher } from '@/features/deployments/components/DeployJobsWatcher';
 import { BackgroundTasksWidget } from '@/shared/tasks/BackgroundTasksWidget';
 import UsersPage from '@/pages/UsersPage';
 import IntegrationsPage from '@/pages/IntegrationsPage';
@@ -312,6 +313,7 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
         onAnchorChange={setCopilotOrigin}
         onAction={handleCopilotBubbleAction}
       />
+      <DeployJobsWatcher />
       <BackgroundTasksWidget />
     </div>
   );

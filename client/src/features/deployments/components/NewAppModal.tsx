@@ -625,6 +625,7 @@ export default function NewAppModal({
       title: `Deploy ${body.repo} → ${body.appName}`,
       category: 'git',
       url: `/api/servers/${server.id}/webapps/deploy?stream=1`,
+      isJob: true,
       body: { ...body, sudoPassword },
       metadata: { kind: 'deploy', body, stageDefs: defs, repo: selectedRepo, inspect: inspectResult },
       onDone: () => {
@@ -688,6 +689,7 @@ export default function NewAppModal({
         title: `Deploy ${selectedRepo?.full_name} (${svc.rootDir}) → ${svc.appName}`,
         category: 'git',
         url: `/api/servers/${server.id}/webapps/deploy?stream=1`,
+        isJob: true,
         body: {
           appName: svc.appName,
           repo: selectedRepo?.full_name,

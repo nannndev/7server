@@ -17,6 +17,7 @@ import {
   updateDeployMeta
 } from '../deployments/store.js';
 import { handleDeployWebhook, runStreamTrackedDeploy } from '../deployments/runner.js';
+import { getDeployJob, listDeployJobs, streamDeployJob } from '../deployments/jobs.js';
 import { runScript } from '../software/routes.js';
 import { executeCommand } from '../../infra/ssh.js';
 import { sq } from '../../databases/shell.js';
@@ -120,6 +121,26 @@ processesRoutes.post('/servers/:id/webapps/deploy', need('service.control'), wit
     preScript
   });
 }));
+
+// Running and recently ended deploys on every server the user may see, whoever or whatever started them.
+processesRoutes.get('/deploys', (req: Request, res: Response) => {
+  res.json({ success: true, data: listDeployJobs((serverId) => isServerAllowed(req.user?.servers, serverId)) });
+});
+
+const deployJob = (serverId: string, req: Request) => {
+  const job = getDeployJob(serverId, String(req.params.jobId || ''));
+  if (!job) throw notFound('This deploy is no longer running. Its result is in the deploy history.');
+  return job;
+};
+
+// ?after=<offset>: continue where an interrupted stream stopped.
+processesRoutes.get('/servers/:id/deploys/:jobId/log', withServer(async (t, req, res) => {
+  streamDeployJob(deployJob(t.id, req), res, Math.max(0, Number(req.query.after) || 0));
+}));
+
+processesRoutes.post('/servers/:id/deploys/:jobId/cancel', need('service.control'), withServer(async (t, req) =>
+  ({ cancelled: deployJob(t.id, req).cancel(req.user?.username) })
+));
 
 processesRoutes.get('/servers/:id/webapps/configs', withServer(async (t, req) => {
   const configs = listDeployConfigs(t.id);

@@ -7,6 +7,7 @@ import { getActiveIntegration, getDecryptedAccessToken } from '../git/store.js';
 import { buildDeployScript } from './deploy.js';
 import type { DeploySpec } from './types.js';
 import { DeploySkipped, waitForDeployTurn } from './queue.js';
+import { startDeployJob, streamDeployJob, type DeployJob } from './jobs.js';
 import {
   createDeployRecord,
   extractCommitFromOutput,
@@ -23,35 +24,18 @@ export interface TrackedDeployOpts {
   triggeredBy?: string;
   preScript?: string;
   sudoPassword?: string;
-  onChunk?: (chunk: string, isStderr: boolean) => void;
   /** "on-success": the settings only become the app's settings once they are live. */
   persistSpec?: boolean | 'on-success';
   /** Rollback: turn auto-deploy off so the next push doesn't undo it. Turned on again if the deploy fails. */
   pauseAutoDeploy?: boolean;
-  signal?: AbortSignal;
   /** Reads the spec again when the deploy's turn comes, so settings changed while it waited are used. */
   currentSpec?: () => DeploySpec;
 }
 
-export async function executeTrackedDeploy(server: ServerCredentials, spec: DeploySpec, opts: TrackedDeployOpts) {
+/** Starts a deploy that runs to its end on its own. Follow, or cancel, it through the returned job. */
+export function startTrackedDeploy(server: ServerCredentials, spec: DeploySpec, opts: TrackedDeployOpts) {
   const pause = !!opts.pauseAutoDeploy && !!getDeployConfig(server.id, spec.appName)?.autoDeploy;
   if (pause) updateDeployMeta(server.id, spec.appName, { autoDeploy: false });
-  let live = false;
-  try {
-    const result = await queueDeploy(server, spec, opts);
-    live = result.ok;
-    return result;
-  } finally {
-    if (pause && !live) updateDeployMeta(server.id, spec.appName, { autoDeploy: true });
-  }
-}
-
-/** Waits for its turn (one deploy per app at a time), then runs the deploy. The history shows both states. */
-async function queueDeploy(
-  server: ServerCredentials,
-  spec: DeploySpec,
-  opts: TrackedDeployOpts
-) {
   const rec = createDeployRecord({
     serverId: server.id,
     appName: spec.appName,
@@ -60,35 +44,45 @@ async function queueDeploy(
     trigger: opts.trigger,
     triggeredBy: opts.triggeredBy
   });
-  // A silent stream is closed by proxies, which would cancel the waiting deploy.
-  let heartbeat: NodeJS.Timeout | undefined;
+  return startDeployJob(rec, server.name, async (job) => {
+    let live = false;
+    try {
+      const result = await queueDeploy(server, spec, opts, rec, job);
+      live = result.ok;
+      return result;
+    } finally {
+      if (pause && !live) updateDeployMeta(server.id, spec.appName, { autoDeploy: true });
+    }
+  });
+}
+
+export const executeTrackedDeploy = (server: ServerCredentials, spec: DeploySpec, opts: TrackedDeployOpts) =>
+  startTrackedDeploy(server, spec, opts).result;
+
+/** Waits for its turn (one deploy per app at a time), then runs the deploy. The history shows both states. */
+async function queueDeploy(server: ServerCredentials, spec: DeploySpec, opts: TrackedDeployOpts, rec: DeployHistoryRecord, job: DeployJob) {
   let release: () => void;
   try {
     release = await waitForDeployTurn({
       serverId: server.id,
       appName: spec.appName,
       replaceable: opts.trigger === 'webhook',
-      signal: opts.signal,
-      onWait: (reason) => {
-        opts.onChunk?.(`${reason}\n`, false);
-        heartbeat = setInterval(() => opts.onChunk?.('  ... still waiting\n', false), 20_000);
-      }
+      signal: job.signal,
+      onWait: (reason) => job.append(`${reason}\n`)
     });
   } catch (err: any) {
     finishDeployRecord(rec.id, { status: err instanceof DeploySkipped ? 'skipped' : 'failed', log: err.message });
     throw err;
-  } finally {
-    clearInterval(heartbeat);
   }
   try {
     startDeployRecord(rec.id);
-    return await runDeploy(server, spec, opts, rec);
+    return await runDeploy(server, spec, opts, rec, job);
   } finally {
     release();
   }
 }
 
-async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts: TrackedDeployOpts, rec: DeployHistoryRecord) {
+async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts: TrackedDeployOpts, rec: DeployHistoryRecord, job: DeployJob) {
   let accLog = '';
   let spec = queuedSpec;
   try {
@@ -104,13 +98,13 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
       server,
       script,
       opts.sudoPassword,
-      (chunk, isErr) => {
+      (chunk) => {
         accLog += chunk;
         if (accLog.length > 20_000) accLog = accLog.slice(-15_000);
-        opts.onChunk?.(chunk, isErr);
+        job.append(chunk);
       },
       30 * 60 * 1000,
-      opts.signal
+      job.signal
     );
     const fullLog = result.output || accLog;
     const commit = extractCommitFromOutput(fullLog) || spec.commitSha;
@@ -138,51 +132,19 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
   }
 }
 
+/** Starts a deploy for a request. With ?stream=1 the response follows its log; leaving doesn't stop the deploy. */
 export async function runStreamTrackedDeploy(
   server: ServerCredentials,
   req: Request,
   res: Response,
   spec: DeploySpec,
-  opts: Omit<TrackedDeployOpts, 'sudoPassword' | 'onChunk'>
+  opts: Omit<TrackedDeployOpts, 'sudoPassword'>
 ) {
   const isStream = req.query.stream === '1' || req.headers.accept?.includes('text/event-stream');
   const sudoPassword = req.body?.sudoPassword ? String(req.body.sudoPassword) : undefined;
-
-  if (!isStream) {
-    return executeTrackedDeploy(server, spec, { ...opts, sudoPassword });
-  }
-
-  res.status(200).set({
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    'Connection': 'keep-alive',
-    'X-Accel-Buffering': 'no'
-  });
-  const ac = new AbortController();
-  res.on('close', () => {
-    if (!res.writableEnded) ac.abort();
-  });
-  const send = (type: string, payload: any) => {
-    if (res.writableEnded || ac.signal.aborted) return;
-    res.write(`data: ${JSON.stringify({ type, ...payload })}\n\n`);
-    if (typeof (res as any).flush === 'function') (res as any).flush();
-  };
-  try {
-    send(
-      'done',
-      await executeTrackedDeploy(server, spec, {
-        ...opts,
-        sudoPassword,
-        signal: ac.signal,
-        onChunk: (chunk) => send('chunk', { chunk })
-      })
-    );
-  } catch (err: any) {
-    if (!ac.signal.aborted) {
-      send('error', { error: err?.message || 'Execution failed' });
-    }
-  }
-  if (!res.writableEnded) res.end();
+  const { job, result } = startTrackedDeploy(server, spec, { ...opts, sudoPassword });
+  if (!isStream) return result;
+  streamDeployJob(job, res);
 }
 
 export function verifyWebhookSignature(

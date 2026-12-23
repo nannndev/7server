@@ -91,7 +91,9 @@ export async function executeCommand(
       if (!isDone) {
         isDone = true;
         try { conn.end(); } catch (e) {}
-        reject(new Error(`Command timed out after ${timeoutMs / 1000}s`));
+        const err = new Error(`Command timed out after ${timeoutMs / 1000}s`);
+        err.name = 'TimeoutError';
+        reject(err);
       }
     }, timeoutMs);
 
@@ -184,7 +186,9 @@ export async function executeCommandStream(
         isDone = true;
         cleanup();
         try { conn.end(); } catch (e) {}
-        reject(new Error(`Command timed out after ${timeoutMs / 1000}s`));
+        const err = new Error(`Command timed out after ${timeoutMs / 1000}s`);
+        err.name = 'TimeoutError';
+        reject(err);
       }
     }, timeoutMs);
 

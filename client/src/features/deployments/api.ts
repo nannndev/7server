@@ -1,5 +1,5 @@
 import { API_BASE, apiFetch, jsonPost, unwrap } from '@/shared/api/client';
-import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployHistoryRecord } from '@/features/deployments/types';
+import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployHistoryRecord, DeployJobInfo } from '@/features/deployments/types';
 
 export async function fetchWebApps(id: string): Promise<WebAppInfo[]> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/webapps`);
@@ -22,6 +22,10 @@ export async function fetchDeployConfigs(serverId: string): Promise<SavedDeployC
 
 export async function fetchDeployHistory(serverId: string, appName: string): Promise<DeployHistoryRecord[]> {
   return unwrap(await apiFetch(`${API_BASE}/servers/${serverId}/webapps/${encodeURIComponent(appName)}/history`), 'Failed to fetch deploy history');
+}
+
+export async function fetchDeployJobs(): Promise<DeployJobInfo[]> {
+  return unwrap(await apiFetch(`${API_BASE}/deploys`), 'Failed to fetch running deploys');
 }
 
 export async function fetchAppWebhook(serverId: string, appName: string): Promise<{ autoDeploy: boolean; webhookSecret: string }> {
