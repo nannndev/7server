@@ -95,7 +95,8 @@ cleanup_on_failure() {
   [ "$DEPLOY_SUCCESS" = "1" ] && return 0
   # Bringing the old version back must finish even if the connection drops or the deploy is cancelled.
   trap - ERR
-  trap '' HUP INT TERM PIPE
+  # ":" and not "": ignored signals are inherited, and an app started here would then ignore SIGTERM.
+  trap : HUP INT TERM PIPE
   set +e
   echo "=== DEPLOYMENT FAILED (exit code $rc) ===" >&2
   if [ "$SWAPPED" = "1" ]; then
@@ -125,6 +126,8 @@ cleanup_on_failure() {
   rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null
 }
 trap 'exit 143' HUP INT TERM
+# Cancelling closes the output. Without this the next log line would kill the script before it can restore anything.
+trap : PIPE
 trap cleanup_on_failure EXIT
 # Runs a long step with a heartbeat so a silent npm ci / build doesn't look hung, and shows free RAM while it waits.
 run_step() {

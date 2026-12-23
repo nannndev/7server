@@ -178,8 +178,10 @@ try {
   // Cancelled in the middle of the build.
   const file = scriptFor({ ...envVar('four'), buildCmd: `rm -rf dist; touch ${at('building')}; /bin/sleep 20` });
   clearLog();
-  const child = spawn('bash', [file], { env, stdio: 'ignore' });
+  const child = spawn('bash', [file], { env });
   while (!fs.existsSync(at('building'))) await new Promise((ok) => setTimeout(ok, 50));
+  child.stdout.destroy(); // a closed browser tab closes the output first
+  child.stderr.destroy();
   execFileSync('bash', ['-c', `pkill -TERM -P ${child.pid}; kill -TERM ${child.pid}`]);
   await new Promise((ok) => child.on('exit', ok));
   assert.deepEqual(state().log, []);
