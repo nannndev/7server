@@ -18,7 +18,7 @@ const BY_COMMAND: Array<[RegExp, string[]]> = [
   [/\bbun\b/, ['bun']],
   [/\bcomposer\b/, ['php', 'composer']],
   [/\b(php|artisan)\b/, ['php']],
-  [/\b(pip3?|python3?|uvicorn|gunicorn)\b/, ['python']],
+  [/\b(pip3?|python3?|uvicorn|gunicorn|uv|poetry|pipenv)\b/, ['python']],
   [/\bgo\b/, ['go']]
 ];
 
@@ -31,6 +31,7 @@ export function requiredSoftware(n: DeployNeeds): string[] {
     const cmds = `${n.installCmd}\n${n.buildCmd}\n${n.startCmd}`;
     for (const [re, tools] of BY_COMMAND) if (re.test(cmds)) ids.push(...tools);
     if (n.engine === 'native_php') ids.push('php', 'composer');
+    if (n.engine === 'native_python') ids.push('python');
     if (n.startCmd.trim()) ids.push('node', 'pm2'); // the deploy script runs start commands under PM2
   }
   if (n.composeSidecar) ids.push('docker', 'compose');
@@ -44,12 +45,13 @@ export function requiredSoftware(n: DeployNeeds): string[] {
 
 /**
  * Which required tools to (re)install, given the server scan (id -> version, only installed ones).
+ * Python counts as missing without its venv package, which its install script adds.
  * Node counts as missing when it's older than the repo's declared major, and gets installed at that major.
  */
 export function planInstall(required: string[], installed: Map<string, string | null>, nodeMajor?: number) {
   const nodeHave = parseInt(installed.get('node') || '', 10);
   const nodeTooOld = !!nodeMajor && installed.has('node') && Number.isFinite(nodeHave) && nodeHave < nodeMajor;
-  const missing = required.filter((id) => !installed.has(id) || (id === 'node' && nodeTooOld));
+  const missing = required.filter((id) => !installed.has(id) || (id === 'node' && nodeTooOld) || (id === 'python' && !installed.has('python-venv')));
   // NodeSource publishes setup_<major>.x for every LTS; below 20 we keep the catalog default.
   const versions: Record<string, string> = nodeMajor && nodeMajor > 20 ? { node: `${nodeMajor}.x` } : {};
   return { missing, versions, nodeTooOld };
@@ -72,3 +74,6 @@ export function isPrivateOrTailscaleIp(ip?: string): boolean {
   if (/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(clean)) return true;
   return false;
 }
+
+/** Other engines without one are served as static files; a Python app then would not run at all. */
+export const needsStartCmd = (engine: DetectedEngine | undefined, startCmd: string) => engine === 'native_python' && !startCmd.trim();

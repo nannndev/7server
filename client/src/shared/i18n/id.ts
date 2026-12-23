@@ -2061,6 +2061,7 @@ export const id: Record<keyof typeof en, string> = {
   'gitApp.executingStep': "Mengeksekusi langkah deployment…",
   'gitApp.envImportSuccess': "{count} variabel lingkungan berhasil diimpor",
   'gitApp.envImportError': "Format .env tidak valid atau kosong",
+  'gitApp.startCmdRequired': "Isi start command: perintah untuk app Python ini tidak bisa dideteksi",
   'gitApp.nameRequired': "Nama aplikasi wajib diisi",
   'gitApp.loadRepoError': "Gagal memuat repositori",
   'gitApp.loadBranchError': "Gagal memuat branch",

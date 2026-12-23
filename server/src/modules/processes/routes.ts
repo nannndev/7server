@@ -113,6 +113,7 @@ processesRoutes.get('/servers/:id/webapps', async (req: Request, res: Response) 
 // Clone/update a GitHub repo into /var/www/<app>, build, run under PM2/Docker and put Nginx in front.
 processesRoutes.post('/servers/:id/webapps/deploy', need('service.control'), withServer((t, req, res) => {
   const spec = parseDeploySpec(req.body);
+  if (spec.engine === 'native_python' && !spec.startCmd) throw badRequest('A Python app needs a start command');
   // Optional install script for missing software (from the install catalog), run in the same task so sudo is asked once.
   const preScript = typeof req.body?.preScript === 'string' ? req.body.preScript : undefined;
   return runStreamTrackedDeploy(t, req, res, spec, {
