@@ -24,10 +24,17 @@ mkdir -p "$BACKUP"
 
 echo "==> PM2 processes running from $DIR"
 if command -v pm2 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
-  for p in $(pm2 jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{for(const p of JSON.parse(s)){const c=p.pm2_env&&p.pm2_env.pm_cwd||"";if(c===process.argv[1]||c.startsWith(process.argv[1]+"/"))console.log(p.pm_id)}}catch{}})' "$DIR"); do
-    pm2 delete "$p" && echo "removed pm2 process $p"
+  # PM2 keeps a process list per user, and deploys start apps as the user behind sudo.
+  pm2_as() { local u=$1; shift; if [ "$u" = self ]; then pm2 "$@"; else sudo -u "$u" -H pm2 "$@"; fi; }
+  USERS=self
+  if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then USERS="self $SUDO_USER"; fi
+  for u in $USERS; do
+    for p in $(pm2_as "$u" jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{for(const p of JSON.parse(s)){const c=p.pm2_env&&p.pm2_env.pm_cwd||"";if(c===process.argv[1]||c.startsWith(process.argv[1]+"/"))console.log(p.pm_id)}}catch{}})' "$DIR"); do
+      pm2_as "$u" delete "$p" && echo "removed pm2 process $p" && REMOVED=1
+    done
+    # Only after a change: saving would replace a saved list whose apps aren't running right now.
+    if [ -n "$REMOVED" ]; then pm2_as "$u" save >/dev/null 2>&1 || true; REMOVED=""; fi
   done
-  pm2 save >/dev/null 2>&1 || true
 fi
 
 echo "==> Docker"

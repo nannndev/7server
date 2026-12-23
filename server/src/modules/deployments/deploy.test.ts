@@ -347,6 +347,22 @@ exit 0
   assert.deepEqual([...new Set(fs.readFileSync(path.join(tmp, 'removed'), 'utf8').trim().split('\n'))].sort(), ['c1', 'c4', 'c5']);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+// Apps run under the PM2 of the user behind sudo, not only root's.
+{
+  const { buildRemoveScript } = await import('./deploy.js');
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vpshub-remove-pm2-'));
+  const bin = (name: string, body: string) => fs.writeFileSync(path.join(tmp, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  bin('sudo', '[ "$1" = -u ] && export PM2_OWNER=$2; shift 3; exec "$@"');
+  bin('pm2', `echo "\${PM2_OWNER:-root} $*" >> ${tmp}/log
+[ "$1" = jlist ] || exit 0
+if [ "$PM2_OWNER" = dev ]; then echo '[{"pm_id":4,"pm2_env":{"pm_cwd":"/var/www/shop"}},{"pm_id":5,"pm2_env":{"pm_cwd":"/var/www/shop-admin"}}]'; else echo '[]'; fi`);
+  const full = buildRemoveScript('shop');
+  const section = full.slice(full.indexOf('echo "==> PM2'), full.indexOf('echo "==> Docker"'));
+  execFileSync('bash', ['-c', `set -o pipefail\nDIR=/var/www/shop\n${section}`], { env: { ...process.env, SUDO_USER: 'dev', PATH: `${tmp}:${process.env.PATH}` } });
+  assert.deepEqual(fs.readFileSync(path.join(tmp, 'log'), 'utf8').trim().split('\n'), ['root jlist', 'dev jlist', 'dev delete 4', 'dev save']);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
 // Webhook: only pushes to the watched branch deploy. The server doesn't exist, so an accepted event ends in 404 "Server not found".
 {
   const { handleDeployWebhook } = await import('./runner.js');

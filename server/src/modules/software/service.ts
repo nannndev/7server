@@ -279,10 +279,11 @@ echo "@@RESULT|$UNIT|$STATE"
 
 /** Writes the script to a temp file and runs it (via sudo for non-root users), ending with "__7SERVER_EXIT_CODE:<n>". */
 export function wrapScript(script: string, remoteFile: string): string {
-  return `cat << 'EOF_7SERVER_SCRIPT' > ${remoteFile}
+  // Scripts can hold .env values and a Git token, so nobody but the SSH user and root may read them.
+  return `(umask 077; cat > ${remoteFile}) << 'EOF_7SERVER_SCRIPT'
 ${script}
 EOF_7SERVER_SCRIPT
-chmod +x ${remoteFile}
+chmod 700 ${remoteFile}
 export DEBIAN_FRONTEND=noninteractive
 
 # Capture $? right after each run: reading it after another test (e.g. [ -z ... ]) always yields 0.
@@ -302,6 +303,12 @@ fi
 rm -f ${remoteFile}
 echo "__7SERVER_EXIT_CODE:\${EXIT_CODE}"
 `;
+}
+
+/** Stops a running script and what it started, so docker compose / builds don't keep running on the VPS. */
+export function stopScript(remoteFile: string): string {
+  // The file goes first: pgrep also matches the shell running this command, which ends before a later "rm".
+  return `rm -f ${remoteFile}; for pid in $(pgrep -f ${remoteFile} 2>/dev/null || true); do pkill -TERM -P "$pid" 2>/dev/null || true; kill -TERM "$pid" 2>/dev/null || true; done`;
 }
 
 export async function executeSoftwareScript(
@@ -344,8 +351,7 @@ export async function executeSoftwareScript(
         );
   } catch (err: any) {
     if (signal?.aborted || err?.name === 'AbortError') {
-      // Best-effort remote kill so child processes (docker compose / build) don't keep running on the VPS.
-      const killScript = `for pid in $(pgrep -f ${remoteFile} 2>/dev/null || true); do pkill -TERM -P "$pid" 2>/dev/null || true; kill -TERM "$pid" 2>/dev/null || true; done; rm -f ${remoteFile}`;
+      const killScript = stopScript(remoteFile); // best effort
       const killCmd = hasSudoPass
         ? `sudo -S -p '' bash -c '${killScript}' 2>/dev/null || bash -c '${killScript}'`
         : `(sudo -n bash -c '${killScript}' 2>/dev/null || bash -c '${killScript}')`;

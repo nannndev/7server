@@ -66,6 +66,21 @@ console.log('software tests ok');
 }
 console.log('wrapper exit code ok');
 
+// The temp script holds secrets: private while it runs, and gone after a cancel.
+if (process.platform === 'linux') {
+  const fs = await import('node:fs');
+  const { spawn } = await import('node:child_process');
+  const { wrapScript, stopScript } = await import('./service.js');
+  const file = `/tmp/__7server_test_cancel_${process.pid}.sh`;
+  const child = spawn('bash', ['-c', `id() { echo 0; }; export -f id; ${wrapScript('echo started; sleep 30', file)}`]);
+  await new Promise((ok) => child.stdout.once('data', ok));
+  assert.equal((fs.statSync(file).mode & 0o777).toString(8), '700');
+  spawn('bash', ['-c', stopScript(file)]);
+  await new Promise((ok) => child.on('exit', ok));
+  assert.ok(!fs.existsSync(file), 'script removed on cancel');
+  console.log('temp script ok');
+}
+
 // Pending-update summary: security pocket counted separately; header lines ignored.
 {
   const sum = summarizeUpgradable([
