@@ -4,6 +4,24 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 
 ---
 
+## v0.8.0 — Auto-Deploy Satu Klik & Notifikasi Deploy
+
+### Sebelum memperbarui
+- **Notifikasi deploy aktif.** Jika Discord, Telegram, atau webhook khusus sudah diatur di Monitoring, deploy yang gagal kini dikirim ke sana beserta baris terakhir log. Matikan per aplikasi di dialog *Auto-Deploy Webhook*.
+
+### Keamanan
+- Memperbarui `ws`. Sebelumnya, pengguna yang sudah login dan boleh membuka terminal bisa menghabiskan memori server dengan membanjiri ping.
+
+### Deploy
+- **Auto-deploy satu klik**: 7Server menambahkan webhook di GitHub, dari wizard atau untuk aplikasi yang sudah ada. Webhook juga diperbarui saat secret berubah dan dihapus bersama aplikasinya.
+- **Path yang dipantau**: di monorepo, sebuah push hanya men-deploy aplikasi yang foldernya berubah.
+- **`[skip deploy]`** di pesan commit melewati push itu.
+- **Panggilan webhook terbaru** menampilkan 20 panggilan terakhir per aplikasi, dan alasan sebuah push tidak di-deploy.
+- **Notifikasi deploy** saat deploy gagal dan saat berhasil lagi, atau untuk setiap deploy. Nilai dari `.env` disembunyikan di cuplikan log.
+- **Status commit di GitHub**: pending, berhasil, atau tahap yang gagal. Aktif secara bawaan untuk aplikasi yang webhook-nya dipasang 7Server.
+
+---
+
 ## v0.7.0 — Deploy Lebih Aman, Pengaturan Aplikasi & Backup di Latar Belakang
 
 ### Sebelum memperbarui
