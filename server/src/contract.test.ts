@@ -66,7 +66,7 @@ async function main() {
   const routes: [string, string, unknown?][] = [
     ['GET', '/api/audit'], ['GET', `/api/servers/${ID}/history`], ['GET', '/api/monitor'], ['PUT', '/api/monitor', {}],
     ['PUT', '/api/monitor', { discordWebhook: 'https://evil.example/x' }], ['POST', '/api/monitor/discord-test'],
-    ['GET', '/api/uptime'], ['GET', '/api/export'], ['POST', '/api/import', {}], ['POST', '/api/import', []],
+    ['GET', '/api/uptime'], ['GET', '/api/uptime/history?target=x'], ['POST', '/api/uptime/monitors', {}], ['PUT', '/api/uptime/monitors', { target: 'https://x.example' }], ['DELETE', '/api/uptime/monitors', {}], ['GET', '/api/export'], ['POST', '/api/import', {}], ['POST', '/api/import', []],
     ['GET', '/api/servers'], ['GET', `/api/servers/${ID}`], ['POST', '/api/servers', {}], ['PUT', `/api/servers/${ID}`, {}],
     ['DELETE', `/api/servers/${ID}`], ['POST', '/api/servers/test', { host: '127.0.0.1', port: 1, username: 'x', password: 'x' }],
     ['GET', `/api/servers/${ID}/ping`], ['GET', `/api/servers/${ID}/metrics`], ['GET', `/api/servers/${ID}/processes`],

@@ -21,7 +21,7 @@ export type RangeId = (typeof RANGES)[number]['id'];
 export const inRange = (points: HistoryPoint[], ms: number, now = Date.now()) => points.filter((p) => p.t >= now - ms);
 
 /** Typical sampling step (median gap), so "missing data" is judged against the monitor's real interval. */
-export function medianStep(points: HistoryPoint[]): number {
+export function medianStep(points: { t: number }[]): number {
   if (points.length < 2) return 60_000;
   const gaps = points.slice(1).map((p, i) => p.t - points[i].t).sort((a, b) => a - b);
   return gaps[Math.floor(gaps.length / 2)];
@@ -64,7 +64,7 @@ export function seriesStats(points: HistoryPoint[], k: Metric, threshold?: numbe
 }
 
 /** Index of the sample closest in time to `t` (points sorted by t). */
-export function nearestIdx(points: HistoryPoint[], t: number): number {
+export function nearestIdx(points: { t: number }[], t: number): number {
   let lo = 0, hi = points.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;

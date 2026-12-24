@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, RefreshCw, Bell, Globe, ScrollText, Send, ShieldAlert, ExternalLink, Download, User, Check, CheckCircle2, Trash2, Activity, Webhook, MessageSquare } from 'lucide-react';
+import { X, RefreshCw, Bell, Globe, ScrollText, Send, ShieldAlert, ExternalLink, Download, User, Check, CheckCircle2, Trash2, Activity, Webhook, MessageSquare, ChevronRight, Pencil, Plus } from 'lucide-react';
 import {
   acknowledgeAlertApi,
   clearAlertHistoryApi,
@@ -11,8 +11,7 @@ import {
   testTelegram,
   fetchUptime,
   runUptime,
-  addUptimeUrl,
-  removeUptimeUrl,
+  removeUptimeMonitor,
   fetchStatusPage,
   saveStatusPage,
   StatusPageConfig,
@@ -22,11 +21,15 @@ import {
   MonitorSettings,
   MonitorStatus,
   NotifyEvents,
+  UptimeMonitor,
   UptimeResult,
   AuditEntry
 } from '@/features/monitoring/api';
+import ResponseChart from '@/features/monitoring/components/ResponseChart';
+import UptimeMonitorForm from '@/features/monitoring/components/UptimeMonitorForm';
 import { plainAlert } from '@/features/monitoring/lib/alerts';
 import { Button } from '@/shared/ui/button';
+import { confirmModal } from '@/shared/ui/confirm-dialog';
 import { Input } from '@/shared/ui/input';
 import { TableSkeleton } from '@/shared/ui/skeleton';
 import { useT } from '@/shared/i18n';
@@ -71,8 +74,8 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
     const [loadingUptime, setLoadingUptime] = useState(false);
     const [uptimeFilter, setUptimeFilter] = useState<'all' | 'problem'>('all');
     const canManage = useCan('server.manage');
-    const [newUrl, setNewUrl] = useState('');
-    const [addingUrl, setAddingUrl] = useState(false);
+    const [monitorForm, setMonitorForm] = useState<UptimeMonitor | 'new' | null>(null);
+    const [openTarget, setOpenTarget] = useState<string | null>(null);
     const [statusPage, setStatusPage] = useState<StatusPageConfig | null>(null);
     const updateStatusPage = (patch: Partial<StatusPageConfig> & { rotateToken?: boolean }) =>
         guard(async () => setStatusPage(await saveStatusPage(patch)));
@@ -94,6 +97,11 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
         setTelegramChatInput(d.settings.telegramChatId || '');
         onAlertsChanged?.(d.status.activeAlerts.filter((a) => !a.acknowledged).length);
     });
+
+    const removeMonitor = async (target: string, name: string) => {
+        if (!(await confirmModal({ title: t('mon.removeMonitor'), message: t('mon.removeMonitorConfirm', { name }), variant: 'danger' }))) return;
+        await guard(async () => setUptime(await removeUptimeMonitor(target)));
+    };
 
     const loadAudit = () => guard(async () => {
         setLoadingAudit(true);
@@ -117,6 +125,7 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
         if (tab === 'alerts') loadMonitor();
         if (tab === 'uptime') {
             loadUptime();
+            loadMonitor(); // for the default interval and the SSL warning days
             if (canManage) guard(async () => setStatusPage(await fetchStatusPage()));
         }
         if (tab === 'audit') loadAudit();
@@ -163,7 +172,7 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
     const num = (k: 'intervalSec' | 'uptimeIntervalMin' | 'sslWarnDays' | 'alertAfterMin' | 'alertAfterFailures') => (e: React.ChangeEvent<HTMLInputElement>) =>
         settings && setSettings({ ...settings, [k]: Number(e.target.value) });
 
-    const problems = uptime.filter((u) => u.status === null || u.status >= 400 || (u.sslDaysLeft ?? 999) < (settings?.sslWarnDays ?? 14));
+    const problems = uptime.filter((u) => !u.up || (u.status !== null && u.status >= 400 && !u.monitor?.expectedStatus) || (u.sslDaysLeft ?? 999) < (settings?.sslWarnDays ?? 14));
     const shownUptime = uptimeFilter === 'problem' ? problems : uptime;
     const q = auditQuery.toLowerCase();
     const shownAudit = audit.filter((a) => !q || `${a.method} ${a.path} ${a.detail} ${a.ip}`.toLowerCase().includes(q));
@@ -572,8 +581,8 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
 
                     {tab === 'uptime' && (
                         <div className="space-y-3">
-                            <div className="flex items-center gap-2 text-xs">
-                                <span className="text-[var(--muted-foreground)] flex-1">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="text-[var(--muted-foreground)] flex-1 min-w-[min(100%,20rem)]">
                                     {t('mon.uptimeDesc')}
                                 </span>
                                 <select value={uptimeFilter} onChange={(e) => setUptimeFilter(e.target.value as 'all' | 'problem')}
@@ -581,25 +590,23 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                     <option value="all">{t('mon.filterAll', { n: uptime.length })}</option>
                                     <option value="problem">{t('mon.filterProblem', { n: problems.length })}</option>
                                 </select>
+                                {canManage && (
+                                    <Button variant="outline" size="sm" className="gap-1" onClick={() => setMonitorForm('new')}>
+                                        <Plus className="w-3.5 h-3.5" /> {t('mon.addMonitor')}
+                                    </Button>
+                                )}
                                 <Button variant="outline" size="sm" className="gap-1" disabled={checking}
                                     onClick={async () => { setChecking(true); await guard(async () => setUptime(await runUptime())); setChecking(false); }}>
                                     <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} /> {checking ? t('mon.checking') : t('mon.checkNow')}
                                 </Button>
                             </div>
-                            {canManage && (
-                                <form className="flex items-center gap-2" onSubmit={async (e) => {
-                                    e.preventDefault();
-                                    if (!newUrl.trim()) return;
-                                    setAddingUrl(true);
-                                    await guard(async () => { setUptime(await addUptimeUrl(newUrl.trim())); setNewUrl(''); });
-                                    setAddingUrl(false);
-                                }}>
-                                    <Input type="url" required placeholder="https://example.com/health" value={newUrl} onChange={(e) => setNewUrl(e.target.value)}
-                                        aria-label={t('mon.addUrl')} className="h-8 text-xs font-mono max-w-md" />
-                                    <Button type="submit" variant="outline" size="sm" disabled={addingUrl}>
-                                        {addingUrl ? t('mon.checking') : t('mon.addUrl')}
-                                    </Button>
-                                </form>
+                            {monitorForm && (
+                                <UptimeMonitorForm
+                                    monitor={monitorForm === 'new' ? undefined : monitorForm}
+                                    defaultInterval={settings?.uptimeIntervalMin ?? 10}
+                                    onClose={() => setMonitorForm(null)}
+                                    onSaved={(rows) => { setUptime(rows); setMonitorForm(null); }}
+                                />
                             )}
                             {(checking || loadingUptime) && uptime.length === 0 ? (
                                 <div className="border border-[var(--border)] rounded-lg overflow-hidden">
@@ -625,22 +632,43 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                         <tbody className="divide-y divide-[var(--border)]">
                                             {shownUptime.map((u) => {
                                                 const noDns = u.error === 'ENOTFOUND';
-                                                const down = !noDns && (u.status === null || u.status >= 500);
-                                                const warn = !down && u.status !== null && u.status >= 400;
+                                                const down = !noDns && !u.up;
+                                                const warn = !down && u.status !== null && u.status >= 400 && !u.monitor?.expectedStatus;
                                                 const ssl = u.sslDaysLeft;
+                                                const m = u.monitor;
+                                                const open = openTarget === u.domain;
+                                                const label = m?.name || u.domain;
                                                 return (
-                                                    <tr key={u.domain}>
+                                                    <React.Fragment key={`${u.serverId}:${u.domain}`}>
+                                                    <tr>
                                                         <td className="py-1.5 px-3 font-mono">
                                                             <span className="inline-flex items-center gap-1.5">
-                                                                <a href={u.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:underline">
-                                                                    <span className="sensitive">{u.domain}</span> <ExternalLink className="w-3 h-3 opacity-50" />
-                                                                </a>
-                                                                {u.custom && canManage && (
-                                                                    <button type="button" title={t('mon.removeUrl')} aria-label={t('mon.removeUrl')}
-                                                                        className="text-[var(--muted-foreground)] hover:text-red-500"
-                                                                        onClick={() => guard(async () => setUptime(await removeUptimeUrl(u.url)))}>
-                                                                        <Trash2 className="w-3 h-3" />
-                                                                    </button>
+                                                                <button type="button" aria-expanded={open} aria-label={t('mon.showHistory', { name: label })} title={t('mon.responseTime')}
+                                                                    className="p-1 -m-1 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                                                                    onClick={() => setOpenTarget(open ? null : u.domain)}>
+                                                                    <ChevronRight className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-90' : ''}`} />
+                                                                </button>
+                                                                <span className="flex flex-col">
+                                                                    {m?.name && <span className="font-sans font-medium">{m.name}</span>}
+                                                                    {m?.type === 'tcp' ? <span className="sensitive">{u.domain}</span> : (
+                                                                        <a href={u.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:underline">
+                                                                            <span className="sensitive">{u.domain}</span> <ExternalLink className="w-3 h-3 opacity-50" />
+                                                                        </a>
+                                                                    )}
+                                                                </span>
+                                                                {m && canManage && (
+                                                                    <>
+                                                                        <button type="button" title={t('mon.editMonitor')} aria-label={`${t('mon.editMonitor')}: ${label}`}
+                                                                            className="p-1 -m-1 ml-0 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                                                                            onClick={() => setMonitorForm(m)}>
+                                                                            <Pencil className="w-3 h-3" />
+                                                                        </button>
+                                                                        <button type="button" title={t('mon.removeMonitor')} aria-label={`${t('mon.removeMonitor')}: ${label}`}
+                                                                            className="p-1 -m-1 ml-0 text-[var(--muted-foreground)] hover:text-red-500"
+                                                                            onClick={() => removeMonitor(u.domain, label)}>
+                                                                            <Trash2 className="w-3 h-3" />
+                                                                        </button>
+                                                                    </>
                                                                 )}
                                                             </span>
                                                         </td>
@@ -648,8 +676,9 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                         <td className="py-1.5 px-3">
                                                             <span className={`font-mono px-1.5 py-0.5 rounded ${noDns ? 'bg-[var(--muted)] text-[var(--muted-foreground)]' : down ? 'bg-red-500/15 text-red-500' : warn ? 'bg-amber-500/15 text-amber-600' : 'bg-emerald-500/15 text-emerald-600'
                                                                 }`} title={noDns ? t('mon.noDnsHint') : undefined}>
-                                                                {noDns ? t('mon.noDns') : u.status ?? u.error ?? 'ERR'}
+                                                                {noDns ? t('mon.noDns') : u.status ?? (u.up ? t('mon.open') : u.error ?? 'ERR')}
                                                             </span>
+                                                            {down && u.status !== null && u.error && <span className="ml-1.5 text-red-500">{u.error}</span>}
                                                         </td>
                                                         <td className="py-1.5 px-3 text-right font-mono text-[var(--muted-foreground)]">{u.ms != null ? `${u.ms} ms` : '–'}</td>
                                                         <td className="py-1.5 px-3">
@@ -674,6 +703,12 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                             )}
                                                         </td>
                                                     </tr>
+                                                    {open && (
+                                                        <tr>
+                                                            <td colSpan={6} className="p-3 bg-[var(--background)]/40"><ResponseChart target={u.domain} checkedAt={u.checkedAt} /></td>
+                                                        </tr>
+                                                    )}
+                                                    </React.Fragment>
                                                 );
                                             })}
                                         </tbody>
@@ -708,7 +743,7 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                             <label key={u.domain} className="inline-flex items-center gap-1.5 font-mono">
                                                 <input type="checkbox" checked={statusPage.domains.includes(u.domain)}
                                                     onChange={(e) => updateStatusPage({ domains: e.target.checked ? [...statusPage.domains, u.domain] : statusPage.domains.filter((d) => d !== u.domain) })} />
-                                                <span className="sensitive">{u.domain}</span>
+                                                <span className="sensitive">{u.monitor?.name || u.domain}</span>
                                             </label>
                                         ))}
                                     </div>

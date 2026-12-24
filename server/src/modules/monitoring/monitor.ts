@@ -1,16 +1,15 @@
 // Background monitor: polls every server on the backend (no browser needed), keeps history on disk,
 // checks nginx domains for HTTP/SSL health, and sends Discord alerts on state changes.
-import path from 'path';
-import tls from 'tls';
-import { getKv, setKv } from '../../infra/db.js';
+import { addUptimeChecks, deleteUptimeChecks, getKv, setKv, uptimeSummary } from '../../infra/db.js';
 import { getAllServers, updateServer } from '../servers/store.js';
 import { fetchServerMetrics } from '../metrics/service.js';
 import { fetchNginxSites } from '../deployments/service.js';
 import { checkPendingUpdates } from '../software/service.js';
 import { investigate, shouldInvestigate } from './investigate.js';
 import { dropAlerts, dropPending, getActiveAlerts, isActive, isPending, track, type Reading, type Rule } from './alerts.js';
+import { checkHttp, checkTcp, parseMonitor, sslExpiry, type UptimeMonitor } from './uptimeCheck.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
-import { badRequest } from '../../http/errors.js';
+import { badRequest, conflict, notFound } from '../../http/errors.js';
 
 export { acknowledgeAlert, getActiveAlerts } from './alerts.js';
 
@@ -385,6 +384,8 @@ async function pollServers() {
 // ----------------- UPTIME / SSL ----------------- //
 
 export interface UptimeResult {
+  /** Missing in results from before v0.9.0. */
+  up?: boolean;
   serverId: string;
   serverName: string;
   domain: string;
@@ -397,6 +398,8 @@ export interface UptimeResult {
   checkedAt: number;
   /** Added by hand on the Uptime page, not found in an nginx config. */
   custom?: boolean;
+  /** Its settings, when it was added by hand. */
+  monitor?: UptimeMonitor;
   /** Share of checks that were up, 0-100; null when there are no checks in that window. */
   uptime24h?: number | null;
   uptime7d?: number | null;
@@ -406,76 +409,103 @@ export interface UptimeResult {
 
 let uptime: UptimeResult[] = readJSON(UPTIME_FILE, []);
 
-// Per-domain check log: [timestamp, up 1/0]. 7 days at a 5-minute interval.
-const UPTIME_HISTORY_FILE = 'uptime_history';
-const UPTIME_HISTORY_MAX = 2016;
-let uptimeHistory: Record<string, [number, number][]> = readJSON(UPTIME_HISTORY_FILE, {});
-
-export const isUp = (r: Pick<UptimeResult, 'status'>) => r.status !== null && r.status < 500;
-
-export function uptimePercent(log: [number, number][], sinceMs: number, now = Date.now()): number | null {
-  const inWindow = log.filter(([t]) => t >= now - sinceMs);
-  if (!inWindow.length) return null;
-  return Math.round((inWindow.filter(([, up]) => up).length / inWindow.length) * 10000) / 100;
-}
+export const isUp = (r: Pick<UptimeResult, 'status' | 'up'>) => r.up ?? (r.status !== null && r.status < 500);
 
 function recordUptime(results: UptimeResult[]) {
-  for (const r of results) {
-    // A stale nginx domain without DNS is not an outage; don't let it drag the percentage down.
-    if (!r.custom && r.error === 'ENOTFOUND') continue;
-    const log = (uptimeHistory[r.domain] ||= []);
-    log.push([r.checkedAt, isUp(r) ? 1 : 0]);
-    if (log.length > UPTIME_HISTORY_MAX) log.splice(0, log.length - UPTIME_HISTORY_MAX);
-  }
-  writeJSON(UPTIME_HISTORY_FILE, uptimeHistory);
+  // A stale nginx domain without DNS is not an outage; don't let it drag the percentage down.
+  addUptimeChecks(results.filter((r) => r.custom || r.error !== 'ENOTFOUND').map((r) => ({ target: r.domain, t: r.checkedAt, up: isUp(r), ms: r.ms })));
 }
 
-export const getUptime = (): UptimeResult[] => uptime.map((r) => {
-  const log = uptimeHistory[r.domain] || [];
-  return { ...r, uptime24h: uptimePercent(log, 86400000), uptime7d: uptimePercent(log, 7 * 86400000), recent: log.slice(-30).map(([, up]) => up) };
-});
+export const getUptime = (): UptimeResult[] => uptime.map((r) => ({ ...r, up: isUp(r), monitor: monitorOf(r), ...uptimeSummary(r.domain) }));
 
-const CUSTOM_URLS_FILE = 'uptime_custom_urls';
-const MAX_CUSTOM_URLS = 50;
-let customUrls: string[] = readJSON(CUSTOM_URLS_FILE, []);
+// ----------------- MONITORS ADDED BY HAND ----------------- //
 
-// Admin-only input: internal addresses are allowed on purpose (homelab services), so no SSRF blocklist.
-export function normalizeUptimeUrl(raw: unknown): string {
-  const s = String(raw ?? '').trim();
-  if (s.length > 2048) throw badRequest('URL is too long');
-  let u: URL;
-  try { u = new URL(s); } catch { throw badRequest('Invalid URL'); }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw badRequest('URL must use http:// or https://');
-  if (u.username || u.password) throw badRequest('URL must not contain a username or password');
-  u.hash = '';
-  return u.toString();
+const MONITORS_FILE = 'uptime_monitors';
+const MAX_MONITORS = 50;
+// Up to v0.8.0 only URLs were stored. That list stays, for a return to the older version.
+let monitors: UptimeMonitor[] = readJSON<UptimeMonitor[] | null>(MONITORS_FILE, null)
+  ?? readJSON<string[]>('uptime_custom_urls', []).map((target) => ({ type: 'http', target }));
+
+const monitorOf = (r: UptimeResult) => (r.custom ? monitors.find((m) => m.target === r.domain) : undefined);
+
+/** Checks that are running, by target. */
+const busy = new Map<string, Promise<void>>();
+/** When the last regular check of a monitor began. */
+const lastRound = new Map<string, number>(uptime.filter((r) => r.custom).map((r) => [r.domain, r.checkedAt]));
+const intervalOf = (m?: UptimeMonitor) => (m?.intervalMin ?? settings.uptimeIntervalMin) * 60000;
+
+async function checkMonitor(m: UptimeMonitor): Promise<UptimeResult> {
+  const u = new URL(m.target);
+  const [r, expires] = await Promise.all([
+    m.type === 'tcp' ? checkTcp(m.target, m.timeoutSec) : checkHttp(m.target, m),
+    u.protocol === 'https:' ? sslExpiry(u.hostname, Number(u.port) || 443) : null
+  ]);
+  return {
+    ...r, serverId: '', serverName: '', domain: m.target, url: m.target, custom: true, monitor: m,
+    sslExpires: expires?.toISOString() || null,
+    sslDaysLeft: expires ? Math.floor((expires.getTime() - Date.now()) / 86400000) : null,
+    checkedAt: Date.now()
+  };
 }
 
-export async function addCustomUrl(raw: unknown): Promise<UptimeResult[]> {
-  const url = normalizeUptimeUrl(raw);
-  if (!customUrls.includes(url)) {
-    if (customUrls.length >= MAX_CUSTOM_URLS) throw badRequest(`At most ${MAX_CUSTOM_URLS} URLs`);
-    customUrls = [...customUrls, url];
-    writeJSON(CUSTOM_URLS_FILE, customUrls);
-  }
-  const r = await checkCustomUrl(url);
+/** Domains first, then the monitors in the order they were added. */
+function storeMonitorResults(fresh: UptimeResult[]) {
+  const all = new Map(uptime.filter((r) => r.custom).map((r) => [r.domain, r]));
+  for (const r of fresh) all.set(r.domain, r);
+  uptime = [...uptime.filter((r) => !r.custom), ...monitors.flatMap((m) => all.get(m.target) ?? [])];
+  writeJSON(UPTIME_FILE, uptime);
+}
+
+/** A regular check: it counts for the uptime percentage. */
+async function checkRound(m: UptimeMonitor) {
+  lastRound.set(m.target, Date.now());
+  const r = await checkMonitor(m);
+  // Edited or removed while it was checked: the result says nothing about the new settings.
+  if (!monitors.includes(m)) return;
   applyUptimeAlerts([r]);
   recordUptime([r]);
-  uptime = [...uptime.filter((x) => !(x.custom && x.url === url)), r];
-  writeJSON(UPTIME_FILE, uptime);
+  storeMonitorResults([r]);
+  lastUptimeRun = Date.now();
   scheduleRecheck();
+}
+
+/** Each on its own, so a slow one does not hold up the others. One that is already running is waited for. */
+async function checkMonitors(list: UptimeMonitor[]) {
+  for (const { target } of list) {
+    if (busy.has(target)) continue;
+    const run: Promise<void> = checkRound(monitors.find((m) => m.target === target)!).finally(() => {
+      if (busy.get(target) === run) busy.delete(target);
+    });
+    busy.set(target, run);
+  }
+  await Promise.all(list.map((m) => busy.get(m.target)));
+}
+
+const DUE_TICK_MS = 15000;
+// Half a tick early rather than a whole one late: otherwise "every minute" slowly drifts.
+export const dueMonitors = (now = Date.now()) => monitors.filter((m) => now - (lastRound.get(m.target) ?? 0) >= intervalOf(m) - DUE_TICK_MS / 2);
+
+export async function saveMonitor(body: unknown, isNew: boolean): Promise<UptimeResult[]> {
+  const m = parseMonitor(body);
+  const old = monitors.find((x) => x.target === m.target);
+  if (isNew && old) throw conflict('This address is already monitored');
+  if (!isNew && !old) throw notFound('This monitor no longer exists');
+  if (isNew && monitors.length >= MAX_MONITORS) throw badRequest(`At most ${MAX_MONITORS} monitors`);
+  monitors = old ? monitors.map((x) => (x === old ? m : x)) : [...monitors, m];
+  writeJSON(MONITORS_FILE, monitors);
+  busy.delete(m.target); // a check with the old settings may still run; its result is dropped
+  await checkMonitors([m]);
   return getUptime();
 }
 
-export function removeCustomUrl(url: string): UptimeResult[] {
-  customUrls = customUrls.filter((u) => u !== url);
-  writeJSON(CUSTOM_URLS_FILE, customUrls);
-  uptime = uptime.filter((x) => !(x.custom && x.url === url));
-  writeJSON(UPTIME_FILE, uptime);
-  delete uptimeHistory[url];
-  writeJSON(UPTIME_HISTORY_FILE, uptimeHistory);
-  // Drop silently: a "back up" notification for a URL the user just removed would be noise.
-  dropAlerts((key) => urlOfKey(key) === url);
+export function removeMonitor(target: string): UptimeResult[] {
+  monitors = monitors.filter((m) => m.target !== target);
+  writeJSON(MONITORS_FILE, monitors);
+  lastRound.delete(target);
+  storeMonitorResults([]);
+  deleteUptimeChecks(target);
+  // Drop silently: a "back up" notification for something the user just removed would be noise.
+  dropAlerts((key) => urlOfKey(key) === target);
   return getUptime();
 }
 
@@ -485,43 +515,6 @@ const IP_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 export function pickDomains(all: string[]): string[] {
   const set = new Set(all.map((d) => d.trim().toLowerCase()).filter((d) => d && d !== '_' && d !== 'localhost' && !IP_RE.test(d) && d.includes('.') && !d.includes('*')));
   return [...set].filter((d) => !(d.startsWith('www.') && set.has(d.slice(4)))).sort();
-}
-
-function sslExpiry(host: string, port = 443): Promise<Date | null> {
-  return new Promise((resolve) => {
-    const sock = tls.connect({ host, port, servername: host, rejectUnauthorized: false, timeout: 8000 }, () => {
-      const cert = sock.getPeerCertificate();
-      sock.end();
-      resolve(cert?.valid_to ? new Date(cert.valid_to) : null);
-    });
-    sock.on('error', () => resolve(null));
-    sock.on('timeout', () => { sock.destroy(); resolve(null); });
-  });
-}
-
-async function checkUrl(url: string): Promise<{ status: number | null; ms: number | null; error?: string }> {
-  const start = Date.now();
-  try {
-    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10000), headers: { 'User-Agent': '7Server-Uptime/1.0' } });
-    await res.body?.cancel();
-    return { status: res.status, ms: Date.now() - start };
-  } catch (e: any) {
-    return { status: null, ms: null, error: e.cause?.code || e.name || e.message };
-  }
-}
-
-async function checkCustomUrl(url: string): Promise<UptimeResult> {
-  const u = new URL(url);
-  const [r, expires] = await Promise.all([
-    checkUrl(url),
-    u.protocol === 'https:' ? sslExpiry(u.hostname, Number(u.port) || 443) : Promise.resolve(null)
-  ]);
-  return {
-    serverId: '', serverName: '', domain: url, url, status: r.status, ms: r.ms, error: r.error, custom: true,
-    sslExpires: expires?.toISOString() || null,
-    sslDaysLeft: expires ? Math.floor((expires.getTime() - Date.now()) / 86400000) : null,
-    checkedAt: Date.now()
-  };
 }
 
 /** "url:<domain or URL>:<kind>" -> the domain or URL; null for other keys. */
@@ -539,7 +532,9 @@ export function applyUptimeAlerts(results: UptimeResult[]) {
       continue;
     }
     const where = r.serverName ? ` on ${esc(r.serverName)}` : '';
-    setAlert(`url:${r.domain}:down`, r.serverId, !isUp(r), `${esc(r.domain)} DOWN (${r.status ?? esc(r.error || 'no response')})${where}`, `${esc(r.domain)} is back up (${r.status})`,
+    const label = esc(r.monitor?.name ? `${r.monitor.name} (${r.domain})` : r.domain);
+    const why = [r.status, r.error && esc(r.error)].filter(Boolean).join(', ') || 'no response';
+    setAlert(`url:${r.domain}:down`, r.serverId, !isUp(r), `${label} DOWN (${why})${where}`, `${label} is back up (${r.status ?? `${r.ms} ms`})`,
       { failures: settings.alertAfterFailures });
     if (r.sslDaysLeft === null || r.sslDaysLeft === undefined) {
       // Not read this time, so nothing is known about it, unless the site now works without HTTPS.
@@ -551,12 +546,12 @@ export function applyUptimeAlerts(results: UptimeResult[]) {
 }
 
 async function checkDomain(serverId: string, serverName: string, domain: string): Promise<UptimeResult> {
-  const [expires, https] = await Promise.all([sslExpiry(domain), checkUrl(`https://${domain}`)]);
+  const [expires, https] = await Promise.all([sslExpiry(domain), checkHttp(`https://${domain}`)]);
   // Sites without TLS: fall back to plain http.
-  const r = https.status === null ? { ...(await checkUrl(`http://${domain}`)), url: `http://${domain}` } : { ...https, url: `https://${domain}` };
+  const r = https.status === null ? { ...(await checkHttp(`http://${domain}`)), url: `http://${domain}` } : { ...https, url: `https://${domain}` };
   const daysLeft = expires ? Math.floor((expires.getTime() - Date.now()) / 86400000) : null;
   return {
-    serverId, serverName, domain, url: r.url, status: r.status, ms: r.ms, error: r.error,
+    ...r, serverId, serverName, domain,
     sslExpires: expires?.toISOString() || null, sslDaysLeft: daysLeft, checkedAt: Date.now()
   };
 }
@@ -565,12 +560,16 @@ async function checkDomain(serverId: string, serverName: string, domain: string)
 // interval (up to a day) later. Not part of the uptime percentage: that has one entry per interval.
 const RECHECK_MS = 60000;
 let recheckTimer: NodeJS.Timeout | null = null;
-const awaitsRecheck = (r: UptimeResult) => isPending(`url:${r.domain}:down`);
+const awaitsRecheck = (r: UptimeResult) => intervalOf(monitorOf(r)) > RECHECK_MS && isPending(`url:${r.domain}:down`);
 
 function scheduleRecheck() {
-  if (recheckTimer) clearTimeout(recheckTimer);
-  recheckTimer = null;
-  if (!settings.enabled || settings.uptimeIntervalMin * 60000 <= RECHECK_MS || !uptime.some(awaitsRecheck)) return;
+  if (!settings.enabled || !uptime.some(awaitsRecheck)) {
+    if (recheckTimer) clearTimeout(recheckTimer);
+    recheckTimer = null;
+    return;
+  }
+  // Not started again: monitors finish all the time, which would put it off forever.
+  if (recheckTimer) return;
   recheckTimer = setTimeout(() => {
     recheckTimer = null;
     recheckFailed().catch((e) => console.warn('[monitor] recheck failed:', e.message));
@@ -578,10 +577,14 @@ function scheduleRecheck() {
 }
 
 async function recheckFailed() {
-  if (uptimeInFlight) return; // the full round checks them too
-  const fresh = await Promise.all(uptime.filter(awaitsRecheck).map((r) => (r.custom ? checkCustomUrl(r.url) : checkDomain(r.serverId, r.serverName, r.domain))));
-  // Removed, or settled by a full round, while this one was running.
-  const wanted = fresh.filter(awaitsRecheck);
+  // Not what failed only seconds ago (the next recheck takes it), or what a regular round is checking now.
+  const waiting = uptime.filter((r) => awaitsRecheck(r) && Date.now() - r.checkedAt >= RECHECK_MS / 2 && !(r.custom ? busy.has(r.domain) : uptimeInFlight));
+  const fresh = await Promise.all(waiting.map((r) => {
+    const m = monitorOf(r);
+    return m ? checkMonitor(m) : checkDomain(r.serverId, r.serverName, r.domain);
+  }));
+  // Removed, edited, or settled by a regular round, while this one was running.
+  const wanted = fresh.filter((r) => awaitsRecheck(r) && (!r.monitor || monitors.includes(r.monitor)));
   applyUptimeAlerts(wanted);
   uptime = uptime.map((r) => wanted.find((w) => w.domain === r.domain && w.serverId === r.serverId) ?? r);
   writeJSON(UPTIME_FILE, uptime);
@@ -592,9 +595,14 @@ let uptimeRunning = false;
 let uptimeInFlight: Promise<void> | null = null;
 export let lastUptimeRun: number | null = null;
 
-// Concurrent callers (timer + "Cek sekarang") share one run instead of getting stale results.
-export function runUptimeChecks(): Promise<void> {
+// Concurrent callers (timer + "Check now") share one run instead of getting stale results.
+function checkDomains(): Promise<void> {
   return (uptimeInFlight ||= doUptimeChecks().finally(() => { uptimeInFlight = null; }));
+}
+
+/** Everything, whether it is due or not. */
+export async function runUptimeChecks(): Promise<void> {
+  await Promise.all([checkDomains(), checkMonitors(monitors)]);
 }
 
 async function doUptimeChecks() {
@@ -614,20 +622,19 @@ async function doUptimeChecks() {
       }
       results.push(...await Promise.all(domains.map((domain) => checkDomain(s.id, s.name, domain))));
     }
-    results.push(...await Promise.all(customUrls.map(checkCustomUrl)));
     // A round can take a while: leave out what was removed in the meantime.
     const serverIds = new Set(getAllServers().map((s) => s.id));
-    results = results.filter((r) => (r.custom ? customUrls.includes(r.url) : serverIds.has(r.serverId)));
+    results = results.filter((r) => serverIds.has(r.serverId));
     applyUptimeAlerts(results);
     dropAlertsOfDeletedServers();
-    const known = new Set([...results.map((r) => r.domain), ...customUrls]);
+    const known = new Set([...results.map((r) => r.domain), ...monitors.map((m) => m.target)]);
     dropAlerts((key, serverId) => {
       const url = urlOfKey(key);
       return url !== null && !known.has(url) && !(serverId && unread.has(serverId));
     });
     // shortcut: history of a domain removed from nginx is kept (capped per domain), not pruned; pruning here would also wipe domains of a server that is briefly unreachable.
     recordUptime(results);
-    uptime = results;
+    uptime = [...results, ...uptime.filter((r) => r.custom)];
     lastUptimeRun = Date.now();
     writeJSON(UPTIME_FILE, uptime);
     scheduleRecheck();
@@ -665,7 +672,8 @@ function restart() {
   timers = [];
   if (!settings.enabled) return;
   timers.push(setInterval(pollServers, settings.intervalSec * 1000));
-  timers.push(setInterval(runUptimeChecks, settings.uptimeIntervalMin * 60000));
+  timers.push(setInterval(checkDomains, settings.uptimeIntervalMin * 60000));
+  timers.push(setInterval(() => { checkMonitors(dueMonitors()).catch((e) => console.warn('[monitor] uptime check failed:', e.message)); }, DUE_TICK_MS));
   timers.push(setInterval(runUpdateChecks, UPDATES_INTERVAL_MS));
 }
 
@@ -677,9 +685,9 @@ export function startMonitor() {
   restart();
   if (settings.enabled) {
     setTimeout(pollServers, 3000);
-    setTimeout(runUptimeChecks, 15000);
+    setTimeout(checkDomains, 15000);
     setTimeout(runUpdateChecks, 60000);
   }
 }
 
-export const getStatus = () => ({ lastMetricsRun, lastUptimeRun, metricsRunning, uptimeRunning, activeAlerts: getActiveAlerts() });
+export const getStatus = () => ({ lastMetricsRun, lastUptimeRun, metricsRunning, uptimeRunning: uptimeRunning || busy.size > 0, activeAlerts: getActiveAlerts() });
