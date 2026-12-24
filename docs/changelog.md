@@ -4,6 +4,29 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 
 ---
 
+## v0.10.0 — A Year of Metrics, Faster SSH & a New Sign-in Screen
+
+### Before you update
+- **SSH connections stay open for a while.** 7Server now keeps a connection for 90 seconds after the last command and uses it again. Set `SSH_IDLE_SECONDS` to change that, or to `0` to connect for every command as before.
+- **Going back to v0.9.0** keeps everything except the metric history, which starts empty there.
+
+### Speed
+- **Commands share SSH connections.** In our test with a delay of 40 ms to the server, a command went from 393 to 85 ms, and opening a folder from 689 to 377 ms. The server also sees far fewer logins.
+- Downloads, S3 uploads and the terminal keep a connection of their own, so they do not slow down the rest.
+- A download now stops on the server when you close the browser tab.
+
+### Monitoring
+- **CPU, RAM and disk history for up to a year.** The chart on a server's Overview now also shows 7 days, 30 days and 1 year. Short peaks stay visible in the long views. The last 24 hours you already have are kept.
+- `METRICS_KEEP_DAYS` sets how long the history is kept (365 days).
+- A connection that breaks while measuring is no longer drawn as 0%.
+
+### Dashboard
+- **New sign-in and first-start screens**, with larger fields, errors next to the field and in your language, and help for a forgotten password. The first start says where to find the setup code.
+- **No more white scrollbars** in the dark theme.
+- Colors in the dashboard now follow its own theme button. Before, some followed the theme of your system.
+
+---
+
 ## v0.9.0 — Migrations, Workers, Several Domains & Calmer Alerts
 
 ### Before you update

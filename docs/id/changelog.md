@@ -4,6 +4,29 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 
 ---
 
+## v0.10.0 — Metrik Setahun, SSH Lebih Cepat & Layar Login Baru
+
+### Sebelum memperbarui
+- **Koneksi SSH dibiarkan terbuka sebentar.** 7Server kini menyimpan koneksi selama 90 detik setelah perintah terakhir dan memakainya lagi. Atur `SSH_IDLE_SECONDS` untuk mengubahnya, atau `0` agar setiap perintah membuat koneksi sendiri seperti sebelumnya.
+- **Kembali ke v0.9.0** mempertahankan semuanya kecuali riwayat metrik, yang di sana mulai dari kosong.
+
+### Kecepatan
+- **Perintah berbagi koneksi SSH.** Di pengujian kami dengan jeda 40 ms ke server, satu perintah turun dari 393 ke 85 ms, dan membuka folder dari 689 ke 377 ms. Login yang tercatat di server juga jauh lebih sedikit.
+- Unduhan, unggahan ke S3, dan terminal tetap memakai koneksi sendiri, jadi tidak memperlambat yang lain.
+- Unduhan kini berhenti di server saat kamu menutup tab browser.
+
+### Monitoring
+- **Riwayat CPU, RAM, dan disk sampai setahun.** Grafik di Overview server kini juga menampilkan 7 hari, 30 hari, dan 1 tahun. Lonjakan singkat tetap terlihat di rentang panjang. Data 24 jam terakhir yang sudah ada tetap disimpan.
+- `METRICS_KEEP_DAYS` mengatur lama riwayat disimpan (365 hari).
+- Koneksi yang putus saat pengukuran tidak lagi digambar sebagai 0%.
+
+### Dashboard
+- **Layar login dan layar pertama kali yang baru**, dengan kolom lebih besar, pesan error di dekat kolomnya dan dalam bahasamu, serta bantuan saat lupa password. Layar pertama kali menjelaskan letak kode setup.
+- **Tidak ada lagi scrollbar putih** di tema gelap.
+- Warna di dashboard kini mengikuti tombol temanya sendiri. Sebelumnya sebagian mengikuti tema sistemmu.
+
+---
+
 ## v0.9.0 — Migrasi, Worker, Beberapa Domain & Alert yang Lebih Tenang
 
 ### Sebelum memperbarui
