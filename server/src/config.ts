@@ -41,6 +41,8 @@ export const config = {
   /** Treat Docker bridge peers (172.16/12) as internal for the AI gateway. Off by default: with
    * published ports Docker can make internet callers look like the bridge gateway. */
   trustDockerBridge: process.env.AI_GATEWAY_TRUST_DOCKER_BRIDGE === '1',
+  /** How long an unused SSH connection stays open for the next command. 0: log in for every command. */
+  sshIdleSeconds: atLeastZero(process.env.SSH_IDLE_SECONDS, 90),
   /** Free disk space a deploy needs, in MB. 0: no check. */
   deployMinFreeMb: atLeastZero(process.env.DEPLOY_MIN_FREE_MB, 1024),
   /** Docker build cache kept on a server after a deploy, in GB. 0: never cleaned up. */

@@ -155,7 +155,7 @@ export async function uploadArchive(
         signal?.removeEventListener('abort', stop);
       }
       return { key, size };
-    });
+    }, { bulk: true });
   } finally {
     s3.destroy();
   }
@@ -233,7 +233,7 @@ export async function pullArchive(destId: string, target: ServerCredentials, key
       const ws = sftp.createWriteStream(partial, { mode: 0o600 }); // dumps can hold credentials and user data
       ws.on('error', ignoreLate);
       return pipeline(body, ws);
-    });
+    }, { bulk: true });
     const moved = await executeAsRoot(target, `mv -f ${sq(partial)} ${sq(remote)}`);
     if (moved.code !== 0) throw new Error(moved.stderr.trim() || `Could not write ${remote}`);
   } catch (err) {

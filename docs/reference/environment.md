@@ -15,6 +15,7 @@
 | `DEPLOY_MIN_FREE_MB` | `1024` | Free disk space a server needs before a deploy starts, in MB. `0` turns the check off. |
 | `DEPLOY_BUILD_CACHE_GB` | `5` | Docker build cache kept on a server after a deploy, in GB. `0` never cleans it up. |
 | `DEPLOY_HISTORY_KEEP` | `50` | Deploys kept per app, with their logs (5 to 1000). |
+| `SSH_IDLE_SECONDS` | `90` | How long an unused SSH connection to a server stays open, so the next command needs no new login. `0` logs in for every command. |
 
 ---
 
