@@ -8,8 +8,11 @@ import { fetchServerMetrics } from '../metrics/service.js';
 import { fetchNginxSites } from '../deployments/service.js';
 import { checkPendingUpdates } from '../software/service.js';
 import { investigate, shouldInvestigate } from './investigate.js';
+import { dropAlerts, dropPending, getActiveAlerts, isActive, isPending, track, type Reading, type Rule } from './alerts.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { badRequest } from '../../http/errors.js';
+
+export { acknowledgeAlert, getActiveAlerts } from './alerts.js';
 
 // Settings, metric history, alert history and uptime results are single values in 7server.db (kv table).
 const SETTINGS_FILE = 'monitor_settings';
@@ -32,6 +35,10 @@ export interface MonitorSettings {
   intervalSec: number;
   uptimeIntervalMin: number;
   sslWarnDays: number;
+  /** Failed checks in a row before a server or site counts as down. */
+  alertAfterFailures: number;
+  /** Minutes CPU, RAM or disk must stay above its limit; 0 = alert at once. */
+  alertAfterMin: number;
   thresholds: Thresholds;
   notifyEvents: NotifyEvents;
   discordWebhook: string; // stored encrypted
@@ -49,6 +56,8 @@ const DEFAULTS: MonitorSettings = {
   intervalSec: 60,
   uptimeIntervalMin: 5,
   sslWarnDays: 14,
+  alertAfterFailures: 2,
+  alertAfterMin: 5,
   thresholds: { cpu: 90, mem: 90, disk: 90 },
   notifyEvents: { ...DEFAULT_EVENTS },
   discordWebhook: '',
@@ -103,6 +112,8 @@ export function updateSettings(input: any) {
     intervalSec: clamp(input?.intervalSec, 30, 3600, settings.intervalSec),
     uptimeIntervalMin: clamp(input?.uptimeIntervalMin, 1, 1440, settings.uptimeIntervalMin),
     sslWarnDays: clamp(input?.sslWarnDays, 1, 90, settings.sslWarnDays),
+    alertAfterFailures: clamp(input?.alertAfterFailures, 1, 10, settings.alertAfterFailures),
+    alertAfterMin: clamp(input?.alertAfterMin, 0, 60, settings.alertAfterMin),
     thresholds: {
       cpu: clamp(t.cpu, 1, 100, settings.thresholds.cpu),
       mem: clamp(t.mem, 1, 100, settings.thresholds.mem),
@@ -128,6 +139,7 @@ export function updateSettings(input: any) {
       input?.customWebhookUrl === null ? '' : input?.customWebhookUrl ? encrypt(validateCustomWebhook(input.customWebhookUrl)) : settings.customWebhookUrl
   };
   writeJSON(SETTINGS_FILE, settings);
+  if (!settings.enabled) dropAlerts(() => true); // nothing checks them any more, so they could never end
   restart();
   return getSettings();
 }
@@ -289,59 +301,50 @@ function shouldNotifyKey(key: string): boolean {
   return true;
 }
 
-// Keys currently in alert, e.g. "srv:<id>:cpu", "srv:<id>:down", "url:<domain>:down". Only transitions notify.
-const activeAlerts = new Map<string, { since: number; message: string; acknowledged?: boolean }>();
-
-function setAlert(key: string, on: boolean, message: string, recoverMessage: string) {
-  const was = activeAlerts.has(key);
-  if (on && !was) {
-    activeAlerts.set(key, { since: Date.now(), message, acknowledged: false });
+// Keys: "srv:<id>:cpu", "srv:<id>:down", "url:<domain>:down", ... Only transitions notify.
+function setAlert(key: string, serverId: string, reading: Reading, message: string, recoverMessage: string, rule?: Rule, now?: number) {
+  const change = track(key, reading, message, serverId || undefined, rule, now);
+  if (change === 'triggered') {
     pushAlertHistory(key, 'triggered', message);
     if (shouldNotifyKey(key)) notify(`🔴 ${message}`, 'alert');
-    maybeInvestigate(key, message);
-  } else if (!on && was) {
-    activeAlerts.delete(key);
+    maybeInvestigate(key, serverId, message);
+  } else if (change === 'recovered') {
     pushAlertHistory(key, 'recovered', recoverMessage);
     if (shouldNotifyKey(key)) notify(`✅ ${recoverMessage}`, 'ok');
-  } else if (on) {
-    activeAlerts.get(key)!.message = message;
   }
 }
 
-// srv:<id>:<kind> carries the server id; url:<domain>:down is mapped back through the uptime results.
-function serverIdForAlert(key: string): string | null {
-  if (key.startsWith('srv:')) return key.split(':')[1] || null;
-  const domain = key.slice(4, key.lastIndexOf(':'));
-  return uptime.find((r) => r.domain === domain && r.serverId)?.serverId || null;
+/** Drops the alerts of servers that were deleted, silently: "back online" would be wrong. */
+export function dropAlertsOfDeletedServers() {
+  const ids = new Set(getAllServers().map((s) => s.id));
+  dropAlerts((_key, serverId) => !!serverId && !ids.has(serverId));
 }
 
-function maybeInvestigate(key: string, message: string) {
-  if (!settings.aiInvestigate || !shouldNotifyKey(key) || !shouldInvestigate(key)) return;
-  const serverId = serverIdForAlert(key);
-  if (!serverId) return;
+function maybeInvestigate(key: string, serverId: string, message: string) {
+  if (!serverId || !settings.aiInvestigate || !shouldNotifyKey(key) || !shouldInvestigate(key)) return;
   const plain = message.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
   investigate(key, serverId, plain)
     .then((summary) => { if (summary) notify(`🤖 **AI check** · ${message}\n${esc(summary)}`, 'info'); })
     .catch((e) => console.warn('[monitor] AI investigation failed:', e.message));
 }
 
-export function acknowledgeAlert(key: string): boolean {
-  const item = activeAlerts.get(key);
-  if (!item) return false;
-  item.acknowledged = true;
-  return true;
-}
+// Points below the limit before a metric counts as normal again, so a value around the limit is one alert, not ten.
+const RECOVERY_MARGIN = 5;
 
-export const getActiveAlerts = () => [...activeAlerts.entries()].map(([key, v]) => ({ key, ...v }));
-
-export function evaluateMetrics(name: string, id: string, m: any, t: Thresholds) {
+export function evaluateMetrics(name: string, id: string, m: any, t: Thresholds, now = Date.now()) {
+  // The connection was lost halfway, or the probe could not run: all zeros, which is not "back to normal".
+  if (m.memory?.totalMB === 0 && m.disk?.totalMB === 0) return;
   const checks: [string, string, number, number][] = [
     ['cpu', 'CPU', m.cpuUsagePercent || 0, t.cpu],
     ['mem', 'RAM', m.memory?.usedPercent || 0, t.mem],
     ['disk', 'Disk', m.disk?.usedPercent || 0, t.disk]
   ];
   for (const [k, label, v, limit] of checks) {
-    setAlert(`srv:${id}:${k}`, v >= limit, `**${esc(name)}**: ${label} at ${v}% (limit ${limit}%)`, `**${esc(name)}**: ${label} back to normal (${v}%)`);
+    const normalBelow = Math.max(limit - RECOVERY_MARGIN, 1);
+    const reading: Reading = v >= limit ? true : v >= normalBelow ? 'hold' : false;
+    const note = reading === true ? `limit ${limit}%` : `limit ${limit}%, normal below ${normalBelow}%`;
+    setAlert(`srv:${id}:${k}`, id, reading, `**${esc(name)}**: ${label} at ${v}% (${note})`, `**${esc(name)}**: ${label} back to normal (${v}%)`,
+      { minutes: settings.alertAfterMin }, now);
   }
 }
 
@@ -353,18 +356,23 @@ export let lastMetricsRun: number | null = null;
 async function pollServers() {
   if (metricsRunning) return; // never overlap: a slow SSH host must not stack ticks
   metricsRunning = true;
+  const now = Date.now();
   try {
+    dropAlertsOfDeletedServers();
     const servers = getAllServers(true);
     await Promise.all(servers.map(async (s) => {
       try {
         const m = await fetchServerMetrics(s);
+        if (!updateServer(s.id, { status: 'online', lastChecked: new Date().toISOString(), metrics: m })) return; // deleted meanwhile
         recordHistory(s.id, m);
-        updateServer(s.id, { status: 'online', lastChecked: new Date().toISOString(), metrics: m });
-        setAlert(`srv:${s.id}:down`, false, '', `**${esc(s.name)}** (${s.host}) is back online`);
-        evaluateMetrics(s.name, s.id, m, settings.thresholds);
+        setAlert(`srv:${s.id}:down`, s.id, false, '', `**${esc(s.name)}** (${s.host}) is back online`);
+        evaluateMetrics(s.name, s.id, m, settings.thresholds, now);
       } catch (e: any) {
-        updateServer(s.id, { status: 'offline', lastChecked: new Date().toISOString() });
-        setAlert(`srv:${s.id}:down`, true, `**${esc(s.name)}** (${s.host}) is unreachable: ${esc(e.message)}`, '');
+        if (!updateServer(s.id, { status: 'offline', lastChecked: new Date().toISOString() })) return;
+        const down = `srv:${s.id}:down`;
+        setAlert(down, s.id, true, `**${esc(s.name)}** (${s.host}) is unreachable: ${esc(e.message)}`, '', { failures: settings.alertAfterFailures }, now);
+        // Time offline is not time above a limit. One missed poll is ignored: a busy server is slow to answer.
+        if (isActive(down)) dropPending((key) => key.startsWith(`srv:${s.id}:`));
       }
     }));
     lastMetricsRun = Date.now();
@@ -451,10 +459,11 @@ export async function addCustomUrl(raw: unknown): Promise<UptimeResult[]> {
     writeJSON(CUSTOM_URLS_FILE, customUrls);
   }
   const r = await checkCustomUrl(url);
-  applyUptimeAlerts(r);
+  applyUptimeAlerts([r]);
   recordUptime([r]);
   uptime = [...uptime.filter((x) => !(x.custom && x.url === url)), r];
   writeJSON(UPTIME_FILE, uptime);
+  scheduleRecheck();
   return getUptime();
 }
 
@@ -466,8 +475,7 @@ export function removeCustomUrl(url: string): UptimeResult[] {
   delete uptimeHistory[url];
   writeJSON(UPTIME_HISTORY_FILE, uptimeHistory);
   // Drop silently: a "back up" notification for a URL the user just removed would be noise.
-  activeAlerts.delete(`url:${url}:down`);
-  activeAlerts.delete(`url:${url}:ssl`);
+  dropAlerts((key) => urlOfKey(key) === url);
   return getUptime();
 }
 
@@ -516,14 +524,68 @@ async function checkCustomUrl(url: string): Promise<UptimeResult> {
   };
 }
 
-function applyUptimeAlerts(r: UptimeResult) {
-  // ENOTFOUND on an nginx domain = a stale config, not an outage: shown, never alerted.
-  // A URL the user typed in has no such excuse, so it alerts.
-  const down = (r.custom || r.error !== 'ENOTFOUND') && (r.status === null || r.status >= 500);
-  const where = r.serverName ? ` on ${esc(r.serverName)}` : '';
-  setAlert(`url:${r.domain}:down`, down, `${esc(r.domain)} DOWN (${r.status ?? esc(r.error || 'no response')})${where}`, `${esc(r.domain)} is back up (${r.status})`);
-  const sslBad = r.sslDaysLeft !== null && r.sslDaysLeft !== undefined && r.sslDaysLeft < settings.sslWarnDays;
-  setAlert(`url:${r.domain}:ssl`, sslBad, `SSL ${esc(r.domain)} expires in ${r.sslDaysLeft} days`, `SSL ${esc(r.domain)} renewed (${r.sslDaysLeft} days left)`);
+/** "url:<domain or URL>:<kind>" -> the domain or URL; null for other keys. */
+const urlOfKey = (key: string) => (key.startsWith('url:') ? key.slice(4, key.lastIndexOf(':')) : null);
+
+/** One round of checks. A domain that is in the nginx config of two servers counts once. */
+export function applyUptimeAlerts(results: UptimeResult[]) {
+  const byDomain = new Map<string, UptimeResult>();
+  for (const r of results) if (!byDomain.has(r.domain)) byDomain.set(r.domain, r);
+  for (const r of byDomain.values()) {
+    // ENOTFOUND on an nginx domain = a stale config, not an outage: shown, never alerted.
+    // A URL the user typed in has no such excuse, so it alerts.
+    if (!r.custom && r.error === 'ENOTFOUND') {
+      dropAlerts((key) => urlOfKey(key) === r.domain);
+      continue;
+    }
+    const where = r.serverName ? ` on ${esc(r.serverName)}` : '';
+    setAlert(`url:${r.domain}:down`, r.serverId, !isUp(r), `${esc(r.domain)} DOWN (${r.status ?? esc(r.error || 'no response')})${where}`, `${esc(r.domain)} is back up (${r.status})`,
+      { failures: settings.alertAfterFailures });
+    if (r.sslDaysLeft === null || r.sslDaysLeft === undefined) {
+      // Not read this time, so nothing is known about it, unless the site now works without HTTPS.
+      if (isUp(r) && r.url.startsWith('http:')) dropAlerts((key) => key === `url:${r.domain}:ssl`);
+      continue;
+    }
+    setAlert(`url:${r.domain}:ssl`, r.serverId, r.sslDaysLeft < settings.sslWarnDays, `SSL ${esc(r.domain)} expires in ${r.sslDaysLeft} days`, `SSL ${esc(r.domain)} renewed (${r.sslDaysLeft} days left)`);
+  }
+}
+
+async function checkDomain(serverId: string, serverName: string, domain: string): Promise<UptimeResult> {
+  const [expires, https] = await Promise.all([sslExpiry(domain), checkUrl(`https://${domain}`)]);
+  // Sites without TLS: fall back to plain http.
+  const r = https.status === null ? { ...(await checkUrl(`http://${domain}`)), url: `http://${domain}` } : { ...https, url: `https://${domain}` };
+  const daysLeft = expires ? Math.floor((expires.getTime() - Date.now()) / 86400000) : null;
+  return {
+    serverId, serverName, domain, url: r.url, status: r.status, ms: r.ms, error: r.error,
+    sslExpires: expires?.toISOString() || null, sslDaysLeft: daysLeft, checkedAt: Date.now()
+  };
+}
+
+// A site that just failed is checked again after a minute, so a real outage is not reported a whole
+// interval (up to a day) later. Not part of the uptime percentage: that has one entry per interval.
+const RECHECK_MS = 60000;
+let recheckTimer: NodeJS.Timeout | null = null;
+const awaitsRecheck = (r: UptimeResult) => isPending(`url:${r.domain}:down`);
+
+function scheduleRecheck() {
+  if (recheckTimer) clearTimeout(recheckTimer);
+  recheckTimer = null;
+  if (!settings.enabled || settings.uptimeIntervalMin * 60000 <= RECHECK_MS || !uptime.some(awaitsRecheck)) return;
+  recheckTimer = setTimeout(() => {
+    recheckTimer = null;
+    recheckFailed().catch((e) => console.warn('[monitor] recheck failed:', e.message));
+  }, RECHECK_MS);
+}
+
+async function recheckFailed() {
+  if (uptimeInFlight) return; // the full round checks them too
+  const fresh = await Promise.all(uptime.filter(awaitsRecheck).map((r) => (r.custom ? checkCustomUrl(r.url) : checkDomain(r.serverId, r.serverName, r.domain))));
+  // Removed, or settled by a full round, while this one was running.
+  const wanted = fresh.filter(awaitsRecheck);
+  applyUptimeAlerts(wanted);
+  uptime = uptime.map((r) => wanted.find((w) => w.domain === r.domain && w.serverId === r.serverId) ?? r);
+  writeJSON(UPTIME_FILE, uptime);
+  scheduleRecheck();
 }
 
 let uptimeRunning = false;
@@ -538,34 +600,37 @@ export function runUptimeChecks(): Promise<void> {
 async function doUptimeChecks() {
   uptimeRunning = true;
   try {
-    const results: UptimeResult[] = [];
+    let results: UptimeResult[] = [];
+    const unread = new Set<string>(); // servers whose nginx config could not be read: their domains may still exist
     for (const s of getAllServers(true)) {
       let domains: string[] = [];
       try {
-        const { sites } = await fetchNginxSites(s);
+        const { sites, configTest } = await fetchNginxSites(s);
+        if (!configTest) throw new Error('no output'); // the connection was lost halfway: not an empty list
         domains = pickDomains(sites.filter((x) => x.enabled !== false).flatMap((x) => x.domains || []));
       } catch {
+        unread.add(s.id);
         continue; // server down is already reported by the metrics poller
       }
-      const checked = await Promise.all(domains.map(async (domain): Promise<UptimeResult> => {
-        const [expires, https] = await Promise.all([sslExpiry(domain), checkUrl(`https://${domain}`)]);
-        // Sites without TLS: fall back to plain http.
-        const r = https.status === null ? { ...(await checkUrl(`http://${domain}`)), url: `http://${domain}` } : { ...https, url: `https://${domain}` };
-        const daysLeft = expires ? Math.floor((expires.getTime() - Date.now()) / 86400000) : null;
-        return {
-          serverId: s.id, serverName: s.name, domain, url: r.url, status: r.status, ms: r.ms, error: r.error,
-          sslExpires: expires?.toISOString() || null, sslDaysLeft: daysLeft, checkedAt: Date.now()
-        };
-      }));
-      results.push(...checked);
+      results.push(...await Promise.all(domains.map((domain) => checkDomain(s.id, s.name, domain))));
     }
     results.push(...await Promise.all(customUrls.map(checkCustomUrl)));
-    results.forEach(applyUptimeAlerts);
+    // A round can take a while: leave out what was removed in the meantime.
+    const serverIds = new Set(getAllServers().map((s) => s.id));
+    results = results.filter((r) => (r.custom ? customUrls.includes(r.url) : serverIds.has(r.serverId)));
+    applyUptimeAlerts(results);
+    dropAlertsOfDeletedServers();
+    const known = new Set([...results.map((r) => r.domain), ...customUrls]);
+    dropAlerts((key, serverId) => {
+      const url = urlOfKey(key);
+      return url !== null && !known.has(url) && !(serverId && unread.has(serverId));
+    });
     // shortcut: history of a domain removed from nginx is kept (capped per domain), not pruned; pruning here would also wipe domains of a server that is briefly unreachable.
     recordUptime(results);
     uptime = results;
     lastUptimeRun = Date.now();
     writeJSON(UPTIME_FILE, uptime);
+    scheduleRecheck();
   } finally {
     uptimeRunning = false;
   }
@@ -581,9 +646,9 @@ export function runUpdateChecks(): Promise<void> {
     await Promise.all(getAllServers(true).map(async (s) => {
       try {
         const u = await checkPendingUpdates(s);
-        updateServer(s.id, { updates: u });
+        if (!updateServer(s.id, { updates: u })) return;
         const sec = u?.security ?? 0;
-        setAlert(`srv:${s.id}:updates`, sec > 0, `**${esc(s.name)}** has ${sec} pending security update${sec === 1 ? '' : 's'}`, `**${esc(s.name)}** security updates installed`);
+        setAlert(`srv:${s.id}:updates`, s.id, sec > 0, `**${esc(s.name)}** has ${sec} pending security update${sec === 1 ? '' : 's'}`, `**${esc(s.name)}** security updates installed`);
       } catch {
         // unreachable server: the metrics poller already alerts on that
       }

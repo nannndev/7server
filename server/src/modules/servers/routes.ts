@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { createServer, deleteServer, getAllServers, getServerById, updateServer, reorderServers } from './store.js';
 import { deleteDeploysOf } from '../../infra/db.js';
+import { dropAlertsOfDeletedServers } from '../monitoring/monitor.js';
 import { need } from '../../http/auth.js';
 import { isServerAllowed } from '../../http/handlers.js';
 import { createWsTicket } from '../terminal/ticket.js';
@@ -86,7 +87,10 @@ serversRoutes.put('/servers/:id', need('server.manage'), (req: Request, res: Res
 
 serversRoutes.delete('/servers/:id', need('server.manage'), (req: Request, res: Response) => {
   const success = deleteServer(req.params.id as string);
-  if (success) deleteDeploysOf(req.params.id as string);
+  if (success) {
+    deleteDeploysOf(req.params.id as string);
+    dropAlertsOfDeletedServers();
+  }
   if (!success) {
     return res.status(404).json({ success: false, error: 'Server not found' });
   }

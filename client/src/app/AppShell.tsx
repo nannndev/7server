@@ -43,7 +43,7 @@ const readView = (): FleetView => {
 
 export default function AppShell({ onLogout }: { onLogout: () => void }) {
   const { servers, loading, history, reload, refreshAll, isRefreshingAll, refreshSec, setRefreshSec, onMetricsUpdated, reorder } = useServers();
-  const monitor = useMonitorSettings(servers);
+  const monitor = useMonitorSettings();
   const { theme, toggleTheme, themePattern, cycleThemePattern } = useTheme();
   const t = useT();
   const [route, navigate] = useRoute();

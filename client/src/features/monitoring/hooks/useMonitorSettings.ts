@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerItem, ServerMetrics } from '@/features/servers';
 import { acknowledgeAlertApi, fetchMonitor, type ActiveAlert, type AlertHistoryEntry, type Thresholds } from '@/features/monitoring/api';
+import { newMetricAlerts, plainAlert } from '@/features/monitoring/lib/alerts';
 
 export const DEFAULT_THRESHOLDS: Thresholds = { cpu: 90, mem: 90, disk: 90 };
 
@@ -14,21 +15,27 @@ export function getAlerts(m: ServerMetrics | null | undefined, t: Thresholds): s
 }
 
 /**
- * Alert thresholds + active alert count from the server (the background monitor owns them), and a
- * browser notification once per server+metric when it crosses a threshold.
+ * Alert thresholds + active alerts from the server (the background monitor owns them), and a browser
+ * notification once per CPU, RAM or disk alert.
  */
-export function useMonitorSettings(servers: ServerItem[]) {
+export function useMonitorSettings() {
   const [thresholds, setThresholds] = useState<Thresholds>(DEFAULT_THRESHOLDS);
   const [activeAlertCount, setActiveAlertCount] = useState(0);
   const [activeAlerts, setActiveAlerts] = useState<ActiveAlert[]>([]);
   const [alertHistory, setAlertHistory] = useState<AlertHistoryEntry[]>([]);
-  const notified = useRef<Set<string>>(new Set());
+  // Alerts already shown; null until the first load, so opening the page does not repeat old ones.
+  const notified = useRef<Set<string> | null>(null);
 
   const sync = useCallback(() => {
     fetchMonitor()
       .then((d) => {
         setThresholds(d.settings.thresholds);
         setActiveAlerts(d.status.activeAlerts || []);
+        const { fresh, seen } = newMetricAlerts(d.status.activeAlerts || [], notified.current);
+        notified.current = seen;
+        if ('Notification' in window && Notification.permission === 'granted') {
+          for (const a of fresh) new Notification('7Server', { body: plainAlert(a.message) });
+        }
         setActiveAlertCount(d.status.activeAlerts.filter((a) => !a.acknowledged).length);
         setAlertHistory(d.history || []);
       })
@@ -50,22 +57,6 @@ export function useMonitorSettings(servers: ServerItem[]) {
       // ignore
     }
   }, []);
-
-  useEffect(() => {
-    for (const s of servers) {
-      const alerts = getAlerts(s.metrics, thresholds);
-      for (const a of alerts) {
-        const key = `${s.id}:${a.split(' ')[0]}`;
-        if (notified.current.has(key)) continue;
-        notified.current.add(key);
-        if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification(`7Server: ${s.name}`, { body: `${a} melewati batas` });
-        }
-      }
-      const active = new Set(alerts.map((a) => `${s.id}:${a.split(' ')[0]}`));
-      for (const k of [...notified.current]) if (k.startsWith(`${s.id}:`) && !active.has(k)) notified.current.delete(k);
-    }
-  }, [servers, thresholds]);
 
   return {
     thresholds,
