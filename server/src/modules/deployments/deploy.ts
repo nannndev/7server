@@ -2,7 +2,7 @@
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
 import { buildInstallBlock, buildCompileBlock } from './buildBlocks.js';
-import { dockerRun } from './docker.js';
+import { dockerRun, keepOpenSearchPassword } from './docker.js';
 import { pm2Run } from './pm2.js';
 import { checkOutput, isProxied, nginxSite, wantsSsl } from './nginx.js';
 import { rollbackFunctions } from './rollback.js';
@@ -228,7 +228,7 @@ step env
 [ -d ${sq(workDir)} ] || { echo "Root directory ${s.rootDir} not found in repository"; exit 1; }
 cd ${sq(workDir)}
 export PATH="$PWD/node_modules/.bin:${sq(appDir)}/node_modules/.bin:$PATH"
-( umask 022; {
+${isDocker ? `${keepOpenSearchPassword}\n` : ''}( umask 022; {
 ${envLines}
 } > .env )
 # Variables only .env.example has keep their example value.
