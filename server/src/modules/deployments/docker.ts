@@ -1,6 +1,19 @@
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
 
+/** Bash, before .env is written again: remembers the password an earlier deploy put there. */
+export const keepOpenSearchPassword = `OLD_OPENSEARCH_PASSWORD=$(grep '^OPENSEARCH_INITIAL_ADMIN_PASSWORD=' .env 2>/dev/null | tail -n 1 || true)`;
+
+/** Bash: OpenSearch wants an admin password on its first start. One the user set wins, then the one from the last deploy. */
+export const openSearchPassword = `    if ! grep -q '^OPENSEARCH_INITIAL_ADMIN_PASSWORD=' .env 2>/dev/null; then
+      if [ -z "\${OLD_OPENSEARCH_PASSWORD:-}" ]; then
+        # OpenSearch rejects a password without upper case, lower case, a digit and a special character.
+        OLD_OPENSEARCH_PASSWORD="OPENSEARCH_INITIAL_ADMIN_PASSWORD=Os1-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')"
+        echo "Generated an OpenSearch admin password (OPENSEARCH_INITIAL_ADMIN_PASSWORD in .env)"
+      fi
+      echo "$OLD_OPENSEARCH_PASSWORD" >> .env
+    fi`;
+
 export function dockerRun(s: DeploySpec, appDir: string): string {
   const name = sq(`7server-${s.appName}`);
   const bindPrefix = s.domain ? '127.0.0.1:' : '';
@@ -155,14 +168,13 @@ if [ -n "$COMPOSE_FILE" ]; then
   if grep -qi "opensearch" "$COMPOSE_FILE" 2>/dev/null; then
     export DISABLE_SECURITY_PLUGIN=true
     export DISABLE_INSTALL_DEMO_CONFIG=true
-    export OPENSEARCH_INITIAL_ADMIN_PASSWORD="K-Forum@Dev1!2026"
     export OPENSEARCH_JAVA_OPTS="\${OPENSEARCH_JAVA_OPTS:--Xms512m -Xmx512m}"
-    grep -q "OPENSEARCH_INITIAL_ADMIN_PASSWORD" .env 2>/dev/null || echo "OPENSEARCH_INITIAL_ADMIN_PASSWORD=K-Forum@Dev1!2026" >> .env
+${openSearchPassword}
     grep -q "DISABLE_SECURITY_PLUGIN" .env 2>/dev/null || echo "DISABLE_SECURITY_PLUGIN=true" >> .env
     grep -q "DISABLE_INSTALL_DEMO_CONFIG" .env 2>/dev/null || echo "DISABLE_INSTALL_DEMO_CONFIG=true" >> .env
     grep -q "OPENSEARCH_JAVA_OPTS" .env 2>/dev/null || echo "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" >> .env
     if [ -f .env.prod ]; then
-      grep -q "OPENSEARCH_INITIAL_ADMIN_PASSWORD" .env.prod 2>/dev/null || echo "OPENSEARCH_INITIAL_ADMIN_PASSWORD=K-Forum@Dev1!2026" >> .env.prod
+      grep -q "^OPENSEARCH_INITIAL_ADMIN_PASSWORD=" .env.prod 2>/dev/null || grep "^OPENSEARCH_INITIAL_ADMIN_PASSWORD=" .env | tail -n 1 >> .env.prod
       grep -q "DISABLE_SECURITY_PLUGIN" .env.prod 2>/dev/null || echo "DISABLE_SECURITY_PLUGIN=true" >> .env.prod
       grep -q "DISABLE_INSTALL_DEMO_CONFIG" .env.prod 2>/dev/null || echo "DISABLE_INSTALL_DEMO_CONFIG=true" >> .env.prod
       grep -q "OPENSEARCH_JAVA_OPTS" .env.prod 2>/dev/null || echo "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" >> .env.prod
