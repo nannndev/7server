@@ -5,15 +5,16 @@
 //
 // Shapes:
 // - docs(collection, id, data): small record sets the stores read and write as JSON documents.
-// - kv(key, data): single values (gateway config, monitor settings, metric history, uptime).
+// - kv(key, data): single values (gateway config, monitor settings, uptime).
 // - audit, ai_usage: append-only logs with indexes and capped size.
 // - deploy_history: one row per deploy, with its compressed log; capped per app.
 // - uptime_checks: one row per uptime check, kept for 7 days.
+// - metrics: CPU, RAM and disk per server, as measured and summed up per 5 minutes and per hour.
 import fs from 'fs';
 import path from 'path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { DATA_DIR, dataFile } from '../config.js';
+import { DATA_DIR, config, dataFile } from '../config.js';
 
 const DB_FILE = dataFile('7server.db');
 let db: DatabaseSync | null = null;
@@ -60,11 +61,19 @@ function open(): DatabaseSync {
       up INTEGER NOT NULL, ms INTEGER,
       PRIMARY KEY (target, t)
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS metrics (
+      server_id TEXT NOT NULL, step INTEGER NOT NULL, t INTEGER NOT NULL, -- step in ms, 0: as measured
+      n INTEGER NOT NULL,            -- samples in this row
+      cpu REAL NOT NULL, mem REAL NOT NULL, disk REAL NOT NULL, -- averages
+      cpu_max REAL NOT NULL, mem_max REAL NOT NULL, disk_max REAL NOT NULL,
+      PRIMARY KEY (server_id, step, t)
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
   migrateFromJson(db);
   moveDeployHistory(db);
   moveUptimeHistory(db);
+  moveMetricHistory(db);
   return db;
 }
 
@@ -259,6 +268,75 @@ function moveUptimeHistory(d: DatabaseSync) {
   } catch (e: any) {
     d.exec('ROLLBACK');
     console.warn(`[db] the uptime history could not be moved to its own table, it is left in place: ${e.message}`);
+  }
+}
+
+// ---------------------------------------------------------------- metric history
+export interface MetricSample { t: number; cpu: number; mem: number; disk: number }
+/** Averages of a time slot. The highest value is only given when it is above the average. */
+export interface MetricPoint extends MetricSample { cpuMax?: number; memMax?: number; diskMax?: number }
+
+const DAY = 24 * HOUR;
+/** Finer rows are kept for less time: at most about 20,000 rows per server and year. */
+const METRIC_STEPS = [
+  { step: 0, keep: 2 * DAY },
+  { step: 5 * 60_000, keep: 30 * DAY },
+  { step: HOUR, keep: Infinity }
+];
+const keepMetrics = (keep: number) => Math.min(keep, config.metricsKeepDays * DAY);
+
+function writeMetric(d: DatabaseSync, serverId: string, s: MetricSample) {
+  const add = d.prepare(`INSERT INTO metrics (server_id, step, t, n, cpu, mem, disk, cpu_max, mem_max, disk_max) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT DO UPDATE SET
+      cpu = (cpu * n + excluded.cpu) / (n + 1), mem = (mem * n + excluded.mem) / (n + 1), disk = (disk * n + excluded.disk) / (n + 1),
+      cpu_max = MAX(cpu_max, excluded.cpu), mem_max = MAX(mem_max, excluded.mem), disk_max = MAX(disk_max, excluded.disk), n = n + 1`);
+  for (const { step } of METRIC_STEPS) add.run(serverId, step, step ? s.t - (s.t % step) : s.t, s.cpu, s.mem, s.disk, s.cpu, s.mem, s.disk);
+}
+
+export function addMetrics(serverId: string, s: MetricSample) {
+  tx(() => {
+    writeMetric(open(), serverId, s);
+    const old = open().prepare('DELETE FROM metrics WHERE server_id = ? AND step = ? AND t < ?');
+    for (const { step, keep } of METRIC_STEPS) old.run(serverId, step, s.t - keepMetrics(keep));
+  });
+}
+export function deleteMetricsOf(serverId: string) {
+  open().prepare('DELETE FROM metrics WHERE server_id = ?').run(serverId);
+}
+
+const MAX_POINTS = 1500;
+/** The last `hours`, oldest first, in slots of at least `stepMin` minutes: as fine as fits in MAX_POINTS. */
+export function metricHistory(serverId: string, hours: number, stepMin = 0, now = Date.now()): MetricPoint[] {
+  const span = hours * HOUR;
+  const { step } = METRIC_STEPS.find((s) => span <= s.keep)!;
+  const unit = step || 60_000;
+  const slot = Math.ceil(Math.max(span / MAX_POINTS, stepMin * 60_000, unit) / unit) * unit;
+  const rows = open().prepare(`SELECT MAX(t) AS t, SUM(cpu * n) / SUM(n) AS cpu, SUM(mem * n) / SUM(n) AS mem, SUM(disk * n) / SUM(n) AS disk,
+      MAX(cpu_max) AS cpuMax, MAX(mem_max) AS memMax, MAX(disk_max) AS diskMax
+    FROM metrics WHERE server_id = ? AND step = ? AND t >= ? GROUP BY t - t % ? ORDER BY 1`).all(serverId, step, now - span, slot) as any[];
+  const round = (v: number) => Math.round(v * 10) / 10;
+  return rows.map((r) => {
+    const p: MetricPoint = { t: r.t, cpu: round(r.cpu), mem: round(r.mem), disk: round(r.disk) };
+    for (const k of ['cpu', 'mem', 'disk'] as const) if (round(r[`${k}Max`]) > p[k]) p[`${k}Max`] = round(r[`${k}Max`]);
+    return p;
+  });
+}
+
+/** Up to v0.9.0 the last 24 hours of all servers were one JSON value, written again on every poll. */
+function moveMetricHistory(d: DatabaseSync) {
+  const row: any = d.prepare("SELECT data FROM kv WHERE key = 'metric_history'").get();
+  if (!row) return;
+  d.exec('BEGIN IMMEDIATE');
+  try {
+    const known = d.prepare("SELECT 1 FROM docs WHERE collection = 'servers' AND id = ?"); // the old value also kept deleted ones
+    for (const [id, points] of Object.entries(JSON.parse(row.data) as Record<string, MetricSample[]>)) {
+      if (known.get(id)) for (const p of points) writeMetric(d, id, p);
+    }
+    d.exec("DELETE FROM kv WHERE key = 'metric_history'");
+    d.exec('COMMIT');
+  } catch (e: any) {
+    d.exec('ROLLBACK');
+    console.warn(`[db] the metric history could not be moved to its own table, it is left in place: ${e.message}`);
   }
 }
 

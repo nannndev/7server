@@ -22,6 +22,8 @@ cat /proc/meminfo
 df -k -P /
 ```
 
+7Server keeps the results for a year, so the chart on a server's **Overview** can show the last hour up to the last year. Samples are kept as measured for 2 days, then as averages per 5 minutes for 30 days and per hour after that. The highest value of each period is kept too, so a short peak stays visible. `METRICS_KEEP_DAYS` changes how long the history is kept.
+
 Because these commands run directly against the Linux kernel virtual filesystem (`/proc`), they produce practically zero CPU and memory footprint on the remote VPS.
 
 ---

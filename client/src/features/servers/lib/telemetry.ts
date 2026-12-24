@@ -14,9 +14,15 @@ export const SERIES: readonly { key: Metric; label: string; color: string }[] = 
 export const RANGES = [
   { id: '1h', ms: 3_600_000 },
   { id: '6h', ms: 21_600_000 },
-  { id: '24h', ms: 86_400_000 }
+  { id: '24h', ms: 86_400_000 },
+  { id: '7d', ms: 7 * 86_400_000 },
+  { id: '30d', ms: 30 * 86_400_000 },
+  { id: '1y', ms: 365 * 86_400_000 }
 ] as const;
 export type RangeId = (typeof RANGES)[number]['id'];
+
+/** Highest value measured in the time a point stands for. */
+export const peakOf = (p: HistoryPoint, k: Metric) => p[`${k}Max`] ?? p[k];
 
 export const inRange = (points: HistoryPoint[], ms: number, now = Date.now()) => points.filter((p) => p.t >= now - ms);
 
@@ -57,7 +63,8 @@ export function seriesStats(points: HistoryPoint[], k: Metric, threshold?: numbe
     const v = p[k];
     sum += v;
     if (v < min) min = v;
-    if (v > max) { max = v; maxAt = p.t; }
+    const top = peakOf(p, k);
+    if (top > max) { max = top; maxAt = p.t; }
     if (i > 0 && threshold != null && v >= threshold) aboveMs += Math.min(p.t - points[i - 1].t, cap);
   });
   return { avg: sum / points.length, min, max, maxAt, delta: points[points.length - 1][k] - points[0][k], aboveMs };
@@ -76,5 +83,6 @@ export function nearestIdx(points: { t: number }[], t: number): number {
 
 export const fmtDuration = (ms: number) => {
   const m = Math.round(ms / 60_000);
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+  if (m < 60) return `${m}m`;
+  return m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
 };

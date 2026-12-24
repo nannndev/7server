@@ -1,6 +1,6 @@
 // Background monitor: polls every server on the backend (no browser needed), keeps history on disk,
 // checks nginx domains for HTTP/SSL health, and sends Discord alerts on state changes.
-import { addUptimeChecks, deleteUptimeChecks, getKv, setKv, uptimeSummary } from '../../infra/db.js';
+import { addMetrics, addUptimeChecks, deleteUptimeChecks, getKv, setKv, uptimeSummary } from '../../infra/db.js';
 import { getAllServers, updateServer } from '../servers/store.js';
 import { fetchServerMetrics } from '../metrics/service.js';
 import { fetchNginxSites } from '../deployments/service.js';
@@ -13,9 +13,8 @@ import { badRequest, conflict, notFound } from '../../http/errors.js';
 
 export { acknowledgeAlert, getActiveAlerts } from './alerts.js';
 
-// Settings, metric history, alert history and uptime results are single values in 7server.db (kv table).
+// Settings, alert history and uptime results are single values in 7server.db (kv table).
 const SETTINGS_FILE = 'monitor_settings';
-const HISTORY_FILE = 'metric_history';
 const ALERT_HISTORY_FILE = 'alert_history';
 const UPTIME_FILE = 'uptime';
 
@@ -244,19 +243,13 @@ export const esc = (s: string) => s.replace(/[\\*_~`|>]/g, (c) => `\\${c}`);
 
 // ----------------- HISTORY ----------------- //
 
-export type HistoryPoint = { t: number; cpu: number; mem: number; disk: number };
-const HISTORY_MAX = 1440; // 24h at the default 60s interval
-const history: Record<string, HistoryPoint[]> = readJSON(HISTORY_FILE, {});
-let historyDirty = false;
+/** The connection was lost halfway, or the probe could not run: all zeros, which is not a measurement. */
+const nothingRead = (m: any) => m.memory?.totalMB === 0 && m.disk?.totalMB === 0;
 
 export function recordHistory(id: string, m: any) {
-  const list = (history[id] ||= []);
-  list.push({ t: Date.now(), cpu: m.cpuUsagePercent || 0, mem: m.memory?.usedPercent || 0, disk: m.disk?.usedPercent || 0 });
-  if (list.length > HISTORY_MAX) list.splice(0, list.length - HISTORY_MAX);
-  historyDirty = true;
+  if (nothingRead(m)) return;
+  addMetrics(id, { t: Date.now(), cpu: m.cpuUsagePercent || 0, mem: m.memory?.usedPercent || 0, disk: m.disk?.usedPercent || 0 });
 }
-
-export const getHistory = (id: string) => history[id] || [];
 
 // ----------------- ALERT STATE & HISTORY ----------------- //
 
@@ -331,8 +324,7 @@ function maybeInvestigate(key: string, serverId: string, message: string) {
 const RECOVERY_MARGIN = 5;
 
 export function evaluateMetrics(name: string, id: string, m: any, t: Thresholds, now = Date.now()) {
-  // The connection was lost halfway, or the probe could not run: all zeros, which is not "back to normal".
-  if (m.memory?.totalMB === 0 && m.disk?.totalMB === 0) return;
+  if (nothingRead(m)) return; // not "back to normal"
   const checks: [string, string, number, number][] = [
     ['cpu', 'CPU', m.cpuUsagePercent || 0, t.cpu],
     ['mem', 'RAM', m.memory?.usedPercent || 0, t.mem],
@@ -375,7 +367,6 @@ async function pollServers() {
       }
     }));
     lastMetricsRun = Date.now();
-    if (historyDirty) { writeJSON(HISTORY_FILE, history); historyDirty = false; }
   } finally {
     metricsRunning = false;
   }

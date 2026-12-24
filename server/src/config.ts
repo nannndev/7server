@@ -49,6 +49,8 @@ export const config = {
   deployBuildCacheGb: atLeastZero(process.env.DEPLOY_BUILD_CACHE_GB, 5),
   /** Deploys kept per app, with their logs. */
   deployHistoryKeep: Math.min(1000, Math.max(5, Math.round(Number(process.env.DEPLOY_HISTORY_KEEP)) || 50)),
+  /** Days of CPU, RAM and disk history kept per server. */
+  metricsKeepDays: Math.min(3650, Math.max(1, Math.round(Number(process.env.METRICS_KEEP_DAYS)) || 365)),
   /** Custom CSP frame-ancestors directive (e.g. "https://homarr.local"). Empty = 'none' (cannot be iframed). */
   frameAncestors: process.env.FRAME_ANCESTORS || '',
   /** Additional allowed origins (comma-separated) for WebSocket upgrades and CSRF checks. */

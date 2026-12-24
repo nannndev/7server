@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { closeConnectionsOf } from '../../infra/ssh.js';
 import { createServer, deleteServer, getAllServers, getServerById, updateServer, reorderServers } from './store.js';
-import { deleteDeploysOf } from '../../infra/db.js';
+import { deleteDeploysOf, deleteMetricsOf } from '../../infra/db.js';
 import { dropAlertsOfDeletedServers } from '../monitoring/monitor.js';
 import { need } from '../../http/auth.js';
 import { isServerAllowed } from '../../http/handlers.js';
@@ -93,6 +93,7 @@ serversRoutes.delete('/servers/:id', need('server.manage'), (req: Request, res: 
     closeConnectionsOf(req.params.id as string);
     deleteDeploysOf(req.params.id as string);
     dropAlertsOfDeletedServers();
+    deleteMetricsOf(req.params.id as string);
   }
   if (!success) {
     return res.status(404).json({ success: false, error: 'Server not found' });
