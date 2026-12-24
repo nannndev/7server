@@ -54,6 +54,7 @@ await new Promise<void>((r) => sshd.listen(0, '127.0.0.1', () => r()));
 
 const { stopTagged, streamAsRoot } = await import('../../infra/sudo.js');
 const { buildBackupScript, buildRestoreScript, executeBackup } = await import('./service.js');
+const { runDue } = await import('./scheduler.js');
 const { createApp } = await import('../../app.js');
 const { createUser, createSession } = await import('../users/store.js');
 const { createServer: addServer } = await import('../servers/store.js');
@@ -115,6 +116,23 @@ const shop = { type: 'database', engine: 'mysql', database: 'shop' };
   assert.equal(all.at(-1).ok, true);
   assert.deepEqual([all.at(-1).result.item.filename], files());
   assert.ok(all.at(-1).result.item.sizeBytes > 0);
+}
+
+// A schedule that 7Server missed: one backup when it is back, for the server it belongs to.
+{
+  tool('mysqldump', 'echo "-- done"');
+  const profiles = `/servers/${srv.id}/backups/profiles`;
+  const profile = { name: 'nightly', type: 'database', engine: 'mysql', target: 'planned', schedule: '@daily', timezone: 'Asia/Jakarta', retentionCount: 7, destination: 'local' };
+  assert.equal((await call(viewer, profiles, 'POST', profile)).status, 403);
+  assert.equal((await call(operator, profiles, 'POST', { ...profile, schedule: 'daily' })).status, 400);
+  assert.equal((await call(operator, profiles, 'POST', profile)).status, 200);
+  const said: string[] = [];
+  runDue((text) => said.push(text), new Date(Date.now() + 3 * 86_400_000));
+  const state = async () => (await (await call(viewer, profiles)).json()).data[0];
+  await until(async () => (await state()).lastStatus, 'the scheduled backup ends');
+  assert.equal((await state()).lastStatus, 'success');
+  assert.equal(files().filter((f) => /^mysql_planned_\d{14}\.sql\.gz$/.test(f)).length, 1);
+  assert.ok(said.length === 1 && said[0].includes('was missed'), said.join());
 }
 
 // Cancelled: it only counts as ended once the server is clean.

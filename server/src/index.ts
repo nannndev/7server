@@ -14,12 +14,12 @@ import { startTelemetry } from './modules/telemetry/telemetry.js';
 const server = http.createServer(createApp());
 attachTerminalWs(server);
 startMonitor();
-startBackupScheduler(notify);
 startTelemetry();
 
 const onListen = async () => {
   const url = `http://${config.host || 'localhost'}:${config.port}`;
   reportInterrupted(failInterruptedDeploys()); // only once the port is ours: a second copy must not touch the first one's deploys
+  startBackupScheduler(notify);
   await usersReady;
   const code = openSetup();
   if (code) {

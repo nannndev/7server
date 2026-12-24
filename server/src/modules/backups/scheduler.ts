@@ -1,44 +1,30 @@
 // Runs saved backup profiles on their cron schedule from inside 7Server (no crontab on the VPS).
+import { nextRun, parseCron, systemTimeZone } from '../../infra/cron.js';
 import { listDocs, replaceDocs } from '../../infra/db.js';
 import { getServerById } from '../servers/store.js';
 import { startBackup } from './jobs.js';
+import { isManual } from './service.js';
 import type { BackupProfile } from './types.js';
-
-/** True when a standard 5-field cron expression ("m h dom mon dow") matches `d` (server local time). */
-export function cronMatches(expr: string, d: Date): boolean {
-  const parts = expr.trim().split(/\s+/);
-  if (parts.length !== 5) return false;
-  const values = [d.getMinutes(), d.getHours(), d.getDate(), d.getMonth() + 1, d.getDay()];
-  const ranges: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
-  const fieldOk = (field: string, v: number, [lo, hi]: [number, number], dow: boolean) =>
-    field.split(',').some((part) => {
-      const [range, stepStr] = part.split('/');
-      const step = stepStr ? Number(stepStr) : 1;
-      if (!Number.isInteger(step) || step < 1) return false;
-      let a = lo, b = hi;
-      if (range !== '*') {
-        const [x, y] = range.split('-').map(Number);
-        if (!Number.isInteger(x)) return false;
-        a = x; b = y === undefined ? (stepStr ? hi : x) : y;
-      }
-      const hit = (n: number) => n >= a && n <= b && (n - a) % step === 0;
-      return hit(v) || (dow && v === 0 && hit(7)); // Sunday is 0 or 7
-    });
-  const ok = parts.map((p, i) => fieldOk(p, values[i], ranges[i], i === 4));
-  // Classic cron: when both day-of-month and day-of-week are restricted, either may match.
-  const domRestricted = parts[2] !== '*', dowRestricted = parts[4] !== '*';
-  const dayOk = domRestricted && dowRestricted ? ok[2] || ok[4] : ok[2] && ok[4];
-  return ok[0] && ok[1] && ok[3] && dayOk;
-}
 
 type Notify = (text: string, level: 'alert' | 'ok' | 'info') => void;
 const running = new Set<string>();
+
+const listProfiles = () => listDocs<BackupProfile>('backup_profiles');
+const saveProfiles = (all: BackupProfile[]) => replaceDocs('backup_profiles', all, (x) => x.id);
+function patchProfile(id: string, patch: Partial<BackupProfile>) {
+  const all = listProfiles();
+  const cur = all.find((x) => x.id === id);
+  if (!cur) return;
+  Object.assign(cur, patch);
+  saveProfiles(all);
+}
 
 async function runProfile(p: BackupProfile, notify: Notify) {
   const target = getServerById(p.serverId, true);
   if (!target) return;
   running.add(p.id);
   const started = Date.now();
+  patchProfile(p.id, { runningSince: new Date(started).toISOString() });
   let status: 'success' | 'failed' = 'failed';
   let detail = '';
   let cancelled = false;
@@ -59,26 +45,62 @@ async function runProfile(p: BackupProfile, notify: Notify) {
   } finally {
     running.delete(p.id);
   }
-  const all = listDocs<BackupProfile>('backup_profiles');
-  const cur = all.find((x) => x.id === p.id);
-  if (cur) {
-    Object.assign(cur, { lastRunAt: new Date().toISOString(), lastStatus: status, lastDurationMs: Date.now() - started });
-    replaceDocs('backup_profiles', all, (x) => x.id);
-  }
+  patchProfile(p.id, { lastRunAt: new Date().toISOString(), lastStatus: status, lastDurationMs: Date.now() - started, runningSince: null });
   // Whoever cancelled it knows.
   if (status === 'failed' && !cancelled) notify(`🔴 Backup **${p.name}** on **${target.name}** failed${detail ? `: ${detail}` : ''}`, 'alert');
 }
 
-export function startBackupScheduler(notify: Notify) {
-  let lastMinute = -1;
-  setInterval(() => {
-    const now = new Date();
-    const minute = Math.floor(now.getTime() / 60000);
-    if (minute === lastMinute) return; // ticks every 20s so a slow event loop never skips a minute
-    lastMinute = minute;
-    for (const p of listDocs<BackupProfile>('backup_profiles')) {
-      if (!p.schedule || p.schedule === 'manual' || running.has(p.id)) continue;
-      if (cronMatches(p.schedule, now)) runProfile(p, notify).catch(() => {});
+/** Later than this, 7Server was not there at the planned time. Less is a restart or a busy moment. */
+const LATE_MS = 10 * 60_000;
+
+/** Starts every backup that is due. Each profile remembers up to when it was handled, so nothing planned since is overlooked. */
+export function runDue(notify: Notify, now = new Date(), run = runProfile) {
+  const all = listProfiles();
+  const due: BackupProfile[] = [];
+  let changed = false;
+  for (const p of all) {
+    const target = isManual(p) ? null : getServerById(p.serverId);
+    if (!target) continue;
+    const name = `Backup **${p.name}** on **${target.name}**`;
+    if (!parseCron(p.schedule)) {
+      if (p.invalidReported) continue;
+      p.invalidReported = changed = true;
+      notify(`🔴 ${name} never runs: its schedule "${p.schedule}" is not valid. Edit the profile to fix it.`, 'alert');
+      continue;
     }
-  }, 20000).unref();
+    const zone = p.timezone || systemTimeZone();
+    const handled = Date.parse(p.lastScheduledAt || p.lastRunAt || p.createdAt) || now.getTime();
+    const planned = nextRun(p.schedule, new Date(Math.min(handled, now.getTime())), zone); // a clock that was ahead must not block it
+    if (!planned || planned > now) continue;
+    p.lastScheduledAt = now.toISOString();
+    changed = true;
+    if (running.has(p.id)) continue; // still busy with the one before
+    if (now.getTime() - planned.getTime() > LATE_MS) {
+      p.lastMissedAt = planned.toISOString();
+      const when = `${planned.toLocaleString('en-GB', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' })} (${zone})`;
+      const skip = p.onMissed === 'notify';
+      notify(`${skip ? '🔴' : '🟡'} ${name} was missed: 7Server was not running at ${when}. ${skip ? 'The next one runs as planned.' : 'It runs now.'}`, skip ? 'alert' : 'info');
+      if (skip) continue;
+    }
+    due.push(p);
+  }
+  if (changed) saveProfiles(all);
+  for (const p of due) run(p, notify).catch(() => {});
+}
+
+/** Backups that were running when 7Server stopped. The dump may be complete, but nobody checked it or copied it to S3. */
+export function reportInterruptedBackups(notify: Notify) {
+  for (const p of listProfiles()) {
+    if (!p.runningSince) continue;
+    patchProfile(p.id, { lastRunAt: p.runningSince, lastStatus: 'failed', runningSince: null });
+    const target = getServerById(p.serverId);
+    if (target) notify(`🔴 Backup **${p.name}** on **${target.name}** was interrupted: 7Server stopped while it was running. Check the archive, or run it again.`, 'alert');
+  }
+}
+
+export function startBackupScheduler(notify: Notify) {
+  reportInterruptedBackups(notify);
+  setInterval(() => {
+    try { runDue(notify); } catch (e: any) { console.warn('[backups] scheduler:', e.message); }
+  }, 20_000).unref();
 }

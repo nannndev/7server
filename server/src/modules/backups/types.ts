@@ -27,10 +27,26 @@ export interface BackupProfile {
   destinationId?: string;
   /** Stop after this many minutes (default 240), so a stuck dump can't run forever. */
   timeoutMinutes?: number;
+  /** IANA name the schedule is in; missing: the time zone of 7Server itself. */
+  timezone?: string;
+  /** When 7Server was not running at the planned time: back up as soon as it is back (default), or only say so. */
+  onMissed?: 'run' | 'notify';
   createdAt: string;
+  /** Up to when the scheduler handled this profile. */
+  lastScheduledAt?: string;
+  lastMissedAt?: string;
+  runningSince?: string | null;
+  invalidReported?: boolean;
   lastRunAt?: string | null;
   lastStatus?: 'success' | 'failed' | null;
   lastDurationMs?: number;
+}
+
+/** What the dashboard gets: with the time zone that is used, and when it runs next (null: by hand, or the schedule is not valid). */
+export interface BackupProfileView extends BackupProfile {
+  timezone: string;
+  nextRunAt: string | null;
+  scheduleValid: boolean;
 }
 
 export interface CreateBackupRequest {

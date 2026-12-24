@@ -1,6 +1,7 @@
 // What runs next to the app: the pre-release command, workers and scheduled jobs.
 import { badRequest } from '../../http/errors.js';
 import { sq } from '../../databases/shell.js';
+import { parseCron } from '../../infra/cron.js';
 import type { AppJob, AppProcess, DeploySpec } from './types.js';
 import { envLoaderFile } from './dotenv.js';
 import { isPython, pythonRunnerEnv } from './python.js';
@@ -45,33 +46,8 @@ export function parseProcesses(raw: unknown): AppProcess[] {
   });
 }
 
-const NAMES = {
-  month: ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'],
-  day: ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
-};
-const FIELDS: Array<[min: number, max: number, names?: string[]]> = [[0, 59], [0, 23], [1, 31], [1, 12, NAMES.month], [0, 7, NAMES.day]];
-
-/** Strict on purpose: with one bad line, cron ignores the whole file and says so only in its own log. */
-export function isCronSchedule(schedule: string): boolean {
-  if (/^@(yearly|annually|monthly|weekly|daily|midnight|hourly)$/.test(schedule)) return true;
-  const parts = schedule.split(/\s+/);
-  return parts.length === 5 && parts.every((part, i) => {
-    const [min, max, names] = FIELDS[i];
-    const num = (v: string) => {
-      const byName = names ? names.indexOf(v.toLowerCase()) : -1;
-      const n = byName >= 0 ? byName + (i === 3 ? 1 : 0) : /^\d{1,2}$/.test(v) ? Number(v) : NaN;
-      return n >= min && n <= max ? n : NaN;
-    };
-    return part.split(',').every((item) => {
-      const m = /^(?:\*|(\w+)(?:-(\w+))?)(?:\/(\d{1,2}))?$/.exec(item);
-      if (!m) return false;
-      const [, from, to, step] = m;
-      if (step !== undefined && (!Number(step) || (from && !to))) return false;
-      if (!from) return true;
-      return to ? num(from) <= num(to) : !Number.isNaN(num(from));
-    });
-  });
-}
+/** Strict on purpose: with one bad line, cron ignores the whole file and says so only in its own log. "5/10" is not known to every cron. */
+export const isCronSchedule = (schedule: string) => !!parseCron(schedule) && !/(^|[\s,])\w+\//.test(schedule);
 
 export function parseJobs(raw: unknown): AppJob[] {
   return parseRows(raw, 'scheduled job').map(({ raw: r, name, command }) => {
