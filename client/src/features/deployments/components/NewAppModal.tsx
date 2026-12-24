@@ -28,6 +28,8 @@ import type { CloudflareTunnelStatus } from '@/features/tunnels/types';
 import { isPrivateOrTailscaleIp } from '../lib/requirements';
 import { parseDotenv } from '../lib/dotenv';
 import { isContainer } from '../lib/settings';
+import { extrasSpec, NO_EXTRAS, toExtras, type RunExtras } from '../lib/processes';
+import { ProcessFields } from './ProcessFields';
 
 interface NewAppModalProps {
   isOpen: boolean;
@@ -197,6 +199,7 @@ export default function NewAppModal({
   const [outputDir, setOutputDir] = useState('');
   const [health, setHealth] = useState<HealthSettings>(DEFAULT_HEALTH);
   const [postDeployCmd, setPostDeployCmd] = useState('');
+  const [extras, setExtras] = useState<RunExtras>(NO_EXTRAS);
   const [allowLockfileChanges, setAllowLockfileChanges] = useState(false);
   const canSetUpHook = useCan('server.manage');
   const [autoDeploy, setAutoDeploy] = useState(false);
@@ -226,6 +229,7 @@ export default function NewAppModal({
     customDomain: string;
     envVars: Array<{ key: string; value: string }>;
     health?: HealthSettings;
+    extras?: RunExtras;
     selected: boolean;
     inspecting?: boolean;
     inspectResult?: InspectResult;
@@ -298,6 +302,7 @@ export default function NewAppModal({
         timeout: m.body.startupTimeout ? String(m.body.startupTimeout) : '',
         worker: m.body.healthCheck === 'none'
       });
+      setExtras(toExtras(m.body));
       setAllowLockfileChanges(m.body.allowLockfileChanges === true);
       setStageDefs(m.stageDefs);
       setDeployTaskId(running.id);
@@ -339,7 +344,8 @@ export default function NewAppModal({
       .catch(() => {});
   }, [step, server.id]);
 
-  const required = requiredSoftware({ composeSidecar: inspectResult?.compose_sidecar, engine: inspectResult?.detected_engine, installCmd, buildCmd, startCmd, domain: customDomain });
+  const required = requiredSoftware({ composeSidecar: inspectResult?.compose_sidecar, engine: inspectResult?.detected_engine, installCmd, buildCmd, startCmd, domain: customDomain,
+    otherCmds: [extras.preDeployCmd, ...extras.processes.map((p) => p.command), ...extras.jobs.map((j) => j.command)], hasWorkers: extras.processes.some((p) => p.command.trim()) });
   const nodeMajor = inspectResult?.detected_engine === 'docker' ? undefined : inspectResult?.node_version;
   const plan = installedIds ? planInstall(required, installedIds, nodeMajor) : { missing: [] as string[], versions: {}, nodeTooOld: false };
   const missing = plan.missing;
@@ -491,6 +497,12 @@ export default function NewAppModal({
     if (isStackMode) updateActiveStackSvc({ health: { ...activeHealth, ...patch } });
     else setHealth({ ...health, ...patch });
   };
+  const activeExtras = activeStackSvc ? activeStackSvc.extras ?? NO_EXTRAS : extras;
+  const updateExtras = (patch: Partial<RunExtras>) => {
+    if (isStackMode) updateActiveStackSvc({ extras: { ...activeExtras, ...patch } });
+    else setExtras({ ...extras, ...patch });
+  };
+  const activeEngine = activeStackSvc ? activeStackSvc.detectedEngine : inspectResult?.detected_engine;
   // Static and PHP sites are served by Nginx: without a process, HTTP is the only thing to check.
   const canSkipHealthCheck = activeStackSvc
     ? !!activeStackSvc.startCmd || activeStackSvc.detectedEngine === 'docker'
@@ -511,6 +523,7 @@ export default function NewAppModal({
   const handleSelectRepo = async (repo: NormalizedRepo) => {
     setSelectedRepo(repo);
     setIsStackMode(false);
+    setExtras(NO_EXTRAS);
     setWatchPaths(null);
     setStackServices([]);
     setActiveStackServiceId('');
@@ -737,6 +750,7 @@ export default function NewAppModal({
           exposure: exposureMode,
           autoSsl: exposureMode === 'public' && !!svc.customDomain && autoSsl,
           ...healthSpec(svc.health ?? DEFAULT_HEALTH),
+          ...extrasSpec(svc.extras ?? NO_EXTRAS),
           ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
           ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
           ...autoDeploySpec(svc.rootDir),
@@ -849,6 +863,7 @@ export default function NewAppModal({
       exposure: exposureMode,
       autoSsl: exposureMode === 'public' && !!customDomain && autoSsl,
       ...healthSpec(health),
+      ...extrasSpec(extras),
       ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
       ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
       ...autoDeploySpec(rootDir),
@@ -1909,9 +1924,9 @@ Check whether any port configuration, Docker compose settings, or environment va
                     type="text"
                     value={postDeployCmd}
                     onChange={(e) => setPostDeployCmd(e.target.value)}
-                    placeholder="e.g. npx prisma migrate deploy"
                     className="h-8 text-xs font-mono"
                   />
+                  <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">{t(isContainer(activeEngine ?? '') ? 'processes.postDeployHintContainer' : 'processes.postDeployHint')}</p>
                 </div>
 
                 <div>
@@ -1951,6 +1966,20 @@ Check whether any port configuration, Docker compose settings, or environment va
                     placeholder="3000"
                   />
                 </div>
+
+                <ProcessFields
+                  value={activeExtras}
+                  onChange={updateExtras}
+                  suggested={(activeStackSvc ? activeStackSvc.inspectResult : inspectResult)?.suggested_processes}
+                  container={isContainer(activeEngine ?? '')}
+                />
+                {activeEngine === 'docker' && (
+                  <div>
+                    <label htmlFor="wizard-service" className="block text-[11px] text-[var(--muted-foreground)] mb-1">{t('processes.composeService')}</label>
+                    <Input id="wizard-service" type="text" value={activeExtras.composeService} onChange={(e) => updateExtras({ composeService: e.target.value })} placeholder="web" className="h-8 text-xs font-mono" />
+                    <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">{t('processes.composeServiceHint')}</p>
+                  </div>
+                )}
               </div>
             </Card>
 

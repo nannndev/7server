@@ -1,5 +1,6 @@
 import type { NormalizedRepo, InspectResult, DetectedEngine, SuggestedConfig } from './types.js';
 import { detectPython, isPythonProject, pythonFilesToRead, type PythonSources } from './python.js';
+import { isLaravel, readProcfile, suggestProcesses } from './procfile.js';
 import { getOAuthConfig } from './store.js';
 import { parseDotenv } from '../deployments/dotenv.js';
 import { analyzeCompatibility } from './compatibilityInspector.js';
@@ -214,6 +215,19 @@ export function readDockerfilePort(dockerfile: string | null): number | undefine
   return ports.find((p) => ![5432, 3306, 6379, 27017].includes(p)) ?? ports[0];
 }
 
+const LARAVEL: InspectResult = {
+  detected_engine: 'native_php',
+  framework: 'Laravel',
+  build_preset: 'Laravel',
+  suggested_config: {
+    root_dir: '/public',
+    install_command: 'composer install --no-dev --optimize-autoloader',
+    build_command: 'php artisan optimize',
+    start_command: '',
+    internal_port: 8000
+  }
+};
+
 export function detectFrameworkFromFiles(
   fileNames: string[],
   packageJsonStr: string | null,
@@ -275,6 +289,21 @@ export function detectFrameworkFromFiles(
         installCmd = 'bun install';
         runCmd = 'bun run';
         startDefault = 'bun start';
+      }
+
+      // Laravel ships a package.json for its assets; the app itself is PHP.
+      if (isLaravel(composerJsonStr)) {
+        const noLock = installCmd === 'npm ci' && !hasFile('package-lock.json') && !hasFile('npm-shrinkwrap.json');
+        return {
+          ...LARAVEL,
+          suggested_config: {
+            ...LARAVEL.suggested_config,
+            ...(scripts.build ? {
+              install_command: `${LARAVEL.suggested_config.install_command} && ${noLock ? 'npm install' : installCmd}`,
+              build_command: `${runCmd} build && ${LARAVEL.suggested_config.build_command}`
+            } : {})
+          }
+        };
       }
 
       // Next.js
@@ -413,20 +442,7 @@ export function detectFrameworkFromFiles(
     try {
       const comp = JSON.parse(composerJsonStr);
       const req = comp.require || {};
-      if (req['laravel/framework']) {
-        return {
-          detected_engine: 'native_php',
-          framework: 'Laravel',
-          build_preset: 'Laravel',
-          suggested_config: {
-            root_dir: '/public',
-            install_command: 'composer install --no-dev --optimize-autoloader',
-            build_command: 'php artisan optimize',
-            start_command: '',
-            internal_port: 8000
-          }
-        };
-      }
+      if (req['laravel/framework']) return { ...LARAVEL, suggested_config: { ...LARAVEL.suggested_config } };
       return {
         detected_engine: 'native_php',
         framework: 'PHP Application',
@@ -655,8 +671,11 @@ export async function inspectGitHubRepo(
     const sources = await Promise.all(pythonFilesToRead(paths).map(async (p) => [p, await fetchRawFileContent(accessToken, owner, repo, targetPrefix + p, branch)] as const));
     python = { paths, sources: Object.fromEntries(sources) };
   }
+  const procfile = directFiles.includes('Procfile') ? await fetchRawFileContent(accessToken, owner, repo, `${targetPrefix}Procfile`, branch) : null;
   const detected = detectFrameworkFromFiles(directFiles, packageJsonStr, composerJsonStr, composeStr, dockerfileStr, rootFiles, python);
   if (composeStr && detected.detected_engine !== 'docker') detected.compose_sidecar = true;
+  detected.suggested_processes = suggestProcesses(procfile, composerJsonStr);
+  if (detected.detected_engine === 'native_python') detected.suggested_config.start_command ||= readProcfile(procfile).get('web') ?? '';
   const nvmFile = directFiles.find((f) => f === '.nvmrc' || f === '.node-version') || rootFiles.find((f) => f === '.nvmrc' || f === '.node-version');
   const nvmPath = nvmFile
     ? (directFiles.includes(nvmFile) && cleanSubDir ? `${cleanSubDir}/${nvmFile}` : nvmFile)

@@ -14,4 +14,10 @@ assert.deepEqual(settingsPatch(spec, { port: '4000', startupTimeout: '90', worke
 assert.deepEqual(settingsPatch({ ...spec, startupTimeout: 90, healthCheck: 'none', outputDir: 'x' }, { startupTimeout: '', worker: false, outputDir: '' }), {
   startupTimeout: 0, healthCheck: null, outputDir: ''
 });
+// Workers and jobs: the whole list is sent, and a row that was added but left empty is no change.
+const queue = { name: 'queue', command: 'node w.js', instances: 1 };
+const withWorker = { ...spec, processes: [queue] };
+assert.deepEqual(settingsPatch(withWorker, { processes: [{ ...queue }, { name: '', command: ' ', instances: 1 }], jobs: [] }), {});
+assert.deepEqual(settingsPatch(withWorker, { processes: [] }), { processes: [] });
+assert.deepEqual(settingsPatch(withWorker, { processes: [{ ...queue, instances: 2 }] }), { processes: [{ ...queue, instances: 2 }] });
 console.log('app settings ok');

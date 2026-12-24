@@ -2,6 +2,7 @@ import { badRequest } from '../../http/errors.js';
 import { sq } from '../../databases/shell.js';
 import { str } from './types.js';
 import { pm2Functions } from './pm2Users.js';
+import { cronFile, workerLabel } from './processes.js';
 import { parkedContainer, savedImages, snapshotDir } from './rollback.js';
 
 /**
@@ -22,6 +23,9 @@ DIR=${sq(dir)}
 [ -d "$DIR" ] || echo "$DIR does not exist: cleaning up what is left"
 BACKUP="${backup}"
 mkdir -p "$BACKUP"
+
+# First, so that nothing starts while the app is taken apart.
+if [ -f ${sq(cronFile(appName))} ]; then rm -f ${sq(cronFile(appName))} && echo "==> Scheduled jobs removed"; fi
 
 echo "==> PM2 processes running from $DIR"
 if command -v pm2 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
@@ -59,6 +63,9 @@ if command -v docker >/dev/null 2>&1; then
   done
   docker rm -f ${sq(site)} >/dev/null 2>&1 && echo "removed container ${site}"
   docker rm -f ${sq(parkedContainer(appName))} >/dev/null 2>&1 || true
+  for c in $(docker ps -aq --filter ${sq(`label=${workerLabel(appName)}`)}); do
+    docker rm -f "$c" >/dev/null 2>&1 && echo "removed worker container $c"
+  done
   docker rmi ${sq(site)} >/dev/null 2>&1 || true
   docker images --format '{{.Repository}}:{{.Tag}}' | grep -E ${sq(savedImages(appName))} | xargs -r docker rmi >/dev/null 2>&1 || true
 fi

@@ -30,6 +30,20 @@ export interface ListeningPortInfo {
   pid: string;
 }
 
+/** A worker that runs next to the app. */
+export interface AppProcess {
+  name: string;
+  command: string;
+  instances: number;
+}
+
+/** A command that cron starts. */
+export interface AppJob {
+  name: string;
+  schedule: string;
+  command: string;
+}
+
 export interface SavedDeployConfig {
   id: string;
   serverId: string;
@@ -52,7 +66,11 @@ export interface SavedDeployConfig {
     healthCheckStatus?: string;
     healthCheck?: 'none';
     startupTimeout?: number;
+    preDeployCmd?: string;
     postDeployCmd?: string;
+    processes?: AppProcess[];
+    jobs?: AppJob[];
+    composeService?: string;
     allowLockfileChanges?: boolean;
     autoSsl?: boolean;
     watchPaths?: string[];

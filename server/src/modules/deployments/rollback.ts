@@ -3,6 +3,7 @@ import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
 import { isProxied } from './nginx.js';
 import { pm2Functions } from './pm2Users.js';
+import { workerFunctions, workerTakedown } from './processes.js';
 
 /** Where the live version is kept during a redeploy. The dot hides it from the app list, which globs /var/www/*. */
 export const snapshotDir = (appName: string) => `/var/www/.7server-prev-${appName}`;
@@ -51,6 +52,8 @@ pm2_delete_app() {
   local u
   for u in $(pm2_users); do pm2_as "$u" delete "$APP_NAME" >/dev/null 2>&1 || true; done
 }
+${workerFunctions(s)}
+${workerTakedown(s)}
 
 # Docker's containerd store deletes an image as soon as a rebuild takes over its name, even while its container
 # runs. A second tag keeps the live images until the deploy is over.
@@ -101,6 +104,9 @@ save_previous() {
           } catch {}
         })' "$APP_NAME" > "$SNAP/pm2.$u" || true
       if [ -s "$SNAP/pm2.$u" ]; then live=1; else rm -f "$SNAP/pm2.$u"; fi
+      # One file per worker, "worker.<n>.<user>": its name, then the same lines.
+      pm2_list "$u" save "$SNAP" "$u"
+      if [ -e "$SNAP/worker.0.$u" ]; then live=1; fi
     done
   fi
   if has docker; then
@@ -145,6 +151,7 @@ save_previous() {
 mark_swapped() { SWAPPED=1; if [ "$HAS_PREV" = 1 ]; then touch "$SNAP/swapped"; fi; }
 take_down_previous() {
   mark_swapped
+  stop_workers
   pm2_delete_app
   # The bridge an earlier deploy made for an app that only listens on localhost holds the same port.
   # It is written again if the new version still needs it, and restored if this deploy fails.
@@ -244,11 +251,26 @@ restore_running() {
     if [ "\${lines[3]}" = stopped ]; then pm2_as "$u" stop "$APP_NAME" >/dev/null 2>&1; fi
     pm2_as "$u" save >/dev/null 2>&1
   done
+  for f in "$SNAP"/worker.*; do
+    [ -f "$f" ] || continue
+    u=\${f##*/worker.}; u=\${u#*.}
+    mapfile -t lines < "$f"
+    pm2_as "$u" delete "\${lines[0]}" >/dev/null 2>&1
+    (cd "\${lines[1]}" && pm2_as "$u" start "\${lines[2]}" --name "\${lines[0]}" --cwd "\${lines[1]}" "\${PM2_WORKER_OPTS[@]}" >/dev/null) || { bad=1; continue; }
+    if [ "\${lines[4]}" = stopped ]; then pm2_as "$u" stop "\${lines[0]}" >/dev/null 2>&1; fi
+    pm2_as "$u" save >/dev/null 2>&1
+  done
+  if has docker; then
+    for f in $(docker_workers '\\.prev'); do
+      docker rm -f "\${f%.prev}" >/dev/null 2>&1
+      docker rename "$f" "\${f%.prev}" && docker start "\${f%.prev}" >/dev/null || bad=1
+    done
+  fi
   return $bad
 }
 
 drop_previous() {
-  if has docker; then docker rm -f "$PARKED" >/dev/null 2>&1 || true; saved_images | xargs -r docker rmi >/dev/null 2>&1 || true; fi
+  if has docker; then { echo "$PARKED"; docker_workers '\\.prev'; } | xargs docker rm -f >/dev/null 2>&1 || true; saved_images | xargs -r docker rmi >/dev/null 2>&1 || true; fi
   rm -rf "\${SNAP:?}"
   clean_docker
 }`;

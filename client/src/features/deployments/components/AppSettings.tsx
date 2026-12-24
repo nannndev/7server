@@ -9,6 +9,7 @@ import { useCan } from '@/features/auth/AuthContext';
 import { fetchGitHubBranches } from '@/features/git/api';
 import { updateDeployConfig } from '../api';
 import type { SavedDeployConfig } from '../types';
+import { ProcessFields } from './ProcessFields';
 import { FIELD_LABELS, isContainer, settingsPatch, toForm, type AppSettingsForm } from '../lib/settings';
 
 const hint = 'text-[11px] text-[var(--muted-foreground)]';
@@ -82,7 +83,7 @@ export function AppSettings({
     }
   };
 
-  const field = (key: Exclude<keyof AppSettingsForm, 'worker'>, label: MessageKey, extra: { hint?: ReactNode; placeholder?: string; type?: string; list?: string; required?: boolean; min?: number; max?: number } = {}) => {
+  const field = (key: Exclude<keyof AppSettingsForm, 'worker' | 'processes' | 'jobs'>, label: MessageKey, extra: { hint?: ReactNode; placeholder?: string; type?: string; list?: string; required?: boolean; min?: number; max?: number } = {}) => {
     const { hint: help, ...input } = extra;
     return (
       <div>
@@ -189,7 +190,12 @@ export function AppSettings({
                 {isStatic && field('outputDir', 'appSettings.outputDir', { placeholder: 'dist', hint: t('appSettings.outputDirHint') })}
               </>
             )}
-            {field('postDeployCmd', 'deploy.postDeployCmd', { placeholder: 'npx prisma migrate deploy' })}
+          </Section>
+
+          <Section title={t('processes.title')}>
+            <ProcessFields value={form} onChange={(p) => setEdits((prev) => ({ ...prev, ...p }))} container={container} />
+            {field('postDeployCmd', 'deploy.postDeployCmd', { hint: t(container ? 'processes.postDeployHintContainer' : 'processes.postDeployHint') })}
+            {spec.engine === 'docker' && field('composeService', 'processes.composeService', { placeholder: 'web', hint: t('processes.composeServiceHint') })}
           </Section>
 
           <Section title={t('appSettings.health')}>

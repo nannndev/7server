@@ -273,7 +273,7 @@ export default function AppsTab() {
       list.push({ label: t('webapps.artisanMigrate'), cmd: `${cd}php artisan migrate:status 2>&1` });
     }
     const spec = deployConfigs[app.name]?.spec;
-    const ownRestart = !!spec?.startCmd && !isContainer(spec.engine);
+    const ownRestart = !!(spec?.startCmd || spec?.processes?.length) && !isContainer(spec.engine);
     if (ownRestart) {
       list.push({ label: t('appSettings.restart'), cmd: '', confirm: true, action: () => restartApp(app.name) });
     }
@@ -283,7 +283,7 @@ export default function AppsTab() {
       list.push({ label: t('webapps.npmBuild'), cmd: `${cd}${withEnv('npm run build 2>&1 | tail -n 40')}`, confirm: true });
     }
     if (app.type.includes('Docker')) {
-      list.push({ label: t('webapps.dockerRestart'), cmd: `docker restart ${sq(`7server-${app.name}`)} 2>&1`, confirm: true });
+      list.push({ label: t('webapps.dockerRestart'), cmd: `docker restart $(docker ps -a --format '{{.Names}}' | grep -E '^7server-${app.name.replace(/\./g, '\\.')}(\\.[a-z0-9-]+-[0-9]+)?$') 2>&1`, confirm: true });
     }
     list.push({ label: t('webapps.folderSize'), cmd: `du -sh ${sq(app.path)} 2>&1` });
     if (hasActiveTunnel) {

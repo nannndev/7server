@@ -103,6 +103,34 @@ You can switch to a different framework preset and edit every command and the po
 
 The settings are saved per app and used again by redeploys, rollbacks and auto-deploys. Change them later in [App Settings](#app-settings).
 
+### Migrations, workers and scheduled jobs
+
+What an app needs next to its web process. Set it in the wizard or later in [App Settings](#app-settings).
+
+| Setting | What it does |
+| :--- | :--- |
+| **Pre-release command** | Runs after the build and before the new version starts, while the old version is still online. If it fails, the deploy stops and the old version keeps running. Use it for database migrations. |
+| **Workers** | Processes that run next to the app, such as a queue worker: a name, a command and 1 to 10 instances. |
+| **Scheduled jobs** | Commands that cron starts: a name, a schedule and a command. |
+| **Post-deploy command** | Runs after the new version has started. |
+
+The old version still answers requests while the pre-release command runs, so a migration should keep the database usable for it. Migrations are not undone when a later step of the deploy fails.
+
+**Where the commands run.** Node.js, PHP and Python apps run them in the app's folder with the variables from `.env`. For Docker and Nixpacks they run in the app's image: the pre-release command in a temporary container, workers in containers of their own, scheduled jobs and the post-deploy command in the app's running container. With a compose file they use the app's service. 7Server finds it by its port and name and shows it in the log; set **Compose service** when it picks the wrong one.
+
+::: warning Post-deploy commands of Docker apps
+They used to run on the server and now run in the app's container. A command that calls `docker` or `docker-compose` itself still runs on the server, so `docker exec 7server-<app> …` keeps working.
+:::
+
+**Workers** are replaced on every deploy, so they always run the new code, and they are deleted with the app. They get a `SIGTERM` and 30 seconds to finish their job. A worker that stops or keeps restarting in the first 10 seconds fails the deploy, and the previous version comes back with its workers. In PM2 they are named `<app>.<worker>-<number>`, as containers `7server-<app>.<worker>-<number>`; in a compose stack they are the services `7server-<worker>`.
+
+**Scheduled jobs** are written to `/etc/cron.d/7server-<app>` when a deploy succeeds. Schedules have five fields (minute, hour, day of month, month, day of week) or a name such as `@daily`, in the time zone of the server. If a run takes longer than the time to the next one, both run at the same time. The output goes to the system log: `journalctl -t 7server-<app>.<job>`. The server needs `cron`; without it, the deploy stops before it changes anything.
+
+**Suggestions.** 7Server offers what it finds in the repository, and adds it only when you click **Add these**:
+
+- `Procfile`: `release` as the pre-release command and every other entry except `web` as a worker
+- Laravel: `php artisan migrate --force`, a queue worker (or Horizon) and the scheduler
+
 ---
 
 ## Environment Variables (.env)
@@ -145,7 +173,7 @@ The live view shows these pipeline stages with the streamed log:
 2. **Inject Environment (.env)**: writes `.env` as described above.
 3. **Install Dependencies**
 4. **Compile & Build Artifact**
-5. **Process Manager & Port**: PM2 (process named after the app, saved with `pm2 save`) or Docker (container `7server-<app>` with `--restart unless-stopped`, or the repo's compose stack).
+5. **Process Manager & Port**: runs the [pre-release command](#migrations-workers-and-scheduled-jobs), then starts the app and its workers: PM2 (process named after the app, saved with `pm2 save`) or Docker (container `7server-<app>` with `--restart unless-stopped`, or the repo's compose stack).
 6. **Reverse Proxy & Health Check**: writes the Nginx site, requests the certificate, then checks the app answers on its port.
 
 Details that keep small servers and odd repos working:
@@ -244,7 +272,7 @@ The **Apps** tab lists every folder in `/var/www` with its detected framework, N
 
 ### App Settings
 
-**Actions → App Settings** changes what the wizard asked for: branch, root directory, install, build, start and post-deploy commands, output folder, port and health check. The domain is changed with **Point Domain**.
+**Actions → App Settings** changes what the wizard asked for: branch, root directory, install, build, start, pre-release and post-deploy commands, workers, scheduled jobs, output folder, port and health check. The domain is changed with **Point Domain**.
 
 - Saving does not touch the running app. The page lists the settings that are **saved, but not live yet**, and the app's **Redeploy** button gets an amber dot until a deploy with them succeeds. A failed deploy leaves them on the list.
 - With auto-deploy on, a new branch counts at once: from then on, only pushes to that branch start a deploy.
@@ -303,7 +331,7 @@ After **Edit .env** is saved, 7Server tells you what makes the new values live:
 
 | App | Needed |
 | :--- | :--- |
-| Node.js or Python process | **Restart app**. It checks that the app comes back, with the same health check as a deploy. |
+| Node.js or Python process, and workers of a PHP app or static site | **Restart app**. It restarts the workers too and checks that the app comes back, with the same health check as a deploy. |
 | A changed variable is used by the build (`VITE_`, `NEXT_PUBLIC_`, `REACT_APP_`, `NUXT_` with `nuxt generate`, a variable named in the build command, …) | **Redeploy** |
 | Static site with a build command | **Redeploy** |
 | Docker, Compose and Nixpacks | **Redeploy**, the container gets its variables when it is created |
@@ -315,8 +343,8 @@ A redeploy also brings in the latest commit of the branch.
 
 **Delete app** removes everything a deploy set up for that folder, and the webhook 7Server added on GitHub:
 
-1. PM2 processes running from the folder
-2. the Docker container and any compose stack in the folder
+1. its scheduled jobs, and PM2 processes running from the folder, workers included
+2. the Docker container, its workers and any compose stack in the folder
 3. Nginx sites that serve only this folder (backed up to `/root/7server-removed/` first). Configs shared with another app are kept.
 4. Certbot certificates for those sites' domains, and matching Cloudflare Tunnel ingress routes
 5. the folder itself (its `.env` is backed up to the same place first)

@@ -7,6 +7,9 @@ export interface DeployNeeds {
   installCmd: string;
   buildCmd: string;
   startCmd: string;
+  /** Pre-release command, workers and scheduled jobs. */
+  otherCmds?: string[];
+  hasWorkers?: boolean;
   domain: string;
 }
 
@@ -28,11 +31,11 @@ export function requiredSoftware(n: DeployNeeds): string[] {
   if (n.engine === 'docker') {
     ids.push('docker', 'compose');
   } else {
-    const cmds = `${n.installCmd}\n${n.buildCmd}\n${n.startCmd}`;
+    const cmds = [n.installCmd, n.buildCmd, n.startCmd, ...(n.otherCmds ?? [])].join('\n');
     for (const [re, tools] of BY_COMMAND) if (re.test(cmds)) ids.push(...tools);
     if (n.engine === 'native_php') ids.push('php', 'composer');
     if (n.engine === 'native_python') ids.push('python');
-    if (n.startCmd.trim()) ids.push('node', 'pm2'); // the deploy script runs start commands under PM2
+    if (n.startCmd.trim() || n.hasWorkers) ids.push('node', 'pm2'); // the deploy script runs start commands and workers under PM2
   }
   if (n.composeSidecar) ids.push('docker', 'compose');
   if (n.domain.trim()) {

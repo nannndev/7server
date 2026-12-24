@@ -5,11 +5,12 @@ import { buildInstallBlock, buildCompileBlock } from './buildBlocks.js';
 import { config } from '../../config.js';
 import { diskFunctions, ensureSwap, usesDocker } from './disk.js';
 import { dockerRun, keepOpenSearchPassword } from './docker.js';
-import { pm2Run } from './pm2.js';
+import { pm2Run, pm2Setup } from './pm2.js';
 import { checkOutput, isProxied, nginxSite, wantsSsl } from './nginx.js';
 import { rollbackFunctions } from './rollback.js';
 import { jsToolsSetup, usesJsTools } from './jsInstall.js';
 import { isPython, pythonSetup, withPythonEnv } from './python.js';
+import { cronCheck, hasWorkers, installJobs, pm2Workers, postDeploy, release } from './processes.js';
 import { healthCheck } from './health.js';
 import { formatDotenvValue, readEnvFunctions } from './dotenv.js';
 import { workDirOf } from './settings.js';
@@ -22,6 +23,7 @@ export * from './dotenv.js';
 export * from './pm2.js';
 export * from './nginx.js';
 export * from './remove.js';
+export * from './processes.js';
 export * from './settings.js';
 
 /** The checkout is a shallow clone of one branch, so a rollback or a push to another branch has to fetch its commit. */
@@ -42,12 +44,17 @@ function checkoutCommit(sha: string, repo: string, appDir: string, auth: string,
 }
 
 /** Bash for a site that Nginx serves itself: stops the process or container an earlier version ran as, and checks the port. */
-const staticTakeover = (s: DeploySpec) => `TOOK_OVER=""
+const staticTakeover = (s: DeploySpec) => `${hasWorkers(s) ? `${pm2Setup}\npm2_own_home\npm2_drop_root_daemon\n` : ''}TOOK_OVER=""
 for f in "$SNAP"/pm2.* "$SNAP/container"; do [ ! -e "$f" ] || TOOK_OVER=1; done
 if [ -n "$TOOK_OVER" ]; then
   echo "${s.appName} no longer has a start command: stopping its old process"
   take_down_previous
   sleep 1
+fi
+if ${hasWorkers(s) ? 'true' : 'ls "$SNAP"/worker.* >/dev/null 2>&1'}; then
+  mark_swapped
+  stop_workers
+  TOOK_OVER=1
 fi
 if ! grep -qsE "$PORT_RE" $SITE_FILES; then
   # Sites with a domain can share a port inside Nginx.
@@ -120,8 +127,8 @@ remove_failed() {
     fi
     docker ps -a --filter "label=com.docker.compose.project=7server-${s.appName}" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
     docker ps -a --filter "name=^/7server-${s.appName}\$" -q | xargs -r docker rm -f >/dev/null 2>&1 || true
-    docker rm -f ${sq(`7server-${s.appName}`)} >/dev/null 2>&1 || true`
-    : 'pm2_delete_app'}
+    { echo "$CONTAINER"; docker_workers; } | xargs docker rm -f >/dev/null 2>&1 || true`
+    : 'pm2_delete_workers\n  pm2_delete_app'}
   return 0
 }
 
@@ -134,7 +141,7 @@ cleanup_on_failure() {
   trap : HUP INT TERM PIPE
   set +e
   echo "=== DEPLOYMENT FAILED (exit code $rc) ===" >&2
-  # A copy of the live version can be left from an interrupted deploy, so nothing is cleaned up here.
+${isDocker && s.preDeployCmd ? '  docker rm -f "$CONTAINER.release" >/dev/null 2>&1\n' : ''}  # A copy of the live version can be left from an interrupted deploy, so nothing is cleaned up here.
   if [ "$CHANGING" = "0" ]; then echo "The deploy stopped before it changed the app." >&2; return 0; fi
   if [ "$SWAPPED" = "1" ]; then
     echo "Tearing down broken process / containers for ${s.appName}..." >&2
@@ -201,6 +208,7 @@ run_step() {
 }
 need_disk ${config.deployMinFreeMb}
 ${ensureSwap()}
+${cronCheck(s)}
 command -v git >/dev/null 2>&1 || { echo "git is not installed on this server (install it from Software)"; exit 1; }
 
 CHANGING=1
@@ -265,23 +273,22 @@ step build
 # Installing used some of the space, so less has to be left.
 need_disk ${Math.ceil(config.deployMinFreeMb / 2)}
 ${s.buildCmd && !isDocker ? buildCompileBlock(s, appDir) : 'echo "No build step"'}
-${isProxied(s) ? '' : `${checkOutput(s, workDir)}\n`}
+${isProxied(s) ? '' : `${checkOutput(s, workDir)}\n`}${release(s)}
 step process
 ${isDocker ? dockerRun(s, appDir) : s.startCmd ? pm2Run(s, appDir) : `${staticTakeover(s)}
 ${s.domain ? 'echo "No start command: serving static files with Nginx"' : `command -v nginx >/dev/null 2>&1 || { echo "No start command and no domain: this static site needs Nginx (install it from Software) to be served on port ${s.port}"; exit 1; }
 echo "No start command: serving static files with Nginx on port ${s.port}"`}`}
-${s.postDeployCmd ? `
-echo "Running post-deploy command: ${s.postDeployCmd.replace(/"/g, '\\"')}"
-run_step ${sq(`cd ${sq(workDir)} && ${withPythonEnv(s, s.postDeployCmd)}`)}
-` : ''}
+${isDocker ? '' : pm2Workers(s)}${postDeploy(s, `cd ${sq(workDir)} && ${withPythonEnv(s, s.postDeployCmd ?? '')}`)}
 step health
 mark_swapped
 ${nginxSite(s, workDir)}
 ${healthCheck(s, site)}
+check_workers
 ${s.domain ? '' : `echo "No domain set: the app is served directly on port ${s.port} (not through Nginx). Add a domain to get Nginx + SSL."`}
-${wantsSsl(s) ? 'site_ssl\n' : ''}DEPLOY_SUCCESS=1
+${wantsSsl(s) ? 'site_ssl\n' : ''}${installJobs(s, workDir)}
+DEPLOY_SUCCESS=1
 drop_previous
-${!isDocker && s.startCmd ? 'pm2_boot || true\n' : ''}${isProxied(s) ? '' : '# Otherwise PM2 starts the old process again after a reboot.\nif [ -n "$TOOK_OVER" ] && has pm2; then for u in $(pm2_users); do pm2_as "$u" save --force >/dev/null 2>&1 || true; done; fi\n'}rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
+${!isDocker && (s.startCmd || hasWorkers(s)) ? 'pm2_boot || true\n' : ''}${isProxied(s) ? '' : '# Otherwise PM2 starts the old process again after a reboot.\nif [ -n "$TOOK_OVER" ] && has pm2; then for u in $(pm2_users); do pm2_as "$u" save --force >/dev/null 2>&1 || true; done; fi\n'}rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
 echo "Deployment finished"
 `;
 }

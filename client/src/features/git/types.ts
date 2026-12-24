@@ -74,6 +74,13 @@ export interface CompatibilityReport {
   recommendations: string[];
 }
 
+export interface SuggestedProcesses {
+  source: 'procfile' | 'laravel';
+  preDeployCmd?: string;
+  processes: Array<{ name: string; command: string; instances: number }>;
+  jobs: Array<{ name: string; schedule: string; command: string }>;
+}
+
 export interface InspectResult {
   detected_engine: DetectedEngine;
   framework: string;
@@ -84,6 +91,8 @@ export interface InspectResult {
   project_roots?: string[];
   /** Environment variables parsed from .env.example / .env.sample in this directory */
   suggested_env?: Array<{ key: string; value: string }>;
+  /** What usually runs next to the web process. Only offered, never added on its own. */
+  suggested_processes?: SuggestedProcesses;
   /** Lowest Node major the repo declares (engines.node, .nvmrc, .node-version), if any */
   node_version?: number;
   /** Repo has a compose file that only provides services (db, cache) for the app; deploy starts it first. */
