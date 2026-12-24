@@ -409,7 +409,7 @@ let uptime: UptimeResult[] = readJSON(UPTIME_FILE, []);
 // Per-domain check log: [timestamp, up 1/0]. 7 days at a 5-minute interval.
 const UPTIME_HISTORY_FILE = 'uptime_history';
 const UPTIME_HISTORY_MAX = 2016;
-let uptimeHistory: Record<string, [number, number][]> = readJSON(UPTIME_HISTORY_FILE, {});
+const uptimeHistory: Record<string, [number, number][]> = readJSON(UPTIME_HISTORY_FILE, {});
 
 export const isUp = (r: Pick<UptimeResult, 'status'>) => r.status !== null && r.status < 500;
 

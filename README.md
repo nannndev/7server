@@ -145,6 +145,7 @@ docker run --rm -v 7server-data:/data -v "$PWD":/backup alpine tar czf /backup/7
 npm run dev       # API on :5001, dashboard on :3000 (with hot reload)
 npm run dev:all   # also the landing page on :3001
 npm test          # every *.test.ts in server/ and client/
+npm install && npm run lint   # ESLint, as in CI
 ```
 
 ```
