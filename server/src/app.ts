@@ -88,12 +88,16 @@ export function createApp() {
   // Production / Docker: one port serves the API above and the built dashboard. Unknown /api paths
   // already ended in the routers or the error handler, so everything left is the SPA.
   if (fs.existsSync(path.join(config.staticDir, 'index.html'))) {
-    app.use(express.static(config.staticDir, { index: false, maxAge: '1h', setHeaders: noCacheHtml }));
-    // Pass root + relative 'index.html' so dot-directories in staticDir (e.g. ~/.7server/app/dist/client on Windows) are not rejected by send's dotfile check.
-    app.get(/^\/(?!api\/|ws\/).*/, (_req, res) => res.sendFile('index.html', { root: config.staticDir, headers: { 'Cache-Control': 'no-cache' } }));
+    // send(), not sendFile(): its ETag comes from the content. sendFile() uses size and date, and index.html has
+    // the same of both in every release (npm dates all files 1985), so browsers were told to keep the old page.
+    const sendIndex: express.RequestHandler = (_req, res) => {
+      res.set('Cache-Control', 'no-cache').type('html').send(fs.readFileSync(path.join(config.staticDir, 'index.html')));
+    };
+    app.get('/index.html', sendIndex);
+    app.use(express.static(config.staticDir, { index: false, maxAge: '1h' }));
+    // A missing script must not get the page as its answer: the browser then only reports a wrong MIME type.
+    app.use('/assets', (_req, res) => { res.status(404).type('text').send('Not found'); });
+    app.get(/^\/(?!api\/|ws\/).*/, sendIndex);
   }
   return app;
 }
-
-// Hashed assets can be cached; index.html must not be, or a new release keeps loading old chunks.
-const noCacheHtml = (res: express.Response, file: string) => { if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); };
