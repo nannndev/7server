@@ -49,7 +49,21 @@ export interface MonitorStatus {
   uptimeRunning: boolean;
   activeAlerts: ActiveAlert[];
 }
+export interface UptimeMonitor {
+  type: 'http' | 'tcp';
+  /** The URL, or tcp://host:port. Also its id. */
+  target: string;
+  name?: string;
+  expectedStatus?: string;
+  keyword?: string;
+  timeoutSec?: number;
+  intervalMin?: number;
+}
+/** The checks of one stretch of time; `ms` is the average of those that were up. */
+export interface UptimeSlot { t: number; ms: number | null; down: number; checks: number }
 export interface UptimeResult {
+  up: boolean;
+  monitor?: UptimeMonitor;
   serverId: string;
   serverName: string;
   domain: string;
@@ -120,10 +134,13 @@ export const fetchStatusPage = async () =>
   unwrap<StatusPageConfig>(await apiFetch(`${API_BASE}/status-page`), 'Failed to load status page');
 export const saveStatusPage = async (patch: Partial<StatusPageConfig> & { rotateToken?: boolean }) =>
   unwrap<StatusPageConfig>(await apiFetch(`${API_BASE}/status-page`, { ...jsonPost(patch), method: 'PUT' }), 'Failed to save status page');
-export const addUptimeUrl = async (url: string) =>
-  unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/urls`, jsonPost({ url })), 'Failed to add URL');
-export const removeUptimeUrl = async (url: string) =>
-  unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/urls`, { ...jsonPost({ url }), method: 'DELETE' }), 'Failed to remove URL');
+/** Checks it at once, so this can take as long as its timeout. Empty fields mean the default. */
+export const saveUptimeMonitor = async (monitor: Record<keyof UptimeMonitor, string>, isNew: boolean) =>
+  unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/monitors`, { ...jsonPost(monitor), method: isNew ? 'POST' : 'PUT' }), 'Failed to save the monitor');
+export const removeUptimeMonitor = async (target: string) =>
+  unwrap<UptimeResult[]>(await apiFetch(`${API_BASE}/uptime/monitors`, { ...jsonPost({ target }), method: 'DELETE' }), 'Failed to remove the monitor');
+export const fetchUptimeHistory = async (target: string, hours: number) =>
+  unwrap<UptimeSlot[]>(await apiFetch(`${API_BASE}/uptime/history?${new URLSearchParams({ target, hours: String(hours) })}`), 'Failed to load the history');
 export const fetchAudit = async (limit = 300, user?: string, search?: string) => {
   const p = new URLSearchParams({ limit: String(limit) });
   if (user) p.set('user', user);

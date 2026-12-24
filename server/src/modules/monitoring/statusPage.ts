@@ -3,7 +3,7 @@
 import crypto from 'crypto';
 import { getKv, setKv } from '../../infra/db.js';
 import { badRequest } from '../../http/errors.js';
-import type { UptimeResult } from './monitor.js';
+import { isUp, type UptimeResult } from './monitor.js';
 
 export interface StatusPageConfig {
   enabled: boolean;
@@ -45,12 +45,11 @@ const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<'
 const label = (domain: string) => { try { return new URL(domain).host; } catch { return domain; } };
 
 export function renderStatusPage(title: string, rows: UptimeResult[], now = Date.now()): string {
-  const up = (r: UptimeResult) => r.status !== null && r.status < 500;
-  const allUp = rows.every(up);
+  const allUp = rows.every(isUp);
   const items = rows.map((r) => {
     const bars = (r.recent || []).map((u) => `<i class="${u ? 'u' : 'd'}"></i>`).join('');
     const pct = r.uptime7d == null ? '–' : `${r.uptime7d}%`;
-    return `<li><span class="dot ${up(r) ? 'u' : 'd'}"></span><b>${escHtml(label(r.domain))}</b><span class="bars">${bars}</span><span class="pct">${pct}</span></li>`;
+    return `<li><span class="dot ${isUp(r) ? 'u' : 'd'}"></span><b>${escHtml(r.monitor?.name || label(r.domain))}</b><span class="bars">${bars}</span><span class="pct">${pct}</span></li>`;
   }).join('');
   const banner = rows.length === 0 ? 'No services listed yet' : allUp ? 'All systems operational' : 'Some systems are having issues';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">

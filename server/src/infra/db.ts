@@ -8,6 +8,7 @@
 // - kv(key, data): single values (gateway config, monitor settings, metric history, uptime).
 // - audit, ai_usage: append-only logs with indexes and capped size.
 // - deploy_history: one row per deploy, with its compressed log; capped per app.
+// - uptime_checks: one row per uptime check, kept for 7 days.
 import fs from 'fs';
 import path from 'path';
 import zlib from 'node:zlib';
@@ -54,10 +55,16 @@ function open(): DatabaseSync {
       log BLOB                       -- gzip
     );
     CREATE INDEX IF NOT EXISTS deploy_history_app ON deploy_history (server_id, app, seq);
+    CREATE TABLE IF NOT EXISTS uptime_checks (
+      target TEXT NOT NULL, t INTEGER NOT NULL,
+      up INTEGER NOT NULL, ms INTEGER,
+      PRIMARY KEY (target, t)
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
   migrateFromJson(db);
   moveDeployHistory(db);
+  moveUptimeHistory(db);
   return db;
 }
 
@@ -201,6 +208,57 @@ function moveDeployHistory(d: DatabaseSync) {
   } catch (e: any) {
     d.exec('ROLLBACK');
     console.warn(`[db] the deploy history could not be moved to its own table, it is left in place: ${e.message}`);
+  }
+}
+
+// ---------------------------------------------------------------- uptime checks
+export interface UptimeCheck { target: string; t: number; up: boolean; ms: number | null }
+const HOUR = 3600_000;
+const UPTIME_KEEP = 7 * 24 * HOUR;
+
+export function addUptimeChecks(checks: UptimeCheck[]) {
+  tx(() => {
+    const ins = open().prepare('INSERT OR REPLACE INTO uptime_checks (target, t, up, ms) VALUES (?, ?, ?, ?)');
+    const old = open().prepare('DELETE FROM uptime_checks WHERE target = ? AND t < ?');
+    for (const c of checks) {
+      ins.run(c.target, c.t, c.up ? 1 : 0, c.ms);
+      old.run(c.target, c.t - UPTIME_KEEP);
+    }
+  });
+}
+export function deleteUptimeChecks(target: string) {
+  open().prepare('DELETE FROM uptime_checks WHERE target = ?').run(target);
+}
+const percent = (up: number | null, all: number) => (all ? Math.round((Number(up) / all) * 10000) / 100 : null);
+/** Share of checks that were up, 0-100 (null without checks), and the last 30 checks, oldest first. */
+export function uptimeSummary(target: string, now = Date.now()) {
+  const day = now - 24 * HOUR;
+  const r: any = open().prepare(`SELECT SUM(up) AS up, COUNT(*) AS n, SUM(CASE WHEN t >= ? THEN up END) AS up1, COUNT(CASE WHEN t >= ? THEN 1 END) AS n1
+    FROM uptime_checks WHERE target = ? AND t >= ?`).get(day, day, target, now - UPTIME_KEEP);
+  const recent = open().prepare('SELECT up FROM uptime_checks WHERE target = ? ORDER BY t DESC LIMIT 30').all(target).map((x: any) => x.up as number).reverse();
+  return { uptime24h: percent(r.up1, r.n1), uptime7d: percent(r.up, r.n), recent };
+}
+/** Average response time and failed checks per time slot, oldest first. */
+export function uptimeHistory(target: string, hours: number, now = Date.now()): Array<{ t: number; ms: number | null; down: number; checks: number }> {
+  // Not t / slot: node:sqlite passes numbers as REAL, so that would not round down.
+  const slot = Math.round((hours * HOUR) / 96);
+  return open().prepare(`SELECT t - t % ? AS t, CAST(ROUND(AVG(CASE WHEN up THEN ms END)) AS INTEGER) AS ms, SUM(up = 0) AS down, COUNT(*) AS checks
+    FROM uptime_checks WHERE target = ? AND t >= ? GROUP BY 1 ORDER BY 1`).all(slot, target, now - hours * HOUR).map((r: any) => ({ ...r }));
+}
+
+/** Up to v0.8.0 all checks were one JSON value, written again on every round. */
+function moveUptimeHistory(d: DatabaseSync) {
+  const row: any = d.prepare("SELECT data FROM kv WHERE key = 'uptime_history'").get();
+  if (!row) return;
+  d.exec('BEGIN IMMEDIATE');
+  try {
+    const ins = d.prepare('INSERT OR IGNORE INTO uptime_checks (target, t, up, ms) VALUES (?, ?, ?, NULL)');
+    for (const [target, checks] of Object.entries(JSON.parse(row.data) as Record<string, [number, number][]>)) for (const [t, up] of checks) ins.run(target, t, up ? 1 : 0);
+    d.exec("DELETE FROM kv WHERE key = 'uptime_history'");
+    d.exec('COMMIT');
+  } catch (e: any) {
+    d.exec('ROLLBACK');
+    console.warn(`[db] the uptime history could not be moved to its own table, it is left in place: ${e.message}`);
   }
 }
 

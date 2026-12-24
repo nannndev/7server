@@ -1,8 +1,8 @@
 import { Router, Request, Response } from 'express';
 import {
   acknowledgeAlert,
-  addCustomUrl,
-  removeCustomUrl,
+  removeMonitor,
+  saveMonitor,
   clearAlertHistory,
   getAlertHistory,
   getHistory,
@@ -18,6 +18,7 @@ import {
   updateSettings as updateMonitorSettings
 } from './monitor.js';
 import { readAudit } from '../../infra/audit.js';
+import { uptimeHistory } from '../../infra/db.js';
 import { withServer } from '../../http/handlers.js';
 import { need } from '../../http/auth.js';
 import { getStatusPageConfig, renderStatusPage, tokenMatches, updateStatusPage } from './statusPage.js';
@@ -137,11 +138,20 @@ monitoringRoutes.post('/updates/run', need('service.control'), async (_req: Requ
   res.json({ success: true });
 });
 
-// The server fetches whatever URL is stored here, so adding one is an admin action.
-monitoringRoutes.post('/uptime/urls', need('server.manage'), async (req: Request, res: Response) => {
-  res.json({ success: true, data: await addCustomUrl(req.body?.url) });
+monitoringRoutes.get('/uptime/history', (req: Request, res: Response) => {
+  const hours = req.query.hours === '168' ? 168 : 24;
+  res.json({ success: true, data: uptimeHistory(String(req.query.target || ''), hours) });
 });
 
-monitoringRoutes.delete('/uptime/urls', need('server.manage'), (req: Request, res: Response) => {
-  res.json({ success: true, data: removeCustomUrl(String(req.body?.url || '')) });
+// The server connects to whatever address is stored here, so adding one is an admin action.
+monitoringRoutes.post('/uptime/monitors', need('server.manage'), async (req: Request, res: Response) => {
+  res.json({ success: true, data: await saveMonitor(req.body, true) });
+});
+
+monitoringRoutes.put('/uptime/monitors', need('server.manage'), async (req: Request, res: Response) => {
+  res.json({ success: true, data: await saveMonitor(req.body, false) });
+});
+
+monitoringRoutes.delete('/uptime/monitors', need('server.manage'), (req: Request, res: Response) => {
+  res.json({ success: true, data: removeMonitor(String(req.body?.target || '')) });
 });
