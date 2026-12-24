@@ -44,8 +44,19 @@ Because these commands run directly against the Linux kernel virtual filesystem 
 
 ## Discord & Webhook Alerts
 
-Configure notifications for anomaly spikes:
-- Alert when CPU > 90% for 5 consecutive minutes.
-- Alert when available disk space drops below 10%.
-- Alert immediately if an SSH connection fails or a node goes offline.
+Alerts go to Discord, Telegram or a custom webhook. Set the limits and channels under **Monitoring → Alerts**.
+
+| Alert | Sent when | Ends when |
+| --- | --- | --- |
+| CPU, RAM, disk | the value stays above its limit (90%) for 5 minutes | the value is 5 points below the limit |
+| Server offline | 2 checks in a row fail | a check works again |
+| Site down (no answer or HTTP 5xx) | 2 checks in a row fail | a check works again |
+| SSL certificate | fewer than 14 days are left | the certificate is renewed |
+| Security updates | updates are pending | they are installed |
+
+- The limits, the 5 minutes, the 2 checks and the 14 days can be changed. With 0 minutes, the first value above the limit sends an alert.
+- "Above its limit for 5 minutes" allows short dips of less than 5 points below the limit.
+- A site that fails is checked again after a minute, whatever the check interval is.
+- **Alerts survive a restart of 7Server**: they are not sent again, acknowledged alerts stay acknowledged, and a problem that ended meanwhile still sends its recovery.
+- When a server, domain or URL is removed, or monitoring is turned off, its alerts disappear without a message.
 

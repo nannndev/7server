@@ -174,6 +174,8 @@ export function summarizeUpgradable(stdout: string, now = new Date()): UpdateSum
 export async function checkPendingUpdates(target: ServerCredentials): Promise<UpdateSummary | null> {
   const r = await executeCommand(target, 'command -v apt >/dev/null || exit 3; timeout 15 apt list --upgradable 2>/dev/null', 20000);
   if (r.code === 3) return null;
+  // apt always prints a "Listing..." line. Without it (timeout, lost connection) this is not "0 updates".
+  if (r.code !== 0 || !r.stdout.trim()) throw new Error('Could not read the pending updates');
   return summarizeUpgradable(r.stdout);
 }
 

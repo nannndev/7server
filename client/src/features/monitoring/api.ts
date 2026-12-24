@@ -17,6 +17,10 @@ export interface MonitorSettings {
   intervalSec: number;
   uptimeIntervalMin: number;
   sslWarnDays: number;
+  /** Failed checks in a row before a server or site counts as down. */
+  alertAfterFailures: number;
+  /** Minutes CPU, RAM or disk must stay above its limit. */
+  alertAfterMin: number;
   thresholds: Thresholds;
   notifyEvents?: NotifyEvents;
   hasDiscordWebhook: boolean;

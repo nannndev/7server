@@ -25,6 +25,7 @@ import {
   UptimeResult,
   AuditEntry
 } from '@/features/monitoring/api';
+import { plainAlert } from '@/features/monitoring/lib/alerts';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { TableSkeleton } from '@/shared/ui/skeleton';
@@ -42,9 +43,6 @@ const ago = (t: ReturnType<typeof useT>, ts: number | null) => {
 const ALL_EVENTS_ON: NotifyEvents = { cpu: true, mem: true, disk: true, down: true, ssl: true, http: true, updates: true };
 
 const pct = (v?: number | null) => (v == null ? '–' : `${v}%`);
-
-// Alert text is Discord markdown; show it as plain text here.
-const stripTags = (s: string) => s.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
 
 // A routed page (#/monitoring/<tab>); the tab lives in the URL so it survives refresh and back/forward.
 export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, onAlertsChanged }: {
@@ -162,7 +160,7 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
         setSettings({ ...settings, notifyEvents: { ...curr, [key]: !curr[key] } });
     };
 
-    const num = (k: 'intervalSec' | 'uptimeIntervalMin' | 'sslWarnDays') => (e: React.ChangeEvent<HTMLInputElement>) =>
+    const num = (k: 'intervalSec' | 'uptimeIntervalMin' | 'sslWarnDays' | 'alertAfterMin' | 'alertAfterFailures') => (e: React.ChangeEvent<HTMLInputElement>) =>
         settings && setSettings({ ...settings, [k]: Number(e.target.value) });
 
     const problems = uptime.filter((u) => u.status === null || u.status >= 400 || (u.sslDaysLeft ?? 999) < (settings?.sslWarnDays ?? 14));
@@ -301,6 +299,18 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                             })}
                                         </div>
 
+                                        <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 pt-2 border-t border-[var(--border)]/70">
+                                            <label className="space-y-1">
+                                                <span className="text-[10.5px] text-[var(--muted-foreground)] block">{t('mon.alertAfterMin')}</span>
+                                                <Input type="number" min={0} max={60} value={settings.alertAfterMin} onChange={num('alertAfterMin')} className="h-7 text-xs font-mono" />
+                                            </label>
+                                            <label className="space-y-1">
+                                                <span className="text-[10.5px] text-[var(--muted-foreground)] block">{t('mon.alertAfterFailures')}</span>
+                                                <Input type="number" min={1} max={10} value={settings.alertAfterFailures} onChange={num('alertAfterFailures')} className="h-7 text-xs font-mono" />
+                                            </label>
+                                            <p className="col-span-2 text-[11px] text-[var(--muted-foreground)]">{t('mon.alertAfterHint')}</p>
+                                        </div>
+
                                         <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--border)]/70">
                                             <label className="space-y-1">
                                                 <span className="text-[10.5px] text-[var(--muted-foreground)] block truncate">{t('mon.metricsInterval')}</span>
@@ -366,7 +376,7 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                         a.acknowledged ? 'border-[var(--border)] bg-[var(--muted)]/30 opacity-75' : 'border-red-500/25 bg-red-500/10 text-red-500'
                                                     }`}>
                                                         <div className="min-w-0">
-                                                            <div className="font-medium break-words">{stripTags(a.message)}</div>
+                                                            <div className="font-medium break-words">{plainAlert(a.message)}</div>
                                                             <div className="text-[10px] text-[var(--muted-foreground)] mt-0.5">
                                                                 {t('mon.since', { ago: ago(t, a.since) })}
                                                                 {a.acknowledged && ` · ${t('alerts.acked')}`}

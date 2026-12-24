@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bell, Check, CheckCircle2, Settings2 } from 'lucide-react';
 import type { ActiveAlert, AlertHistoryEntry } from '../api';
+import { plainAlert } from '../lib/alerts';
 import { useT } from '@/shared/i18n';
-
-const stripTags = (s: string) => s.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
 
 export function NotificationBell({
   activeAlerts,
@@ -97,7 +96,7 @@ export function NotificationBell({
                     <div className="flex items-start gap-2 min-w-0">
                       <AlertTriangle className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${a.acknowledged ? 'text-[var(--muted-foreground)]' : 'text-red-500'}`} />
                       <div className="min-w-0">
-                        <div className="text-[var(--foreground)] leading-snug break-words">{stripTags(a.message)}</div>
+                        <div className="text-[var(--foreground)] leading-snug break-words">{plainAlert(a.message)}</div>
                         <div className="text-[10px] text-[var(--muted-foreground)] mt-0.5 font-mono">
                           {new Date(a.since).toLocaleTimeString()}
                         </div>
