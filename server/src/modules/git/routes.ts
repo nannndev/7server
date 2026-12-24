@@ -289,7 +289,8 @@ gitManagementRoutes.get('/git/github/repos', need('server.read'), async (req: Re
 
     const token = getDecryptedAccessToken(integration);
     if (!token) {
-      return res.status(401).json({
+      // Not 401: the dashboard would take that for its own session and sign the user out.
+      return res.status(400).json({
         success: false,
         error: 'Token akses GitHub tidak valid atau tidak dapat didekripsi.'
       });
