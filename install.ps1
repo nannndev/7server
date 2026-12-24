@@ -106,7 +106,11 @@ try {
 } catch {}
 
 # Mirror into $InstallDir in-place with robocopy (safe even when invoked via `7server update` on Windows).
-# /IS /IT are required because npm pack freezes all tarball timestamps to 1985-10-26, so files with the same byte length (like package.json 0.6.2 -> 0.6.3) would otherwise be skipped!
+# npm pack dates every file 1985-10-26, so a file that kept its size (index.html, package.json) looks unchanged
+# to robocopy. /IS /IT do not cover that on Windows 11 (it also needs /IM, which older versions reject), so give
+# the new files today's date first.
+$now = Get-Date
+Get-ChildItem -Path $newAppDir -Recurse -File -Force | ForEach-Object { $_.LastWriteTime = $now }
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 & robocopy $newAppDir $InstallDir /MIR /IS /IT /R:3 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
 $rc = $LASTEXITCODE
@@ -119,6 +123,14 @@ Copy-Item -Path (Join-Path $newAppDir "package.json") -Destination (Join-Path $I
 Remove-Item -Recurse -Force $newAppDir -ErrorAction SilentlyContinue
 if (-not (Test-Path (Join-Path $InstallDir "bin\7server.js")) -or -not (Test-Path (Join-Path $InstallDir "dist\client\index.html"))) {
     Write-Err "Installation verification failed: required files missing in $InstallDir."
+}
+# The page and its scripts must come from the same release, or the dashboard stays blank.
+$clientDir = Join-Path $InstallDir "dist\client"
+$indexHtml = Get-Content (Join-Path $clientDir "index.html") -Raw
+foreach ($m in [regex]::Matches($indexHtml, '(?:src|href)="/(assets/[^"]+)"')) {
+    if (-not (Test-Path (Join-Path $clientDir $m.Groups[1].Value))) {
+        Write-Err "Installation verification failed: index.html needs $($m.Groups[1].Value), which is missing in $clientDir. Stop 7server and run the installer again."
+    }
 }
 $installedVer = (Get-Content (Join-Path $InstallDir "package.json") -Raw | ConvertFrom-Json).version
 if ($installedVer -ne $version) {
