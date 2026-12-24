@@ -12,6 +12,7 @@ import {
   Calendar,
   HardDrive,
   Clock,
+  Pencil,
   Play,
   AlertTriangle,
   CheckCircle2,
@@ -58,6 +59,17 @@ import { useTaskManager } from '@/shared/tasks/TaskContext';
 /** Minutes; the same default as the server. */
 const DEFAULT_TIMEOUT = 240;
 
+/** Schedules with a name of their own in the form; anything else is typed in. */
+const PRESETS = ['0 2 * * *', '0 3 * * 0', '0 */6 * * *', 'manual'];
+const MY_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+// Not in TypeScript's ES2021 library, nor in browsers from before 2022.
+const ZONES: string[] = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? [];
+
+const SELECT = 'w-full h-8 px-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--foreground)] outline-none';
+
+/** The clock of the schedule's own time zone, which may not be the one of this browser. */
+const inZone = (iso: string, timeZone: string) => new Date(iso).toLocaleString(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'short' });
+
 export default function BackupTab() {
   const t = useT();
   const { server } = useServerPage();
@@ -82,6 +94,10 @@ export default function BackupTab() {
   const [formSourcePath, setFormSourcePath] = useState('/var/www');
   const [formProfileName, setFormProfileName] = useState('');
   const [formSchedule, setFormSchedule] = useState('0 2 * * *');
+  const [customSchedule, setCustomSchedule] = useState(false);
+  const [formZone, setFormZone] = useState(MY_ZONE);
+  const [formOnMissed, setFormOnMissed] = useState<'run' | 'notify'>('run');
+  const [editId, setEditId] = useState<string | null>(null);
   const [formRetention, setFormRetention] = useState(7);
   const [formTimeout, setFormTimeout] = useState(DEFAULT_TIMEOUT);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -139,17 +155,22 @@ export default function BackupTab() {
     );
   }, [backups, searchQuery]);
 
-  const handleOpenCreateModal = (mode: 'instant' | 'profile') => {
+  const handleOpenCreateModal = (mode: 'instant' | 'profile', p?: BackupProfile) => {
     setModalMode(mode);
-    setFormType('database');
-    setFormEngine('mysql');
-    setFormDbName('');
-    setFormSourcePath('/var/www');
-    setFormProfileName(mode === 'profile' ? t('backup.defaultProfileName') : '');
-    setFormSchedule('0 2 * * *');
-    setFormRetention(7);
-    setFormDestId('');
-    setFormTimeout(DEFAULT_TIMEOUT);
+    setEditId(p?.id ?? null);
+    setFormType(p?.type ?? 'database');
+    setFormEngine(p?.engine && p.engine !== 'unknown' ? p.engine : 'mysql');
+    setFormDbName(p?.type === 'database' && p.target !== 'all' ? p.target : '');
+    setFormSourcePath(p?.type === 'files' ? p.target : '/var/www');
+    setFormProfileName(p?.name ?? (mode === 'profile' ? t('backup.defaultProfileName') : ''));
+    const schedule = p ? p.schedule || 'manual' : '0 2 * * *';
+    setFormSchedule(schedule);
+    setCustomSchedule(!PRESETS.includes(schedule));
+    setFormZone(p?.timezone ?? MY_ZONE);
+    setFormOnMissed(p?.onMissed ?? 'run');
+    setFormRetention(p?.retentionCount ?? 7);
+    setFormDestId(p?.destination === 's3' ? p.destinationId ?? '' : '');
+    setFormTimeout(p?.timeoutMinutes ?? DEFAULT_TIMEOUT);
     setShowCreateModal(true);
   };
 
@@ -172,6 +193,9 @@ export default function BackupTab() {
       } else {
         // Create scheduled profile
         await saveBackupProfile(server.id, {
+          ...(editId ? { id: editId } : {}),
+          timezone: formZone,
+          onMissed: formOnMissed,
           name: formProfileName.trim() || t('backup.customProfileName'),
           type: formType,
           target: formType === 'database' ? formDbName.trim() || 'all' : formSourcePath.trim(),
@@ -184,7 +208,7 @@ export default function BackupTab() {
         });
 
         setShowCreateModal(false);
-        toast.success(t('backup.profileCreated'));
+        toast.success(t(editId ? 'backup.profileSaved' : 'backup.profileCreated'));
         loadData(true);
         setActiveSubTab('profiles');
       }
@@ -591,8 +615,18 @@ export default function BackupTab() {
                         <span className="text-zinc-500">{t('backup.target')}</span> {p.target}
                       </div>
                       <div>
-                        <span className="text-zinc-500">Cron:</span> {p.schedule}
+                        <span className="text-zinc-500">Cron:</span> {p.schedule === 'manual' || !p.schedule ? t('backup.schedManual') : `${p.schedule} (${p.timezone})`}
                       </div>
+                      {p.nextRunAt && (
+                        <div>
+                          <span className="text-zinc-500">{t('backup.nextRun')}</span> {inZone(p.nextRunAt, p.timezone)}
+                        </div>
+                      )}
+                      {p.lastMissedAt && !(p.lastRunAt && p.lastRunAt > p.lastMissedAt) && (
+                        <div className="text-amber-400">
+                          <span>{t('backup.missed')}</span> {inZone(p.lastMissedAt, p.timezone)}
+                        </div>
+                      )}
                       {p.destination === 's3' && (
                         <div>
                           <span className="text-zinc-500">S3:</span> {destinations.find((d) => d.id === p.destinationId)?.name || t('backup.s3Missing')}
@@ -600,16 +634,16 @@ export default function BackupTab() {
                       )}
                       {p.lastRunAt && (
                         <div className={p.lastStatus === 'failed' ? 'text-red-400' : ''}>
-                          <span className="text-zinc-500">{t('backup.lastRun')}</span> {new Date(p.lastRunAt).toLocaleString()} · {p.lastStatus}
+                          <span className="text-zinc-500">{t('backup.lastRun')}</span> {inZone(p.lastRunAt, p.timezone)} · {p.lastStatus}
                         </div>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-[var(--border)]">
-                    <div className="text-[11px] text-[var(--muted-foreground)] font-mono flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                      {t('backup.activeProfile')}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+                    <div className="text-[11px] text-[var(--muted-foreground)] font-mono flex items-center gap-1.5 whitespace-nowrap">
+                      <span className={`w-2 h-2 shrink-0 rounded-full ${p.nextRunAt ? 'bg-emerald-400' : p.scheduleValid ? 'bg-zinc-500' : 'bg-red-400'}`} />
+                      {p.nextRunAt ? t('backup.activeProfile') : p.scheduleValid ? t('backup.noNextRun') : <span className="text-red-400">{t('backup.invalidSchedule')}</span>}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -626,6 +660,18 @@ export default function BackupTab() {
                       <Button
                         size="icon"
                         variant="ghost"
+                        onClick={() => handleOpenCreateModal('profile', p)}
+                        title={t('backup.editProfile')}
+                        aria-label={`${t('backup.editProfile')} ${p.name}`}
+                        className="h-7 w-7 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        title={t('backup.deleteProfile')}
+                        aria-label={`${t('backup.deleteProfile')} ${p.name}`}
                         onClick={() => handleDeleteProfile(p)}
                         className="h-7 w-7 text-[var(--muted-foreground)] hover:text-red-400"
                       >
@@ -647,7 +693,7 @@ export default function BackupTab() {
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--foreground)] flex items-center gap-2">
                 <Archive className="w-4 h-4 text-[var(--primary)]" />
-                {modalMode === 'instant' ? t('backup.modalTitleCreate') : t('backup.newProfile')}
+                {modalMode === 'instant' ? t('backup.modalTitleCreate') : t(editId ? 'backup.editProfile' : 'backup.newProfile')}
               </h3>
               <button
                 onClick={() => setShowCreateModal(false)}
@@ -808,20 +854,61 @@ export default function BackupTab() {
               {/* If Profile Mode: Schedule */}
               {modalMode === 'profile' && (
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[var(--foreground)]">
+                  <label className="text-xs font-medium text-[var(--foreground)]" htmlFor="backup-schedule">
                     {t('backup.labelSchedule')}
                   </label>
                   <select
-                    value={formSchedule}
-                    onChange={(e) => setFormSchedule(e.target.value)}
+                    id="backup-schedule"
+                    value={customSchedule ? 'custom' : formSchedule}
+                    onChange={(e) => {
+                      const custom = e.target.value === 'custom';
+                      setCustomSchedule(custom);
+                      if (!custom) setFormSchedule(e.target.value);
+                      else if (formSchedule === 'manual') setFormSchedule('0 2 * * *');
+                    }}
                     className="w-full h-8 px-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--foreground)] outline-none"
                   >
                     <option value="0 2 * * *">{t('backup.schedDaily')}</option>
                     <option value="0 3 * * 0">{t('backup.schedWeekly')}</option>
                     <option value="0 */6 * * *">{t('backup.sched6h')}</option>
+                    <option value="custom">{t('backup.schedCustom')}</option>
                     <option value="manual">{t('backup.schedManual')}</option>
                   </select>
+                  {customSchedule && (
+                    <>
+                      <Input
+                        type="text"
+                        value={formSchedule}
+                        onChange={(e) => setFormSchedule(e.target.value)}
+                        placeholder="0 2 * * *"
+                        aria-label={t('backup.schedCustom')}
+                        required
+                        spellCheck={false}
+                        className="font-mono text-xs"
+                      />
+                      <span className="text-[10px] text-[var(--muted-foreground)]">{t('backup.schedHint')}</span>
+                    </>
+                  )}
                 </div>
+              )}
+
+              {modalMode === 'profile' && formSchedule !== 'manual' && (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[var(--foreground)]" htmlFor="backup-zone">{t('backup.labelZone')}</label>
+                    <select id="backup-zone" value={formZone} onChange={(e) => setFormZone(e.target.value)} className={SELECT}>
+                      {[...new Set([formZone, MY_ZONE, 'UTC', ...ZONES])].map((z) => <option key={z} value={z}>{z}</option>)}
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[var(--foreground)]" htmlFor="backup-missed">{t('backup.labelMissed')}</label>
+                    <select id="backup-missed" value={formOnMissed} onChange={(e) => setFormOnMissed(e.target.value as 'run' | 'notify')} className={SELECT}>
+                      <option value="run">{t('backup.missedRun')}</option>
+                      <option value="notify">{t('backup.missedNotify')}</option>
+                    </select>
+                    <span className="text-[10px] text-[var(--muted-foreground)]">{t('backup.missedHint')}</span>
+                  </div>
+                </>
               )}
 
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-[var(--border)]">

@@ -4,11 +4,13 @@ import { executeCommand } from '../../infra/ssh.js';
 import { executeAsRoot, streamAsRoot } from '../../infra/sudo.js';
 import { listDocs, replaceDocs } from '../../infra/db.js';
 import { BACKUP_DIR, OWN_BY_SSH_USER, uploadArchive, pruneArchives } from './s3.js';
-import { badRequest } from '../../http/errors.js';
+import { isTimeZone, nextRun, parseCron, systemTimeZone } from '../../infra/cron.js';
+import { badRequest, notFound } from '../../http/errors.js';
 import type { CommandResult, ServerCredentials } from '../servers/types.js';
 import type {
   BackupItem,
   BackupProfile,
+  BackupProfileView,
   BackupRunResult,
   BackupRestoreResult,
   BackupRunOptions,
@@ -397,41 +399,46 @@ export async function deleteBackupFile(target: ServerCredentials, filepath: stri
   }
 }
 
-export function getProfiles(serverId: string): BackupProfile[] {
-  const all = readProfilesData();
-  return all.filter((p) => p.serverId === serverId);
+export const isManual = (p: Pick<BackupProfile, 'schedule'>) => !p.schedule || p.schedule === 'manual';
+
+export function getProfiles(serverId: string): BackupProfileView[] {
+  return readProfilesData().filter((p) => p.serverId === serverId).map((p) => {
+    const timezone = p.timezone || systemTimeZone();
+    const next = isManual(p) ? null : nextRun(p.schedule, new Date(), timezone);
+    return { ...p, timezone, nextRunAt: next?.toISOString() ?? null, scheduleValid: isManual(p) || !!parseCron(p.schedule) };
+  });
 }
 
-export function saveProfile(
-  serverId: string,
-  data: Omit<BackupProfile, 'id' | 'createdAt'> & { id?: string }
-): BackupProfile {
+/** What a user may set. The rest belongs to the scheduler. */
+const PROFILE_FIELDS = ['name', 'type', 'target', 'engine', 'schedule', 'timezone', 'onMissed', 'retentionCount', 'destination', 'destinationId', 'timeoutMinutes'] as const;
+
+export function saveProfile(serverId: string, data: Partial<BackupProfile>): BackupProfile {
   timeoutMinutes(data.timeoutMinutes);
   const all = readProfilesData();
+  const old = data.id ? all.find((p) => p.id === data.id && p.serverId === serverId) : undefined;
+  if (data.id && !old) throw notFound('This backup profile no longer exists');
   const now = new Date().toISOString();
+  const profile = { ...old, ...Object.fromEntries(PROFILE_FIELDS.filter((k) => data[k] !== undefined).map((k) => [k, data[k]])) } as BackupProfile;
 
-  if (data.id) {
-    const idx = all.findIndex((p) => p.id === data.id && p.serverId === serverId);
-    if (idx >= 0) {
-      all[idx] = {
-        ...all[idx],
-        ...data,
-        serverId
-      };
-      writeProfilesData(all);
-      return all[idx];
-    }
+  profile.schedule = String(profile.schedule || 'manual').trim().replace(/\s+/g, ' ');
+  if (profile.timezone && !isTimeZone(String(profile.timezone))) throw badRequest(`Unknown time zone "${profile.timezone}"`);
+  if (profile.schedule !== 'manual') {
+    if (!parseCron(profile.schedule)) throw badRequest(`"${profile.schedule.slice(0, 80)}" is not a valid schedule. Use five fields such as "0 2 * * *", or @daily`);
+    if (!nextRun(profile.schedule, new Date(), 'UTC')) throw badRequest(`"${profile.schedule}" never comes up`);
   }
+  profile.onMissed = profile.onMissed === 'notify' ? 'notify' : 'run';
+  if (profile.type === 'files') delete profile.engine;
+  if (profile.destination !== 's3') delete profile.destinationId;
 
-  const newProfile: BackupProfile = {
-    ...data,
-    id: `bp-${Date.now().toString(36)}`,
-    serverId,
-    createdAt: now
-  };
-  all.push(newProfile);
+  // A new schedule counts from now: what the old one planned was not missed.
+  if (!old || old.schedule !== profile.schedule || old.timezone !== profile.timezone) {
+    profile.lastScheduledAt = now;
+    delete profile.invalidReported;
+  }
+  if (old) all[all.indexOf(old)] = profile;
+  else all.push(Object.assign(profile, { id: `bp-${Date.now().toString(36)}`, serverId, createdAt: now }));
   writeProfilesData(all);
-  return newProfile;
+  return profile;
 }
 
 export function deleteProfile(serverId: string, profileId: string): void {

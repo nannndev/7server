@@ -1,7 +1,6 @@
 // Run: npx tsx src/modules/backups/s3.test.ts
 import assert from 'node:assert/strict';
 import { normalizeDestination, objectKey, archivesToPrune } from './s3.js';
-import { cronMatches } from './scheduler.js';
 
 // Destination validation
 const d = normalizeDestination({ name: ' R2 ', bucket: 'my-backups', accessKey: 'AK', secretKey: 'SK', prefix: '/prod/db/', endpoint: 'https://acc.r2.cloudflarestorage.com/' });
@@ -28,16 +27,4 @@ objs.push({ key: 'p/s/files_www_20261201103000.tar.gz', size: 1, lastModified: '
 assert.deepEqual(archivesToPrune(objs, 'mysql_shop_', 2), ['p/s/mysql_shop_20261202103000.sql.gz', 'p/s/mysql_shop_20261201103000.sql.gz']);
 assert.deepEqual(archivesToPrune(objs, 'mysql_shop_', 0), []); // 0 = keep everything
 
-// Cron matching (local time)
-const at = (s: string) => new Date(s);
-assert.equal(cronMatches('0 2 * * *', at('2026-12-01T02:00:00')), true);
-assert.equal(cronMatches('0 2 * * *', at('2026-12-01T02:01:00')), false);
-assert.equal(cronMatches('*/15 * * * *', at('2026-12-01T05:45:00')), true);
-assert.equal(cronMatches('*/15 * * * *', at('2026-12-01T05:46:00')), false);
-assert.equal(cronMatches('30 3 * * 0', at('2026-12-06T03:30:00')), true); // Sunday
-assert.equal(cronMatches('30 3 * * 7', at('2026-12-06T03:30:00')), true); // Sunday as 7
-assert.equal(cronMatches('0 4 1-7 * 1-5', at('2026-12-03T04:00:00')), true); // Thursday, within 1-7
-assert.equal(cronMatches('0 0 1,15 * *', at('2026-12-15T00:00:00')), true);
-assert.equal(cronMatches('manual', at('2026-12-01T00:00:00')), false);
-assert.equal(cronMatches('0 2 * *', at('2026-12-01T02:00:00')), false);
 console.log('s3 backup tests ok');

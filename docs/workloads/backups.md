@@ -32,6 +32,18 @@ Protecting server data is an essential operation. 7Server provides an automated 
 
 ---
 
+## Schedules
+
+A scheduled profile runs from 7Server itself, so nothing is added to the crontab of your server. Create, edit and delete profiles under **Backups → Scheduled Profiles**.
+
+- **Frequency**: daily, weekly, every 6 hours, only by hand, or your own cron expression with five fields (`30 1 * * mon-fri`) or a name such as `@daily`. An expression that is not valid is refused.
+- **Time zone**: set per profile; a new one starts with the time zone of your browser. Profiles from before this setting keep the time zone 7Server runs in, which is usually UTC in Docker. Each profile shows it, with the time of the next backup.
+- **Clock changes**: a time that is skipped in spring runs an hour later. A time that comes twice in autumn runs once.
+
+**When 7Server is not running** at the planned time, the backup starts as soon as 7Server is back, once, no matter how many were missed. You can also choose to skip it. Both send a message to the channels from [Monitoring](../servers/telemetry.md), and so does a backup that was interrupted because 7Server stopped. Delays of up to 10 minutes are not reported. A backup that is due while the one before is still running is skipped.
+
+---
+
 ## Retention Policies & Restoration
 
 - **Retention Limits**: Configure retention windows (e.g. keep last 7 daily backups, prune older archives automatically to save disk space).

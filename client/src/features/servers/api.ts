@@ -320,6 +320,13 @@ export interface BackupProfile {
   destination: 'local' | 's3';
   destinationId?: string;
   timeoutMinutes?: number;
+  /** IANA name the schedule is in. */
+  timezone: string;
+  onMissed?: 'run' | 'notify';
+  /** null: by hand, or the schedule is not valid. */
+  nextRunAt: string | null;
+  scheduleValid: boolean;
+  lastMissedAt?: string;
   createdAt: string;
   lastRunAt?: string | null;
   lastStatus?: 'success' | 'failed' | null;
@@ -384,8 +391,8 @@ export const downloadBackupFile = (serverId: string, filepath: string, filename:
 export const fetchBackupProfiles = async (serverId: string): Promise<BackupProfile[]> =>
   unwrap<BackupProfile[]>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/profiles`), 'Failed to fetch backup profiles');
 
-export const saveBackupProfile = async (serverId: string, profile: Partial<BackupProfile>): Promise<BackupProfile> =>
-  unwrap<BackupProfile>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/profiles`, jsonPost(profile)), 'Failed to save backup profile');
+export const saveBackupProfile = async (serverId: string, profile: Partial<BackupProfile>): Promise<Omit<BackupProfile, 'nextRunAt' | 'scheduleValid'>> =>
+  unwrap(await apiFetch(`${API_BASE}/servers/${serverId}/backups/profiles`, jsonPost(profile)), 'Failed to save backup profile');
 
 export const deleteBackupProfile = async (serverId: string, profileId: string): Promise<void> =>
   unwrap<void>(await apiFetch(`${API_BASE}/servers/${serverId}/backups/profiles/${profileId}`, { method: 'DELETE' }), 'Failed to delete backup profile');
