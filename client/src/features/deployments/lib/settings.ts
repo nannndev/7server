@@ -1,9 +1,10 @@
 // The app settings form. Only edited fields are kept and sent, so a setting changed elsewhere meanwhile is not undone.
 import type { SavedDeployConfig } from '../types';
+import { filledRows, toExtras, type RunExtras } from './processes';
 
 type Spec = SavedDeployConfig['spec'];
 
-export interface AppSettingsForm {
+export interface AppSettingsForm extends RunExtras {
   branch: string;
   rootDir: string;
   installCmd: string;
@@ -19,6 +20,7 @@ export interface AppSettingsForm {
 }
 
 export const toForm = (s: Spec): AppSettingsForm => ({
+  ...toExtras(s),
   branch: s.branch,
   rootDir: s.rootDir || '/',
   installCmd: s.installCmd,
@@ -33,7 +35,7 @@ export const toForm = (s: Spec): AppSettingsForm => ({
   startupTimeout: s.startupTimeout ? String(s.startupTimeout) : ''
 });
 
-const trimmed = (v: string | boolean) => (typeof v === 'string' ? v.trim() : v);
+const trimmed = (v: AppSettingsForm[keyof AppSettingsForm]) => (typeof v === 'string' ? v.trim() : Array.isArray(v) ? filledRows<{ name: string; command: string }>(v) : v);
 
 /** The request for the edited fields; empty when nothing really changed. */
 export function settingsPatch(spec: Spec, edits: Partial<AppSettingsForm>): Record<string, unknown> {
@@ -41,7 +43,7 @@ export function settingsPatch(spec: Spec, edits: Partial<AppSettingsForm>): Reco
   const patch: Record<string, unknown> = {};
   for (const key of Object.keys(edits) as (keyof AppSettingsForm)[]) {
     const value = trimmed(edits[key]!);
-    if (value === saved[key]) continue;
+    if (JSON.stringify(value) === JSON.stringify(saved[key])) continue;
     if (key === 'worker') patch.healthCheck = value ? 'none' : null;
     else if (key === 'port' || key === 'startupTimeout') patch[key] = Number(value);
     else patch[key] = value;
@@ -60,7 +62,11 @@ export const FIELD_LABELS = {
   buildCmd: 'gitApp.buildCmd',
   startCmd: 'gitApp.startCmd',
   outputDir: 'appSettings.outputDir',
+  preDeployCmd: 'processes.release',
   postDeployCmd: 'appSettings.postDeployCmd',
+  processes: 'processes.workers',
+  jobs: 'processes.jobs',
+  composeService: 'processes.composeService',
   port: 'gitApp.internalPort',
   domain: 'appSettings.domain',
   healthCheck: 'appSettings.healthCheck',

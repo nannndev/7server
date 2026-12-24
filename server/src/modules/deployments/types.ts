@@ -1,6 +1,7 @@
 import { badRequest } from '../../http/errors.js';
 import { parseStatusRanges } from './health.js';
 import { parseWatchPaths } from './pushFilter.js';
+import { parseCommand, parseJobs, parseProcesses } from './processes.js';
 
 export interface WebAppInfo {
   name: string;
@@ -35,6 +36,11 @@ export interface ListeningPortInfo {
 export type DeployEngine = 'docker' | 'nixpacks' | 'native_node' | 'native_php' | 'native_python' | 'native_go' | 'static';
 export type ExposureType = 'public' | 'tunnel' | 'none';
 
+/** A worker that runs next to the app. */
+export interface AppProcess { name: string; command: string; instances: number }
+/** A command that cron starts. */
+export interface AppJob { name: string; schedule: string; command: string }
+
 export interface DeploySpec {
   appName: string;
   repo: string; // owner/name on GitHub
@@ -56,7 +62,11 @@ export interface DeploySpec {
   healthCheckStatus?: string; // e.g. "2xx,404"; default depends on the path
   healthCheck?: 'none'; // no HTTP check: workers that open no port
   startupTimeout?: number; // seconds
+  preDeployCmd?: string; // after the build, before the new version starts: migrations
   postDeployCmd?: string;
+  processes?: AppProcess[];
+  jobs?: AppJob[];
+  composeService?: string; // where the commands of a compose app run; found by name when empty
   allowLockfileChanges?: boolean; // install even when the lockfile does not match package.json
   autoSsl?: boolean;
   watchPaths?: string[]; // auto-deploy only when a push changes something in here; empty: always
@@ -104,6 +114,11 @@ export function parseDeploySpec(body: any): DeploySpec {
   if (outputDir && (!/^[\w./@-]{1,200}$/.test(outputDir) || outputDir.split('/').includes('..'))) throw badRequest('Invalid output folder');
   const commitSha = str(body?.commitSha);
   if (commitSha && !/^[0-9a-fA-F]{7,40}$/.test(commitSha)) throw badRequest('Invalid commit SHA');
+  const composeService = str(body?.composeService);
+  if (composeService && !/^[A-Za-z0-9][\w.-]{0,62}$/.test(composeService)) throw badRequest('Invalid compose service name');
+  const preDeployCmd = parseCommand(body?.preDeployCmd, 'The pre-release command');
+  const processes = parseProcesses(body?.processes);
+  const jobs = parseJobs(body?.jobs);
   const watchPaths = parseWatchPaths(body?.watchPaths);
   return {
     composeSidecar: body?.composeSidecar === true,
@@ -126,6 +141,10 @@ export function parseDeploySpec(body: any): DeploySpec {
     ...(healthCheckStatus ? { healthCheckStatus } : {}),
     ...(body?.healthCheck === 'none' ? { healthCheck: 'none' as const } : {}),
     ...(startupTimeout ? { startupTimeout } : {}),
+    ...(preDeployCmd ? { preDeployCmd } : {}),
+    ...(processes.length ? { processes } : {}),
+    ...(jobs.length ? { jobs } : {}),
+    ...(composeService ? { composeService } : {}),
     ...(str(body?.postDeployCmd) ? { postDeployCmd: str(body?.postDeployCmd) } : {}),
     ...(body?.allowLockfileChanges === true ? { allowLockfileChanges: true } : {}),
     ...(body?.autoSsl === true ? { autoSsl: true } : {}),

@@ -1,6 +1,7 @@
 import { sq } from '../../databases/shell.js';
 import { imageLabel } from './disk.js';
 import { DeploySpec } from './types.js';
+import { appShellFunctions, composeRelease, composeWorkers, dockerRelease, dockerWorkers, needsAppShell } from './processes.js';
 
 /** Bash, before .env is written again: remembers the password an earlier deploy put there. */
 export const keepOpenSearchPassword = `OLD_OPENSEARCH_PASSWORD=$(grep '^OPENSEARCH_INITIAL_ADMIN_PASSWORD=' .env 2>/dev/null | tail -n 1 || true)`;
@@ -20,7 +21,7 @@ export function dockerRun(s: DeploySpec, appDir: string): string {
   const label = sq(imageLabel(s.appName));
   const bindPrefix = s.domain ? '127.0.0.1:' : '';
   return `command -v docker >/dev/null 2>&1 || { echo "Docker is not installed on this server"; exit 1; }
-# The live version keeps running until the new images are built; take_down_previous then frees the port.
+${needsAppShell(s) ? `${appShellFunctions(s)}\n` : ''}# The live version keeps running until the new images are built; take_down_previous then frees the port.
 
 COMPOSE_FILE=""
 for cf in docker-compose.prod.yml docker-compose.production.yml docker-compose.yml docker-compose.yaml compose.yml compose.yaml docker-compose.dev.yml compose.dev.yml; do
@@ -199,6 +200,7 @@ ${openSearchPassword}
   # "--policy" needs a recent Compose; without it, missing images are pulled by "up" below.
   docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} pull --quiet --ignore-buildable --policy missing 2>/dev/null || true
   docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} build
+${needsAppShell(s) ? '  find_app_service || exit 1\n' : ''}${composeRelease(s, 'live')}
 
   take_down_previous
   COMPOSE_DOWN=1
@@ -332,6 +334,7 @@ ${openSearchPassword}
     ' "$COMPOSE_FILE" "${s.port}" "${bindPrefix}" "$USED_PORTS" ${sq(s.appName)} 2>/dev/null || true
   fi
   export HOST=0.0.0.0
+${composeRelease(s, 'first')}${composeWorkers(s)}
   if ! docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} up -d --build; then
     echo "Docker compose up encountered an error. Collecting container logs..."
     docker compose -p ${name} -f "$COMPOSE_FILE" \${COMPOSE_OVERRIDE_FLAG} \${COMPOSE_ENV_FLAG} ps -a 2>/dev/null || true
@@ -419,6 +422,8 @@ EOF_DOCKERFILE
   _7s_read_env .env || exit 1
   DOCKER_ENV=()
   for k in "\${_7S_KEYS[@]}"; do DOCKER_ENV+=(-e "$k=\${_7S_ENV[$k]}"); done
+${needsAppShell(s) ? `  APP_ARGS=("\${DOCKER_ENV[@]}" \${VOL_FLAG} --add-host=host.docker.internal:host-gateway)
+  app_shell "$CONTAINER"\n` : ''}${dockerRelease(s)}
   take_down_previous
   docker run -d --name ${name} --restart unless-stopped "\${DOCKER_ENV[@]}" \\
     \${VOL_FLAG} \\
@@ -453,6 +458,7 @@ EOF_DOCKERFILE
         -p ${bindPrefix}${s.port}:"$ACTUAL_CPORT" ${name}
     fi
   fi
+${dockerWorkers(s)}
 fi`;
 }
 

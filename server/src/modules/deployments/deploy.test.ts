@@ -374,13 +374,14 @@ console.log('nginx reload fallback ok');
   // Fake docker: "id|name|project|working_dir" rows, removals are logged.
   fs.writeFileSync(path.join(tmp, 'rows'), [
     'c1|7server-shop||', 'c2|7server-shop-admin||', 'c3|myshop||', 'c4|shop-web-1|shop|/var/www/shop',
-    'c5|x-web-1|7server-shop|/var/www/shop/deploy', 'c6|other-web-1|shop|/opt/shop', 'c7|y|7server-shop-admin|/var/www/shop-admin'
+    'c5|x-web-1|7server-shop|/var/www/shop/deploy', 'c6|other-web-1|shop|/opt/shop', 'c7|y|7server-shop-admin|/var/www/shop-admin', 'c8|7server-shop.queue-1||'
   ].join('\n') + '\n');
   fs.writeFileSync(path.join(tmp, 'docker'), `#!/bin/bash
 cd ${tmp}
 live() { while IFS='|' read -r i n p w; do grep -qx "$i" removed 2>/dev/null || echo "$i|$n|$p|$w"; done < rows; }
 case "$1" in
   ps) f="\${@: -1}"; case "$f" in
+      label=7server.worker=shop) live | awk -F'|' '$2=="7server-shop.queue-1"{print $1}' ;;
       label=*project=*) live | awk -F'|' -v p="\${f##*=}" '$3==p{print $1}' ;;
       label=*) live | awk -F'|' '$3!=""{print $1}' ;;
       *) echo "unexpected filter $f" >> bad ;; esac ;;
@@ -393,7 +394,7 @@ exit 0
   const section = full.slice(full.indexOf('echo "==> Docker"'), full.indexOf('echo "==> Nginx"'));
   execFileSync('bash', ['-c', `set -o pipefail\nDIR=/var/www/shop\n${section}`], { env: { ...process.env, PATH: `${tmp}:${process.env.PATH}` } });
   assert.ok(!fs.existsSync(path.join(tmp, 'bad')), 'only label filters are used');
-  assert.deepEqual([...new Set(fs.readFileSync(path.join(tmp, 'removed'), 'utf8').trim().split('\n'))].sort(), ['c1', 'c4', 'c5']);
+  assert.deepEqual([...new Set(fs.readFileSync(path.join(tmp, 'removed'), 'utf8').trim().split('\n'))].sort(), ['c1', 'c4', 'c5', 'c8']);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 // Apps run under the PM2 of the user behind sudo, not only root's.

@@ -4,16 +4,20 @@ import { pm2BootFunctions } from './pm2Users.js';
 import { envLoaderFile } from './dotenv.js';
 import { isPython, pythonRunnerEnv } from './python.js';
 
+/** Bash: installs PM2 when it is missing, and the functions for the end of a deploy. */
+export const pm2Setup = `${pm2BootFunctions}
+if ! command -v pm2 >/dev/null 2>&1; then
+  command -v npm >/dev/null 2>&1 || { echo "pm2/npm not found: install Node.js from Software first"; exit 1; }
+  npm install -g pm2
+fi
+${envLoaderFile}`;
+
 export function pm2Run(s: DeploySpec, appDir: string): string {
   // Replace hardcoded preset ports in startCmd (e.g. -l 3000, --port 8000) with the chosen port
   const normalizedStartCmd = s.startCmd
     .replace(/(\b(?:-l|--port|-p)\s+)(?:3000|3001|4321|8000|8080)\b/g, `$1${s.port}`);
 
-  return `${pm2BootFunctions}
-if ! command -v pm2 >/dev/null 2>&1; then
-  command -v npm >/dev/null 2>&1 || { echo "pm2/npm not found: install Node.js from Software first"; exit 1; }
-  npm install -g pm2
-fi
+  return `${pm2Setup}
 take_down_previous
 ${s.healthCheck === 'none' ? '' : `# Our own old process is gone now, so anything still on the port is another app; the health check would
 # otherwise get that app's 200 and report this deploy as live.
@@ -32,7 +36,6 @@ if port_probe ${s.port}; then
   exit 1
 fi
 `}
-${envLoaderFile}
 # Generate dedicated runner script so PM2 never reuses stale daemon PORT/HOSTNAME env from previous deploys
 cat > .7server-start.sh <<'EOF_7SERVER_RUNNER'
 #!/usr/bin/env bash

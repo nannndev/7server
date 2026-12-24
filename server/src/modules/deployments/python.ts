@@ -1,5 +1,6 @@
 import { sq } from '../../databases/shell.js';
 import { envLoaderFile } from './dotenv.js';
+import { commandsOf } from './processes.js';
 import type { DeploySpec } from './types.js';
 
 /** Shared by the Python apps of a server: tools they install with, and the Python versions uv downloads. */
@@ -17,7 +18,7 @@ export PYTHONUNBUFFERED=1 # PM2 would otherwise show the output late`;
  * refuse pip outside of one (PEP 668), and apps would share package versions. Runs in the app's folder.
  */
 export function pythonSetup(s: DeploySpec): string {
-  const commands = [s.installCmd, s.buildCmd, s.startCmd, s.postDeployCmd].join('\n');
+  const commands = commandsOf(s);
   const tools = TOOLS.filter((t) => new RegExp(`(^|[\\s;&|(])${t}\\s`, 'm').test(commands));
   return `command -v python3 >/dev/null 2>&1 || { echo "python3 not found: install Python from Software first, then retry."; exit 1; }
 # Debian and Ubuntu ship Python without the part that creates virtualenvs.

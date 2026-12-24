@@ -15,17 +15,17 @@ const PORT = 39471;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vpshub-rollback-'));
 const at = (...p: string[]) => path.join(tmp, ...p);
 const read = (...p: string[]) => fs.readFileSync(at(...p), 'utf8');
-for (const d of ['www', 'nginx/sites-available', 'nginx/sites-enabled', 'bin', 'repo']) fs.mkdirSync(at(d), { recursive: true });
+for (const d of ['www', 'cron.d', 'nginx/sites-available', 'nginx/sites-enabled', 'bin', 'repo']) fs.mkdirSync(at(d), { recursive: true });
 const bin = (name: string, body: string) => fs.writeFileSync(at('bin', name), body, { mode: 0o755 });
 
 // Never reach the real machine: everything that touches the system is replaced.
-for (const c of ['certbot', 'cloudflared', 'systemctl', 'ufw', 'nginx', 'swapon', 'dmesg', 'nsenter', 'sudo', 'chown']) bin(c, '#!/bin/bash\nexit 0\n');
+for (const c of ['certbot', 'cloudflared', 'systemctl', 'ufw', 'nginx', 'swapon', 'dmesg', 'nsenter', 'sudo', 'chown', 'cron', 'logger']) bin(c, '#!/bin/bash\nexit 0\n');
 bin('free', '#!/bin/bash\necho "Mem: 8000 1 1 1 1 8000"; echo "Swap: 2000 0 2000"\n');
 // The app only listens on localhost: Nginx bridges the public address to it, and holds the port until its site is gone.
 bin('hostname', '#!/bin/bash\necho 192.0.2.1\n');
 bin('ss', `#!/usr/bin/env node
 const fs = require('fs'); const s = JSON.parse(fs.readFileSync('${at('state.json')}'));
-const out = Object.values(s.pm2).length ? ['127.0.0.1:${PORT} node'] : [];
+const out = s.pm2.shop ? ['127.0.0.1:${PORT} node'] : [];
 try { if (/listen 192/.test(fs.readFileSync('${at('nginx/sites-enabled/7server-shop')}', 'utf8'))) out.push('192.0.2.1:${PORT} nginx'); } catch {}
 try { out.push('0.0.0.0:' + fs.readFileSync('${at('taken')}', 'utf8') + ' other'); } catch {}
 try { if (/listen ${PORT};/.test(fs.readFileSync('${at('nginx/sites-enabled/7server-shop')}', 'utf8'))) out.push('0.0.0.0:${PORT} nginx'); } catch {}
@@ -44,7 +44,9 @@ if (app?.version === 'warming') { s.hits = (s.hits || 0) + 1; fs.writeFileSync('
 if (code === 200 && url.endsWith('/missing')) code = 404;
 process.stdout.write(process.argv.includes('-w') ? String(code).padStart(3, '0') : '@@STAGE done\\nboom at db.js:12');
 `);
-bin('pm2', `#!/usr/bin/env node
+// Workers are stopped at the same time; without the lock the calls would overwrite each other's state.
+bin('pm2', `#!/bin/bash\nexec flock ${at('pm2.lock')} ${at('bin/fake-pm2')} "$@"\n`);
+bin('fake-pm2', `#!/usr/bin/env node
 const fs = require('fs'); const F = '${at('state.json')}'; const s = JSON.parse(fs.readFileSync(F)); const a = process.argv.slice(2);
 const opt = (k) => a[a.indexOf(k) + 1];
 if (a[0] !== 'jlist') s.log.push('pm2 ' + a.slice(0, 2).join(' '));
@@ -72,6 +74,7 @@ if (a[0] === 'container' || a[0] === 'inspect') {
   else if (f.includes('working_dir')) console.log([...['project', 'project.working_dir', 'service', 'project.config_files', 'project.environment_file'].map((k) => c.labels?.[k] || ''), c.image, c.tag].join('|'));
   else if (f === '{{.State.Status}}|{{.State.ExitCode}}|') console.log(c.running ? 'running|0|' : 'restarting|1|');
   else if (f === '{{.State.Status}}') console.log(c.running ? 'running' : 'exited');
+  else if (f === '{{.State.Status}} {{.RestartCount}}') console.log((c.running ? 'running' : 'exited') + ' 0');
   else if (f.includes('State.Status}}|')) console.log((c.running ? 'running|0' : 'exited|1') + '|0|false');
 } else if (a[0] === 'ps') {
   const f = a.includes('--filter') ? a[a.indexOf('--filter') + 1] : '';
@@ -82,8 +85,10 @@ if (a[0] === 'container' || a[0] === 'inspect') {
     console.log(n);
   }
 } else if (a[0] === 'build') build(a[a.indexOf('-t') + 1]);
-else if (a[0] === 'run') run(a[a.indexOf('--name') + 1], a.at(-1));
-else if (a[0] === 'stop') { if (C[a[1]]) C[a[1]].running = false; }
+else if (a[0] === 'run' && a.includes('--rm')) { if (a.at(-1).includes('fail')) fail('migration failed'); }
+else if (a[0] === 'exec') { if (!C[a[1]]?.running) fail('not running'); }
+else if (a[0] === 'run') run(a[a.indexOf('--name') + 1], a.findLast((x) => x === '7server-shop'));
+else if (a[0] === 'stop') { for (const n of a.slice(1)) if (C[n]) C[n].running = false; }
 else if (a[0] === 'start') { if (!C[a[1]]) fail('No such container'); C[a[1]].running = true; }
 else if (a[0] === 'rename') { if (!C[a[1]] || C[a[2]]) fail('rename conflict'); C[a[2]] = C[a[1]]; delete C[a[1]]; }
 else if (a[0] === 'rm') { for (const n of a.slice(1)) delete C[n]; }
@@ -129,7 +134,7 @@ const scriptFor = (over: object = {}) => {
     appName: 'shop', repo: 'acme/web', branch: 'main', port: PORT, domain: 'shop.example.com', engine: 'native_node', startCmd: 'node server.js',
     installCmd: 'rm -rf node_modules; mkdir node_modules; cp app.txt node_modules/dep.txt',
     buildCmd: 'rm -rf dist; mkdir dist; cp app.txt dist/app.txt; ! grep -q nobuild app.txt', ...over
-  })).replaceAll('/var/www', at('www')).replaceAll('/etc/nginx', at('nginx'));
+  })).replaceAll('/var/www', at('www')).replaceAll('/etc/nginx', at('nginx')).replaceAll('/etc/cron.d', at('cron.d'));
   fs.writeFileSync(at('deploy.sh'), s);
   return at('deploy.sh');
 };
@@ -417,6 +422,104 @@ try {
   fs.mkdirSync(at('www/shop'));
   assert.ok(!(r = restart()).ok && r.out.includes('no process named shop'), r.out);
   console.log('restart ok');
+
+  // --- Workers, pre-release command and scheduled jobs ---
+  {
+    const cron = () => (fs.existsSync(at('cron.d/7server-shop')) ? read('cron.d/7server-shop') : '');
+    const w = (command: string, instances = 1, name = 'queue') => ({ name, command, instances });
+    const names = () => Object.keys(state().pm2).sort();
+    reset();
+    commit('v1');
+    const full = { processes: [w('node worker.js', 2)], preDeployCmd: 'echo "migrating $MODE $(cat dist/app.txt)"', jobs: [{ name: 'tidy', schedule: '*/5 * * * *', command: 'echo "tidy $MODE"' }], ...envVar('one') };
+    r = deploy(full);
+    assert.ok(r.ok && r.out.includes('migrating one v1') && r.out.includes('Workers running: queue-1, queue-2'), r.out);
+    assert.deepEqual(names(), ['shop', 'shop.queue-1', 'shop.queue-2']);
+    assert.match(cron(), /^\*\/5 \* \* \* \* \S+ cd \S+\/www\/shop && bash \.\/\.7server-job-tidy\.sh 2>&1 \| logger -t 7server-shop\.tidy$/m);
+    assert.deepEqual(fs.readdirSync(at('cron.d')), ['7server-shop']);
+    assert.equal(execFileSync('bash', ['.7server-job-tidy.sh'], { cwd: at('www/shop'), env, encoding: 'utf8' }), 'tidy one\n');
+
+    // A failed migration: nothing was stopped, and the old files are back.
+    const cronBefore = cron();
+    commit('v2');
+    clearLog();
+    r = deploy({ ...full, preDeployCmd: 'echo migrating; exit 3', jobs: [], ...envVar('two') });
+    assert.ok(!r.ok && r.out.includes('keeps running'), r.out);
+    assert.deepEqual(state().log, []);
+    assert.equal(cron(), cronBefore);
+    assert.match(read('www/shop/.env'), /^MODE=one$/m);
+
+    // The new version breaks after the swap: app and workers of the old one run again, the new worker is gone.
+    commit('broken');
+    r = deploy({ ...full, processes: [w('node other.js', 1, 'mail')], jobs: [] });
+    assert.ok(!r.ok && r.out.includes('is running again'), r.out);
+    assert.deepEqual(names(), ['shop', 'shop.queue-1', 'shop.queue-2']);
+    assert.ok(Object.values<any>(state().pm2).every((p) => p.version === 'v1'), JSON.stringify(state().pm2));
+    assert.ok(read('www/shop/.7server-worker-queue.sh').includes('node worker.js') && !fs.existsSync(at('www/shop/.7server-worker-mail.sh')));
+    assert.equal(cron(), cronBefore);
+
+    // Restarting the app for a new .env also restarts its workers.
+    clearLog();
+    assert.ok((r = restart(full)).ok, r.out);
+    assert.deepEqual(state().log.filter((l: string) => l.startsWith('pm2 restart')), ['pm2 restart shop', 'pm2 restart shop.queue-1', 'pm2 restart shop.queue-2']);
+
+    // Workers are replaced on every deploy, and go when they are removed from the settings.
+    commit('v3');
+    assert.ok((r = deploy({ processes: [w('node worker.js')] })).ok, r.out);
+    assert.deepEqual(Object.entries<any>(state().pm2).map(([n, p]) => [n, p.version]), [['shop', 'v3'], ['shop.queue-1', 'v3']]);
+    assert.equal(cron(), '', 'jobs removed from the settings are removed from cron');
+    assert.ok((r = deploy()).ok, r.out);
+    assert.deepEqual(names(), ['shop']);
+
+    // A process of somebody else whose name looks like one of our workers is left alone.
+    const other = { cwd: '/srv/else', script: '/srv/else/x.sh', running: true, version: 'x' };
+    fs.writeFileSync(at('state.json'), JSON.stringify({ ...state(), pm2: { ...state().pm2, 'shop.other-1': other } }));
+    assert.ok((r = deploy()).ok, r.out);
+    assert.deepEqual(state().pm2['shop.other-1'], other);
+
+    // A worker that crashes fails the deploy, also of a site that Nginx serves.
+    reset();
+    fs.writeFileSync(at('static'), '');
+    const phpSite = { engine: 'native_php', startCmd: '', buildCmd: 'mkdir -p dist; cp app.txt dist/app.txt; echo hi > dist/index.html', processes: [w('php artisan queue:work')] };
+    commit('v4');
+    assert.ok((r = deploy(phpSite)).ok, r.out);
+    assert.deepEqual(names(), ['shop.queue-1']);
+    commit('crashloop');
+    r = deploy(phpSite);
+    assert.ok(!r.ok && r.out.includes('a worker stopped or keeps restarting: shop.queue-1') && r.out.includes('is running again'), r.out);
+    assert.equal(state().pm2['shop.queue-1'].version, 'v4');
+    commit('v5');
+    assert.ok((r = deploy({ ...phpSite, processes: [] })).ok, r.out);
+    assert.deepEqual(names(), []);
+    fs.rmSync(at('static'));
+    assert.deepEqual(leftovers(), []);
+    console.log('workers and jobs ok');
+
+    // The same for a container.
+    const inDocker = { engine: 'docker', installCmd: '', buildCmd: '', startCmd: '', processes: [w('node worker.js', 2)] };
+    const boxes = () => Object.entries<any>(state().containers).map(([n, c]) => [n, c.version, c.running]).sort();
+    reset();
+    commit('v1', { Dockerfile: 'FROM scratch\nCOPY . .\n' });
+    r = deploy({ ...inDocker, preDeployCmd: 'migrate', postDeployCmd: 'warm-cache', jobs: [{ name: 'tidy', schedule: '@daily', command: 'tidy "a b"' }] });
+    assert.ok(r.ok, r.out);
+    const one = [['7server-shop', 'v1', true], ['7server-shop.queue-1', 'v1', true], ['7server-shop.queue-2', 'v1', true]];
+    assert.deepEqual(boxes(), one);
+    const steps = state().log.map((l: string) => /--rm|exec|run -d --name \S+/.exec(l)?.[0]).filter(Boolean);
+    assert.deepEqual(steps, ['--rm', 'run -d --name 7server-shop', 'run -d --name 7server-shop.queue-1', 'run -d --name 7server-shop.queue-2', 'exec'], 'migrate before the start, then the app, its workers and the post-deploy command');
+    assert.match(cron(), /^@daily root cd /m);
+    assert.match(read('www/shop/.7server-job-tidy.sh'), /^exec docker exec "\$c" sh -c tidy\\ \\"a\\ b\\"/m);
+    commit('v2');
+    clearLog();
+    assert.ok(!(r = deploy({ ...inDocker, preDeployCmd: 'fail' })).ok && r.out.includes('keeps running'), r.out);
+    assert.deepEqual(boxes(), one);
+    assert.ok(!state().log.some((l: string) => /^docker (stop|rename)/.test(l)), `${state().log}`);
+    commit('broken');
+    assert.ok(!(r = deploy(inDocker)).ok && r.out.includes('is running again'), r.out);
+    assert.deepEqual(boxes(), one);
+    commit('v3');
+    assert.ok((r = deploy({ ...inDocker, processes: [w('node mail.js', 1, 'mail')] })).ok, r.out);
+    assert.deepEqual(boxes(), [['7server-shop', 'v3', true], ['7server-shop.mail-1', 'v3', true]]);
+    console.log('container workers ok');
+  }
 
   // --- One container ---
   const dockerfile = { Dockerfile: 'FROM scratch\nCOPY . .\n' };

@@ -22,6 +22,7 @@ export const SKILLS: Skill[] = [
     keywords: /\b(deploy|build|npm (ci|install)|pm2|app (down|not|tidak)|aplikasi)\b/i,
     playbook: `Apps deployed by 7Server live in /var/www/<app> (git checkout, .env mode 0600 in the app root dir).
 Node/Python/Go apps run under PM2 named <app>; Docker apps run as container 7server-<app> (or the repo's compose stack), bound to 127.0.0.1:<port>.
+Workers are named <app>.<worker>-<n> in PM2, 7server-<app>.<worker>-<n> as containers and 7server-<worker> as compose services. Scheduled jobs are in /etc/cron.d/7server-<app>, their output in journalctl -t 7server-<app>.<job>. Both are rewritten by every deploy: change them in App Settings, not on the server.
 Nginx site is /etc/nginx/sites-available/7server-<app> (symlinked into sites-enabled), certificates via certbot --nginx.
 Diagnose in this order: git -C /var/www/<app> log --oneline -3; pm2 jlist / pm2 logs <app> --lines 50 --nostream (or docker logs --tail 50 7server-<app>);
 ss -ltnp | grep :<port>; curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:<port>/; nginx -t; tail -n 50 /var/log/nginx/error.log.

@@ -1,12 +1,13 @@
 // Installs Node.js dependencies exactly as the lockfile says, with the package manager version the project asks for.
 import { sq } from '../../databases/shell.js';
+import { commandsOf } from './processes.js';
 import type { DeploySpec } from './types.js';
 
 /** Package manager versions, shared by the apps of a server. */
 const TOOLS_DIR = '/opt/7server/node';
 
 export const usesJsTools = (s: DeploySpec) =>
-  s.engine !== 'docker' && s.engine !== 'nixpacks' && /\b(npm|npx|pnpm|pnpx|yarn|bun|bunx)\b/.test([s.installCmd, s.buildCmd, s.startCmd, s.postDeployCmd].join('\n'));
+  s.engine !== 'docker' && s.engine !== 'nixpacks' && /\b(npm|npx|pnpm|pnpx|yarn|bun|bunx)\b/.test(commandsOf(s));
 
 interface JsInstall {
   manager: string;

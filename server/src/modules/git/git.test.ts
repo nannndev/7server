@@ -124,6 +124,15 @@ test('Framework Detection Engine - detects Laravel application', () => {
   assert.equal(result.framework, 'Laravel');
   assert.equal(result.suggested_config.root_dir, '/public');
   assert.ok(result.suggested_config.install_command.includes('composer install'));
+
+  // A new Laravel project has a package.json with Vite. It is still a PHP app, and its assets are built.
+  const pkg = JSON.stringify({ scripts: { build: 'vite build' }, devDependencies: { vite: '^7', 'laravel-vite-plugin': '^2' } });
+  const withAssets = detectFrameworkFromFiles(['composer.json', 'artisan', 'package.json', 'yarn.lock'], pkg, comp);
+  assert.equal(withAssets.detected_engine, 'native_php');
+  assert.equal(withAssets.suggested_config.install_command, 'composer install --no-dev --optimize-autoloader && yarn install');
+  assert.equal(withAssets.suggested_config.build_command, 'yarn build && php artisan optimize');
+  const install = (...files: string[]) => detectFrameworkFromFiles(['composer.json', 'package.json', ...files], pkg, comp).suggested_config.install_command.split(' && ')[1];
+  assert.deepEqual([install(), install('package-lock.json')], ['npm install', 'npm ci'], 'npm ci needs a lockfile');
 });
 
 test('Framework Detection Engine - detects Python FastAPI/Django', () => {
