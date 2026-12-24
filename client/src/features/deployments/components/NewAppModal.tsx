@@ -30,6 +30,8 @@ import { parseDotenv } from '../lib/dotenv';
 import { isContainer } from '../lib/settings';
 import { extrasSpec, NO_EXTRAS, toExtras, type RunExtras } from '../lib/processes';
 import { ProcessFields } from './ProcessFields';
+import { AliasFields, NginxFields } from './DomainFields';
+import { NEW_WEB, toWeb, webSpec, type WebSettings } from '../lib/domains';
 
 interface NewAppModalProps {
   isOpen: boolean;
@@ -200,6 +202,7 @@ export default function NewAppModal({
   const [health, setHealth] = useState<HealthSettings>(DEFAULT_HEALTH);
   const [postDeployCmd, setPostDeployCmd] = useState('');
   const [extras, setExtras] = useState<RunExtras>(NO_EXTRAS);
+  const [web, setWeb] = useState<WebSettings>(NEW_WEB);
   const [allowLockfileChanges, setAllowLockfileChanges] = useState(false);
   const canSetUpHook = useCan('server.manage');
   const [autoDeploy, setAutoDeploy] = useState(false);
@@ -230,6 +233,7 @@ export default function NewAppModal({
     envVars: Array<{ key: string; value: string }>;
     health?: HealthSettings;
     extras?: RunExtras;
+    web?: WebSettings;
     selected: boolean;
     inspecting?: boolean;
     inspectResult?: InspectResult;
@@ -303,6 +307,7 @@ export default function NewAppModal({
         worker: m.body.healthCheck === 'none'
       });
       setExtras(toExtras(m.body));
+      setWeb(toWeb(m.body));
       setAllowLockfileChanges(m.body.allowLockfileChanges === true);
       setStageDefs(m.stageDefs);
       setDeployTaskId(running.id);
@@ -502,6 +507,12 @@ export default function NewAppModal({
     if (isStackMode) updateActiveStackSvc({ extras: { ...activeExtras, ...patch } });
     else setExtras({ ...extras, ...patch });
   };
+  const activeWeb = activeStackSvc ? activeStackSvc.web ?? NEW_WEB : web;
+  const updateWeb = (patch: Partial<WebSettings>) => {
+    if (isStackMode) updateActiveStackSvc({ web: { ...activeWeb, ...patch } });
+    else setWeb({ ...web, ...patch });
+  };
+  const activeDomain = activeStackSvc ? activeStackSvc.customDomain : customDomain;
   const activeEngine = activeStackSvc ? activeStackSvc.detectedEngine : inspectResult?.detected_engine;
   // Static and PHP sites are served by Nginx: without a process, HTTP is the only thing to check.
   const canSkipHealthCheck = activeStackSvc
@@ -524,6 +535,7 @@ export default function NewAppModal({
     setSelectedRepo(repo);
     setIsStackMode(false);
     setExtras(NO_EXTRAS);
+    setWeb(NEW_WEB);
     setWatchPaths(null);
     setStackServices([]);
     setActiveStackServiceId('');
@@ -751,6 +763,7 @@ export default function NewAppModal({
           autoSsl: exposureMode === 'public' && !!svc.customDomain && autoSsl,
           ...healthSpec(svc.health ?? DEFAULT_HEALTH),
           ...extrasSpec(svc.extras ?? NO_EXTRAS),
+          ...webSpec(svc.web ?? NEW_WEB, exposureMode === 'none' ? '' : svc.customDomain),
           ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
           ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
           ...autoDeploySpec(svc.rootDir),
@@ -864,6 +877,7 @@ export default function NewAppModal({
       autoSsl: exposureMode === 'public' && !!customDomain && autoSsl,
       ...healthSpec(health),
       ...extrasSpec(extras),
+      ...webSpec(web, exposureMode === 'none' ? '' : customDomain),
       ...(postDeployCmd.trim() ? { postDeployCmd: postDeployCmd.trim() } : {}),
       ...(allowLockfileChanges ? { allowLockfileChanges } : {}),
       ...autoDeploySpec(rootDir),
@@ -1696,6 +1710,15 @@ Check whether any port configuration, Docker compose settings, or environment va
                             domain={isStackMode && activeStackSvc ? activeStackSvc.customDomain : customDomain}
                             serverIp={server.host}
                           />
+                        </>
+                      )}
+                      {activeDomain && (
+                        <div className="mt-2">
+                          <AliasFields domain={activeDomain} value={activeWeb.aliases} onChange={(aliases) => updateWeb({ aliases })} serverIp={exposureMode === 'public' ? server.host : undefined} />
+                        </div>
+                      )}
+                      {exposureMode === 'public' && (
+                        <>
                           <label className="mt-1.5 inline-flex items-center gap-2 text-[11px] text-[var(--foreground)] cursor-pointer select-none">
                             <input
                               type="checkbox"
@@ -1978,6 +2001,12 @@ Check whether any port configuration, Docker compose settings, or environment va
                     <label htmlFor="wizard-service" className="block text-[11px] text-[var(--muted-foreground)] mb-1">{t('processes.composeService')}</label>
                     <Input id="wizard-service" type="text" value={activeExtras.composeService} onChange={(e) => updateExtras({ composeService: e.target.value })} placeholder="web" className="h-8 text-xs font-mono" />
                     <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">{t('processes.composeServiceHint')}</p>
+                  </div>
+                )}
+                {((exposureMode !== 'none' && activeDomain) || !canSkipHealthCheck) && (
+                  <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-[var(--border)]/60 pt-3">
+                    <p className="sm:col-span-2 text-xs text-[var(--foreground)]">{t('domains.nginx')}</p>
+                    <NginxFields value={activeWeb} onChange={updateWeb} proxied={canSkipHealthCheck} />
                   </div>
                 )}
               </div>

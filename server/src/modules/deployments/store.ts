@@ -280,7 +280,7 @@ export const getDeployLog = (serverId: string, appName: string, id: string) =>
   getDeployRecord(serverId, appName, id) ? readDeployLog(id) : null;
 
 /**
- * The current settings with the commands, env and health check a past deploy ran with. Domain, port, branch and
+ * The current settings with the commands, env and health check a past deploy ran with. Domains, Nginx options, port, branch,
  * repository and watched paths stay as they are now: they decide where the app is reached and what auto-deploy watches.
  */
 export function withRecordedConfig(current: DeploySpec, rec: DeployHistoryRecord): DeploySpec {
@@ -288,8 +288,8 @@ export function withRecordedConfig(current: DeploySpec, rec: DeployHistoryRecord
   const old = decryptSpecEnv(rec.spec);
   // decrypt() returns "" when the key does not fit; an app started with empty secrets would be worse than an error.
   if (old.env.some((e, i) => !e.value && rec.spec!.env[i].value)) throw badRequest('The saved env values cannot be decrypted (was the encryption key changed?)');
-  const { appName, repo, branch, port, domain, exposure, tunnelName, autoSsl, watchPaths } = current;
-  return { ...old, appName, repo, branch, port, domain, exposure, tunnelName, autoSsl, watchPaths };
+  const { appName, repo, branch, port, domain, aliases, exposure, tunnelName, autoSsl, watchPaths, maxUploadMb, requestTimeout, streaming, assetCaching } = current;
+  return { ...old, appName, repo, branch, port, domain, aliases, exposure, tunnelName, autoSsl, watchPaths, maxUploadMb, requestTimeout, streaming, assetCaching };
 }
 
 export function extractCommitFromOutput(output: string): string | undefined {

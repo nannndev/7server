@@ -41,6 +41,12 @@ export interface AppProcess { name: string; command: string; instances: number }
 /** A command that cron starts. */
 export interface AppJob { name: string; schedule: string; command: string }
 
+/** Another domain of the app. */
+export interface DomainAlias {
+  domain: string;
+  redirect?: true; // sends visitors to the main domain instead of serving the app
+}
+
 export interface DeploySpec {
   appName: string;
   repo: string; // owner/name on GitHub
@@ -51,7 +57,12 @@ export interface DeploySpec {
   startCmd: string;
   outputDir?: string; // static sites: the folder Nginx serves, relative to rootDir; found by name when empty
   port: number;
-  domain: string;
+  domain: string; // the main domain
+  aliases?: DomainAlias[];
+  maxUploadMb?: number; // the Nginx default is 1
+  requestTimeout?: number; // seconds
+  streaming?: boolean; // pass every piece of a response on at once
+  assetCaching?: boolean; // compress text, and let browsers keep files with a hash in their name
   exposure?: ExposureType;
   tunnelName?: string;
   engine: DeployEngine;
@@ -77,6 +88,29 @@ export interface DeploySpec {
 export const ENGINES: DeployEngine[] = ['docker', 'nixpacks', 'native_node', 'native_php', 'native_python', 'native_go', 'static'];
 export const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
+const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const MAX_ALIASES = 20;
+
+function parseAliases(value: unknown, main: string): DomainAlias[] {
+  const seen = new Set([main]);
+  const aliases = (Array.isArray(value) ? value : []).flatMap((a: any): DomainAlias[] => {
+    const domain = str(a?.domain).toLowerCase();
+    if (!domain || seen.has(domain)) return [];
+    if (!DOMAIN.test(domain)) throw badRequest(`Invalid domain: ${domain.slice(0, 100)}`);
+    seen.add(domain);
+    return [{ domain, ...(a.redirect === true ? { redirect: true as const } : {}) }];
+  });
+  if (aliases.length && !main) throw badRequest('Set the main domain before adding other domains');
+  if (aliases.length > MAX_ALIASES) throw badRequest(`At most ${MAX_ALIASES} other domains`);
+  return aliases;
+}
+
+function optionalNumber(value: unknown, min: number, max: number, message: string): number {
+  const n = Number(value || 0);
+  if (n !== 0 && (!Number.isInteger(n) || n < min || n > max)) throw badRequest(message);
+  return n;
+}
+
 // Every field ends up in a root shell script, so anything not quoted with sq() must match a strict pattern.
 export function parseDeploySpec(body: any): DeploySpec {
   const appName = str(body?.appName);
@@ -90,7 +124,10 @@ export function parseDeploySpec(body: any): DeploySpec {
   const port = Number(body?.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw badRequest('Invalid port');
   const domain = str(body?.domain).toLowerCase();
-  if (domain && !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) throw badRequest('Invalid domain');
+  if (domain && !DOMAIN.test(domain)) throw badRequest('Invalid domain');
+  const aliases = parseAliases(body?.aliases, domain);
+  const maxUploadMb = optionalNumber(body?.maxUploadMb, 1, 10240, 'The upload limit must be 1 to 10240 MB');
+  const requestTimeout = optionalNumber(body?.requestTimeout, 1, 86400, 'The request timeout must be 1 to 86400 seconds');
   const engine = ENGINES.includes(body?.engine) ? body.engine : 'native_node';
   const env = (Array.isArray(body?.env) ? body.env : [])
     .map((e: any) => ({ key: str(e?.key), value: typeof e?.value === 'string' ? e.value : '' }))
@@ -107,8 +144,7 @@ export function parseDeploySpec(body: any): DeploySpec {
   }
   const healthCheckStatus = str(body?.healthCheckStatus).toLowerCase().replace(/\s+/g, '');
   if (healthCheckStatus && !parseStatusRanges(healthCheckStatus)) throw badRequest('Invalid expected status (use e.g. 200, 2xx or 200-399, separated by commas)');
-  const startupTimeout = Number(body?.startupTimeout || 0);
-  if (startupTimeout !== 0 && (!Number.isInteger(startupTimeout) || startupTimeout < 10 || startupTimeout > 900)) throw badRequest('Startup timeout must be 10 to 900 seconds');
+  const startupTimeout = optionalNumber(body?.startupTimeout, 10, 900, 'Startup timeout must be 10 to 900 seconds');
   const rawOutput = str(body?.outputDir);
   const outputDir = /^\.?\/*$/.test(rawOutput) ? (rawOutput ? '.' : '') : rawOutput.replace(/^(\.?\/)+|\/+$/g, '');
   if (outputDir && (!/^[\w./@-]{1,200}$/.test(outputDir) || outputDir.split('/').includes('..'))) throw badRequest('Invalid output folder');
@@ -136,6 +172,11 @@ export function parseDeploySpec(body: any): DeploySpec {
     tunnelName,
     engine,
     env,
+    ...(aliases.length ? { aliases } : {}),
+    ...(maxUploadMb ? { maxUploadMb } : {}),
+    ...(requestTimeout ? { requestTimeout } : {}),
+    ...(body?.streaming === true ? { streaming: true } : {}),
+    ...(body?.assetCaching === true ? { assetCaching: true } : {}),
     ...(outputDir ? { outputDir } : {}),
     ...(healthCheckPath ? { healthCheckPath } : {}),
     ...(healthCheckStatus ? { healthCheckStatus } : {}),

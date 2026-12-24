@@ -1,10 +1,13 @@
 // The app settings form. Only edited fields are kept and sent, so a setting changed elsewhere meanwhile is not undone.
 import type { SavedDeployConfig } from '../types';
+import { cleanDomain, filledAliases, toWeb, type WebSettings } from './domains';
 import { filledRows, toExtras, type RunExtras } from './processes';
 
 type Spec = SavedDeployConfig['spec'];
 
-export interface AppSettingsForm extends RunExtras {
+export interface AppSettingsForm extends RunExtras, WebSettings {
+  domain: string;
+  autoSsl: boolean;
   branch: string;
   rootDir: string;
   installCmd: string;
@@ -21,6 +24,10 @@ export interface AppSettingsForm extends RunExtras {
 
 export const toForm = (s: Spec): AppSettingsForm => ({
   ...toExtras(s),
+  ...toWeb(s),
+  domain: s.domain,
+  // Only saved when it is on. Without a domain there was nothing to choose yet: suggest it.
+  autoSsl: !s.domain || s.autoSsl === true,
   branch: s.branch,
   rootDir: s.rootDir || '/',
   installCmd: s.installCmd,
@@ -35,19 +42,30 @@ export const toForm = (s: Spec): AppSettingsForm => ({
   startupTimeout: s.startupTimeout ? String(s.startupTimeout) : ''
 });
 
-const trimmed = (v: AppSettingsForm[keyof AppSettingsForm]) => (typeof v === 'string' ? v.trim() : Array.isArray(v) ? filledRows<{ name: string; command: string }>(v) : v);
+function normalized(form: Partial<AppSettingsForm>, key: keyof AppSettingsForm) {
+  if (key === 'domain') return cleanDomain(form.domain!);
+  if (key === 'aliases') return filledAliases(form.aliases!);
+  if (key === 'processes' || key === 'jobs') return filledRows<{ name: string; command: string }>(form[key]!);
+  const v = form[key]!;
+  return typeof v === 'string' ? v.trim() : v;
+}
+const NUMBERS: Array<keyof AppSettingsForm> = ['port', 'startupTimeout', 'maxUploadMb', 'requestTimeout'];
 
 /** The request for the edited fields; empty when nothing really changed. */
 export function settingsPatch(spec: Spec, edits: Partial<AppSettingsForm>): Record<string, unknown> {
   const saved = toForm(spec);
   const patch: Record<string, unknown> = {};
   for (const key of Object.keys(edits) as (keyof AppSettingsForm)[]) {
-    const value = trimmed(edits[key]!);
+    const value = normalized(edits, key);
     if (JSON.stringify(value) === JSON.stringify(saved[key])) continue;
     if (key === 'worker') patch.healthCheck = value ? 'none' : null;
-    else if (key === 'port' || key === 'startupTimeout') patch[key] = Number(value);
+    else if (NUMBERS.includes(key)) patch[key] = Number(value);
     else patch[key] = value;
   }
+  // The other domains need a main one, and an app that had no domain was not reachable from outside.
+  if (patch.domain === '' && spec.aliases?.length) patch.aliases = [];
+  if (patch.domain && spec.exposure === 'none') patch.exposure = 'public';
+  if (patch.domain && !spec.domain) patch.autoSsl ??= true;
   return patch;
 }
 
@@ -69,6 +87,13 @@ export const FIELD_LABELS = {
   composeService: 'processes.composeService',
   port: 'gitApp.internalPort',
   domain: 'appSettings.domain',
+  aliases: 'domains.others',
+  exposure: 'domains.exposure',
+  autoSsl: 'domains.https',
+  maxUploadMb: 'domains.maxUpload',
+  requestTimeout: 'domains.timeout',
+  streaming: 'domains.streaming',
+  assetCaching: 'domains.assetCaching',
   healthCheck: 'appSettings.healthCheck',
   healthCheckPath: 'deploy.healthCheckPath',
   healthCheckStatus: 'deploy.healthCheckStatus',
