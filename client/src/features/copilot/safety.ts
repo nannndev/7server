@@ -72,9 +72,12 @@ export function isReadOnlyCommand(command: string): boolean {
   const cmd = command.trim();
   if (!cmd) return false;
   if (SENSITIVE.test(cmd) || SENSITIVE.test(unquote(cmd)) || HIDDEN_NAME.test(unquote(cmd))) return false;
+  const plain = cmd.replace(/(2>&1|[12]?>\s?\/dev\/null)(?![\w./-])/g, ' ');
   // Any redirection to a file, substitution, heredoc or background job. "&&" is split below.
-  if (/>|<[<(]|\$[('"]|`|&/.test(cmd.replace(/(2>&1|[12]?>\s?\/dev\/null)(?![\w./-])/g, '').replace(/&&/g, ''))) return false;
-  const lines = cmd.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  if (/>|<[<(]|\$\(|`|&/.test(plain.replace(/&&/g, ''))) return false;
+  // $'\x72m' spells anything. A pattern may end in $, as in grep 'x$'.
+  if (/\$['"][^\s;|)]/.test(cmd) || (/\$'/.test(cmd) && cmd.includes('\\'))) return false;
+  const lines = plain.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   if (!lines.length) return false;
   return lines.every((line) =>
     line.split(/\|\||&&|;|\|/).every((seg) => {

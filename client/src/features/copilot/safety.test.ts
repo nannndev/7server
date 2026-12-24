@@ -32,7 +32,7 @@ console.log('injection hardening ok');
 // Each of these changes something, runs other code or reads a secret, behind a command that is read-only by itself.
 for (const c of ['ls & rm -rf /srv/x', 'ls &rm x', 'echo x 1> /etc/motd', 'ls 2>/etc/motd', 'ls &>/etc/motd', 'ls >/dev/nullx', 'cat <(rm -rf /srv/x)',
   'sort -o /etc/cron.d/x /tmp/y', 'sort -uo f f', 'sort --compress-program=/tmp/x f', 'uniq a /etc/motd',
-  'find /srv "-delete"', 'find /srv -del\\ete', 'find /srv -okdir rm {} +', 'find /srv -fls f', 'find /srv${IFS}-delete', 'find /srv $X', "find /srv $'-delete'", 'find /srv -{delete,print}',
+  'find /srv "-delete"', 'find /srv -del\\ete', 'find /srv -okdir rm {} +', 'find /srv -fls f', 'find /srv${IFS}-delete', 'find /srv $X', "find /srv $'-delete'", "awk $' BEGIN{\\x73ystem(1)}'", "find /srv -del$'ete'", 'find /srv -{delete,print}',
   'LD_PRELOAD=/tmp/x.so ls', 'PATH=/tmp ls', '/tmp/ls', './ls', 'nginx -t -c /tmp/x.conf', "nginx -t -g 'load_module /tmp/x.so;'",
   'sed -n 1p -i /etc/hosts', "sed -n 1p -e '1w f' g", 'awk -i inplace 1 f', 'awk -f /tmp/x.awk', "awk 'BEGIN{f=\"sys\" \"tem\"; @f(\"id\")}'",
   'hostname evil', 'hostname -F f', 'hostnamectl set-hostname x', 'timedatectl set-time 2020-01-01', 'date -s 2020-01-01', 'date 010100002030',
