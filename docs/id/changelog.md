@@ -4,6 +4,46 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 
 ---
 
+## v0.9.0 — Migrasi, Worker, Beberapa Domain & Alert yang Lebih Tenang
+
+### Sebelum memperbarui
+- **Perintah post-deploy aplikasi Docker kini berjalan di dalam container aplikasinya**, bukan di server. Periksa perintahnya sebelum deploy berikutnya. Perintah yang memanggil `docker` sendiri tetap berjalan di server.
+- **Deploy Docker membersihkan sisanya sendiri.** Image tanpa nama milik aplikasi dihapus, dan build cache Docker dipangkas menjadi 5 GB untuk seluruh server, termasuk build yang kamu jalankan sendiri. Atur `DEPLOY_BUILD_CACHE_GB` untuk menyimpan lebih banyak, atau `0` agar tidak pernah dibersihkan.
+- **Deploy butuh ruang disk kosong 1 GB** (`DEPLOY_MIN_FREE_MB`). Jika kurang, deploy berhenti sebelum mengubah aplikasi.
+- **Backup yang terlewat langsung dijalankan setelah update**, jika 7Server sedang mati pada waktu yang dijadwalkan. Profil dengan jadwal tidak valid, yang selama ini tidak pernah berjalan, kini mengirim satu alert.
+- **Alert datang sedikit lebih lambat.** Server atau situs harus gagal 2 kali berturut-turut, dan CPU, RAM, serta disk harus tinggi selama 5 menit. Atur 1 cek dan 0 menit di Monitoring untuk perilaku lama. Masalah yang sedang berlangsung saat update dikirim sekali lagi.
+- **Kembali ke v0.8.0** mempertahankan server, pengaturan aplikasi, dan alamat uptime, tetapi riwayat deploy di sana kosong dan riwayat uptime mulai dari awal.
+
+### Keamanan
+- **Copilot terlalu jarang bertanya di mode Agent.** Perintah yang mengubah sesuatu bisa berjalan tanpa bertanya jika disembunyikan di balik perintah yang hanya membaca, misalnya `ls & rm -rf /srv/x`. Copilot juga membaca log yang bisa ditulisi orang lain, jadi segera perbarui jika kamu memakai mode Agent.
+- **Aplikasi Compose dengan OpenSearch mendapat password admin tetap** yang tertulis di repositori publik ini. Aplikasi baru mendapat password acak. Aplikasi yang sudah di-deploy tetap memakai password lamanya: atur `OPENSEARCH_INITIAL_ADMIN_PASSWORD` lewat *Edit .env* dan ubah juga di OpenSearch.
+
+### Deploy
+- **Perintah pra-rilis**, misalnya untuk migrasi database. Berjalan sebelum versi baru dimulai; jika gagal, versi lama tetap berjalan.
+- **Worker dan tugas terjadwal** per aplikasi, untuk PM2, Docker, dan Compose. 7Server menyarankannya dari `Procfile` dan untuk Laravel.
+- **Beberapa domain per aplikasi**, masing-masing menampilkan aplikasi atau dialihkan ke domain utama, dengan satu sertifikat untuk semuanya. `www` cukup satu klik.
+- **Opsi Nginx** yang tetap ada setelah redeploy: ukuran unggahan terbesar, batas waktu permintaan, respons tanpa buffer, serta gzip dan cache browser untuk file hasil build.
+- **Pengaturan Aplikasi** kini juga bisa mengubah domain dan HTTPS otomatis.
+- **Log deploy lengkap** dengan pencarian dan unduhan, pesan commit, dan waktu per tahap. Tiap aplikasi menyimpan 50 deploy terakhir (`DEPLOY_HISTORY_KEEP`).
+- Disk penuh disebutkan sebagai penyebab jika itu yang membuat deploy gagal.
+- Proyek Laravel yang punya `package.json` terdeteksi sebagai Laravel, bukan Vite atau Node.js.
+
+### Monitoring
+- **Monitor uptime untuk port TCP**, dan untuk situs web: status yang diharapkan dan teks yang harus ada di halaman. Tiap monitor bisa punya nama, interval, dan batas waktu sendiri.
+- **Grafik waktu respons** selama 24 jam atau 7 hari terakhir.
+- **Lebih sedikit alert palsu**: tidak bolak-balik di sekitar batas, tidak terulang setelah restart, tidak ada pesan pulih untuk masalah yang belum selesai, dan tidak ada alert yang tertinggal setelah server atau domain dihapus.
+
+### Backup
+- **Zona waktu per profil backup**, dan kolom untuk ekspresi cron sendiri. Jadwal yang tidak valid atau tidak pernah tiba ditolak.
+- **Backup yang terlewat** dijalankan begitu 7Server hidup lagi, atau hanya mengirim alert. Backup terjadwal yang terputus karena restart dilaporkan gagal.
+- Profil bisa diedit, dan daftarnya menampilkan backup berikutnya.
+
+### Perbaikan
+- Dashboard tidak lagi kosong setelah update. Jika dashboard-mu kosong setelah update sebelumnya di Windows, jalankan `7server update` sekali lagi.
+- Token GitHub tersimpan yang tidak bisa dibaca tidak lagi membuatmu keluar dari akun.
+
+---
+
 ## v0.8.0 — Auto-Deploy Satu Klik & Notifikasi Deploy
 
 ### Sebelum memperbarui

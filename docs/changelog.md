@@ -4,6 +4,46 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 
 ---
 
+## v0.9.0 — Migrations, Workers, Several Domains & Calmer Alerts
+
+### Before you update
+- **Post-deploy commands of Docker apps now run in the app's container**, not on the server. Check them before the next deploy. A command that calls `docker` itself still runs on the server.
+- **Docker deploys clean up after themselves.** Unnamed images of the app are removed, and Docker's build cache is cut to 5 GB for the whole server, including builds you run yourself. Set `DEPLOY_BUILD_CACHE_GB` to keep more, or to `0` to never clean up.
+- **A deploy needs 1 GB of free disk space** (`DEPLOY_MIN_FREE_MB`). With less, it stops before it changes the app.
+- **A missed backup starts right after the update**, if 7Server was not running when it was planned. A profile with an invalid schedule, which never ran, now sends one alert.
+- **Alerts come a little later.** A server or site has to fail 2 checks in a row, and CPU, RAM and disk have to stay high for 5 minutes. Set 1 check and 0 minutes under Monitoring for the old behavior. Problems that are going on during the update are sent once more.
+- **Going back to v0.8.0** keeps servers, app settings and uptime addresses, but its deploy history is empty and the uptime history starts again.
+
+### Security
+- **Copilot asked too little in Agent mode.** Commands that change something could run without asking when they were hidden behind a read-only one, such as `ls & rm -rf /srv/x`. Copilot also reads logs that others can write to, so update soon if you use Agent mode.
+- **Compose apps with OpenSearch got a fixed admin password** that is public in this repository. New apps get a random one. An app that is already deployed keeps its password: set `OPENSEARCH_INITIAL_ADMIN_PASSWORD` under *Edit .env* and change it in OpenSearch too.
+
+### Deploys
+- **Pre-release command**, for example for database migrations. It runs before the new version starts; if it fails, the old version keeps running.
+- **Workers and scheduled jobs** per app, for PM2, Docker and Compose. 7Server suggests them from a `Procfile` and for Laravel.
+- **Several domains per app**, each showing the app or redirecting to the main domain, with one certificate for all. `www` is one click.
+- **Nginx options** that survive a redeploy: largest upload, request timeout, responses without buffering, and gzip with browser caching for built files.
+- **App Settings** can now change the domain and automatic HTTPS too.
+- **Full deploy logs** with search and download, the commit message and the time per stage. Each app keeps its last 50 deploys (`DEPLOY_HISTORY_KEEP`).
+- A full disk is named as the reason when it made a deploy fail.
+- Laravel projects with a `package.json` are detected as Laravel, not as Vite or Node.js.
+
+### Monitoring
+- **Uptime monitors for TCP ports**, and for websites an expected status and a text that has to be on the page. Each monitor can have its own name, interval and timeout.
+- **Response time chart** of the last 24 hours or 7 days.
+- **Fewer false alerts**: no flapping around a limit, no repeats after a restart, no recovery messages for problems that did not end, and no alerts that stay after a server or domain is removed.
+
+### Backups
+- **Time zone per backup profile**, and a field for your own cron expression. Schedules that are invalid or never come up are refused.
+- **Missed backups** run as soon as 7Server is back, or only send an alert. A scheduled backup that was cut off by a restart is reported as failed.
+- Profiles can be edited, and the list shows the next backup.
+
+### Fixes
+- The dashboard no longer stays blank after an update. If yours is blank after an earlier update on Windows, run `7server update` once more.
+- A saved GitHub token that can't be read no longer signs you out.
+
+---
+
 ## v0.8.0 — One-Click Auto-Deploy & Deploy Alerts
 
 ### Before you update
