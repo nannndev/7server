@@ -2,6 +2,8 @@
 import { sq } from '../../databases/shell.js';
 import { DeploySpec } from './types.js';
 import { buildInstallBlock, buildCompileBlock } from './buildBlocks.js';
+import { config } from '../../config.js';
+import { diskFunctions, ensureSwap, usesDocker } from './disk.js';
 import { dockerRun, keepOpenSearchPassword } from './docker.js';
 import { pm2Run } from './pm2.js';
 import { checkOutput, isProxied, nginxSite, wantsSsl } from './nginx.js';
@@ -55,7 +57,7 @@ fi`;
 
 /** Variables a deploy adds to .env unless the user set them. */
 export function runtimeDefaults(s: DeploySpec): Array<{ key: string; value: string }> {
-  const isDocker = s.engine === 'docker' || s.engine === 'nixpacks';
+  const isDocker = usesDocker(s);
   return [
     ...(isDocker ? [] : ['PORT', 'NITRO_PORT', 'NUXT_PORT'].map((key) => ({ key, value: String(s.port) }))),
     ...['HOST', 'NITRO_HOST', 'NUXT_HOST', 'HOSTNAME'].map((key) => ({ key, value: '0.0.0.0' }))
@@ -73,7 +75,7 @@ export function buildDeployScript(s: DeploySpec, token?: string): string {
   // Header instead of a token-in-URL: nothing ends up in .git/config. shortcut: the header is briefly visible in ps on the VPS; use a git credential helper if that matters.
   const auth = token ? `-c http.extraHeader=${sq(`Authorization: Basic ${gitAuth(token)}`)} ` : '';
   const site = `7server-${s.appName}`;
-  const isDocker = s.engine === 'docker' || s.engine === 'nixpacks';
+  const isDocker = usesDocker(s);
   const envKeys = new Set(s.env.map((e) => e.key.toUpperCase()));
   const defaultRuntimeEnv = runtimeDefaults(s).filter((e) => !envKeys.has(e.key));
   const allEnv = new Map([...s.env, ...defaultRuntimeEnv].map((e) => [e.key, e.value]));
@@ -98,6 +100,8 @@ trap 'echo "Deploy script stopped at line $LINENO: $BASH_COMMAND" >&2' ERR
 ${readEnvFunctions}
 
 DEPLOY_SUCCESS=0
+CHANGING=0
+${diskFunctions(s)}
 ${rollbackFunctions(s, appDir, site)}
 
 # Stops whatever this deploy started.
@@ -130,6 +134,8 @@ cleanup_on_failure() {
   trap : HUP INT TERM PIPE
   set +e
   echo "=== DEPLOYMENT FAILED (exit code $rc) ===" >&2
+  # A copy of the live version can be left from an interrupted deploy, so nothing is cleaned up here.
+  if [ "$CHANGING" = "0" ]; then echo "The deploy stopped before it changed the app." >&2; return 0; fi
   if [ "$SWAPPED" = "1" ]; then
     echo "Tearing down broken process / containers for ${s.appName}..." >&2
     remove_failed
@@ -152,6 +158,7 @@ cleanup_on_failure() {
     # Also covers a live version that could not be saved completely: start what is known of it.
     if [ "$SWAPPED" = "1" ]; then restore_running; restore_nginx; fi
     rm -rf "\${SNAP:?}"
+    clean_docker
     echo "Files preserved in ${appDir} for log inspection and fast retry." >&2
   fi
   rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null
@@ -192,16 +199,11 @@ run_step() {
     exit $rc
   fi
 }
-# npm/Nuxt/Next builds need ~1.5-2GB; without swap a small VPS thrashes instead of failing, which looks like a hang.
-mem=$(free -m | awk '/^Mem:/{print $2}'); swp=$(free -m | awk '/^Swap:/{print $2}')
-if [ "$swp" -eq 0 ] && [ "$mem" -lt 3000 ]; then
-  echo "Low memory: \${mem}MB RAM and no swap. Creating a 2GB swap file so the build doesn't run out of memory."
-  if [ ! -f /swapfile ]; then fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048; chmod 600 /swapfile; mkswap /swapfile >/dev/null; fi
-  swapon /swapfile 2>/dev/null || true
-  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
-fi
+need_disk ${config.deployMinFreeMb}
+${ensureSwap()}
 command -v git >/dev/null 2>&1 || { echo "git is not installed on this server (install it from Software)"; exit 1; }
 
+CHANGING=1
 save_previous || echo "Warning: could not save the live version. If this deploy fails it may not come back on its own."
 
 step clone
@@ -260,6 +262,8 @@ fi
 ` : ''}${isPython(s) ? `${pythonSetup(s)}\n` : ''}${usesJsTools(s) ? `${jsToolsSetup(s, appDir)}\n` : ''}${s.installCmd && !isDocker ? buildInstallBlock(s) : 'echo "No install step"'}
 
 step build
+# Installing used some of the space, so less has to be left.
+need_disk ${Math.ceil(config.deployMinFreeMb / 2)}
 ${s.buildCmd && !isDocker ? buildCompileBlock(s, appDir) : 'echo "No build step"'}
 ${isProxied(s) ? '' : `${checkOutput(s, workDir)}\n`}
 step process

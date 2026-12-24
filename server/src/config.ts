@@ -16,6 +16,12 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const dataFile = (name: string) => path.join(DATA_DIR, name);
 
+/** A whole number from the environment; empty, negative or not a number gives the default. */
+const atLeastZero = (value: string | undefined, fallback: number) => {
+  const n = value?.trim() ? Math.round(Number(value)) : NaN;
+  return n >= 0 && Number.isFinite(n) ? n : fallback;
+};
+
 export const config = {
   port: Number(process.env.PORT) || 5001,
   /** Bind address. Empty = all interfaces (dev, Docker). The npm CLI passes 127.0.0.1. */
@@ -35,6 +41,10 @@ export const config = {
   /** Treat Docker bridge peers (172.16/12) as internal for the AI gateway. Off by default: with
    * published ports Docker can make internet callers look like the bridge gateway. */
   trustDockerBridge: process.env.AI_GATEWAY_TRUST_DOCKER_BRIDGE === '1',
+  /** Free disk space a deploy needs, in MB. 0: no check. */
+  deployMinFreeMb: atLeastZero(process.env.DEPLOY_MIN_FREE_MB, 1024),
+  /** Docker build cache kept on a server after a deploy, in GB. 0: never cleaned up. */
+  deployBuildCacheGb: atLeastZero(process.env.DEPLOY_BUILD_CACHE_GB, 5),
   /** Deploys kept per app, with their logs. */
   deployHistoryKeep: Math.min(1000, Math.max(5, Math.round(Number(process.env.DEPLOY_HISTORY_KEEP)) || 50)),
   /** Custom CSP frame-ancestors directive (e.g. "https://homarr.local"). Empty = 'none' (cannot be iframed). */
