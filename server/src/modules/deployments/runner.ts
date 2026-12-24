@@ -10,6 +10,7 @@ import { DeploySkipped, waitForDeployTurn } from './queue.js';
 import { streamJob } from '../../infra/jobs.js';
 import { recordDelivery, recordRejected } from './deliveries.js';
 import { skipReason } from './pushFilter.js';
+import { diskFullHint } from './disk.js';
 import { stageClock } from './stages.js';
 import { lastStage, notifyDeploy, reportCommit } from './report.js';
 import { startDeployJob, type DeployJob } from './jobs.js';
@@ -132,7 +133,10 @@ async function runDeploy(server: ServerCredentials, queuedSpec: DeploySpec, opts
       30 * 60 * 1000,
       job.signal
     );
-    const fullLog = result.output || accLog;
+    // After the last line, so it is also what an alert shows.
+    const hint = result.ok ? undefined : diskFullHint(job.text);
+    if (hint) job.append(`\n${hint}\n`);
+    const fullLog = (result.output || accLog) + (hint ? `\n${hint}` : '');
     const commit = extractCommitFromOutput(fullLog) || spec.commitSha;
     const status = result.ok ? 'success' : 'failed';
     finishDeployRecord(rec.id, { status, commit, message: extractCommitMessage(job.text), log: job.text, stages: stages.end(), ...(result.ok ? { spec } : {}) });

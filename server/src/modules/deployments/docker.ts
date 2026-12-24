@@ -1,4 +1,5 @@
 import { sq } from '../../databases/shell.js';
+import { imageLabel } from './disk.js';
 import { DeploySpec } from './types.js';
 
 /** Bash, before .env is written again: remembers the password an earlier deploy put there. */
@@ -16,6 +17,7 @@ export const openSearchPassword = `    if ! grep -q '^OPENSEARCH_INITIAL_ADMIN_P
 
 export function dockerRun(s: DeploySpec, appDir: string): string {
   const name = sq(`7server-${s.appName}`);
+  const label = sq(imageLabel(s.appName));
   const bindPrefix = s.domain ? '127.0.0.1:' : '';
   return `command -v docker >/dev/null 2>&1 || { echo "Docker is not installed on this server"; exit 1; }
 # The live version keeps running until the new images are built; take_down_previous then frees the port.
@@ -356,10 +358,10 @@ else
 
   if [ "$USE_NIXPACKS" = "1" ]; then
     echo "Building container image with Nixpacks..."
-    nixpacks build . --name ${name}
+    nixpacks build . --name ${name} --label ${label}
   elif [ "$USE_NIXPACKS" = "2" ]; then
     echo "Building container image with Nixpacks (via npx)..."
-    npx -y nixpacks build . --name ${name}
+    npx -y nixpacks build . --name ${name} --label ${label}
   else
     if [ ! -f "Dockerfile" ]; then
       echo "No Dockerfile found. Generating standard Dockerfile..."
@@ -382,10 +384,10 @@ EOF_DOCKERFILE
         fi
       done
     fi
-    if ! docker build \${TARGET_FLAG} --build-arg PORT=${s.port} -t ${name} .; then
+    if ! docker build \${TARGET_FLAG} --build-arg PORT=${s.port} --label ${label} -t ${name} .; then
       if [ "$PWD" != ${sq(appDir)} ] && [ -f "$PWD/Dockerfile" ]; then
         echo "Retrying Docker build using monorepo root context (${appDir})..."
-        docker build \${TARGET_FLAG} --build-arg PORT=${s.port} -t ${name} -f "$PWD/Dockerfile" ${sq(appDir)}
+        docker build \${TARGET_FLAG} --build-arg PORT=${s.port} --label ${label} -t ${name} -f "$PWD/Dockerfile" ${sq(appDir)}
       else
         exit 1
       fi

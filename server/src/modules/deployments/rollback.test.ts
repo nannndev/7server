@@ -88,7 +88,7 @@ else if (a[0] === 'start') { if (!C[a[1]]) fail('No such container'); C[a[1]].ru
 else if (a[0] === 'rename') { if (!C[a[1]] || C[a[2]]) fail('rename conflict'); C[a[2]] = C[a[1]]; delete C[a[1]]; }
 else if (a[0] === 'rm') { for (const n of a.slice(1)) delete C[n]; }
 else if (a[0] === 'tag') { const i = known(a[1]); if (!i) fail('No such image'); s.images[a[2]] = i; }
-else if (a[0] === 'images') console.log(Object.keys(s.images).join(' ').replaceAll(' ', String.fromCharCode(10)));
+else if (a[0] === 'images') a.includes('dangling=true') || console.log(Object.keys(s.images).join(' ').replaceAll(' ', String.fromCharCode(10)));
 else if (a[0] === 'rmi') { for (const n of a.slice(1)) delete s.images[n]; }
 else if (a[0] === 'compose') {
   const p = a.includes('-p') ? a[a.indexOf('-p') + 1] : 'default'; const file = a[a.indexOf('-f') + 1]; const n = p + '-web-1'; const tag = p + '-web';

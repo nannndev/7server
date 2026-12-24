@@ -24,7 +24,7 @@ const label = (key: string) => `{{index .Config.Labels "com.docker.compose.${key
  * - save_previous: records what is live (commit, build output, env, PM2, containers, Nginx) before anything changes.
  * - take_down_previous: called right before the new version starts, once its build has succeeded.
  * - restore_files / restore_running: put all of it back. Without a previous version nothing is started.
- * - drop_previous: deletes the saved copy after a successful deploy.
+ * - drop_previous: deletes the saved copy once the deploy is over, and the images it leaves without a name.
  */
 export function rollbackFunctions(s: DeploySpec, appDir: string, site: string): string {
   // A build output folder with a name of its own.
@@ -250,5 +250,6 @@ restore_running() {
 drop_previous() {
   if has docker; then docker rm -f "$PARKED" >/dev/null 2>&1 || true; saved_images | xargs -r docker rmi >/dev/null 2>&1 || true; fi
   rm -rf "\${SNAP:?}"
+  clean_docker
 }`;
 }

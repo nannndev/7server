@@ -12,6 +12,8 @@
 | `DASHBOARD_PASSWORD` | *(Auto-generated)* | Initial admin password created on first start. |
 | `TRUST_PROXY` | `127.0.0.1,::1` | Comma-separated list of trusted reverse proxy IPs. |
 | `DATA_DIR` | `./data` | Directory where SQLite database (`7server.db`) and secrets reside. |
+| `DEPLOY_MIN_FREE_MB` | `1024` | Free disk space a server needs before a deploy starts, in MB. `0` turns the check off. |
+| `DEPLOY_BUILD_CACHE_GB` | `5` | Docker build cache kept on a server after a deploy, in GB. `0` never cleans it up. |
 | `DEPLOY_HISTORY_KEEP` | `50` | Deploys kept per app, with their logs (5 to 1000). |
 
 ---
