@@ -399,7 +399,7 @@ function ErCanvas({ schema, storageKey, loading, onRefresh, onOpenTable }: ErDia
               <button onClick={() => setFilter((f) => ({ ...f, hidden: new Set() }))} className="underline text-[var(--muted-foreground)]">{t('common.all')}</button>
               <button onClick={() => setFilter((f) => ({ ...f, hidden: new Set(allTables.map((x) => x.name)) }))} className="underline text-[var(--muted-foreground)]">{t('erd.clearAll')}</button>
             </div>
-            <ul className="flex-1 overflow-auto py-1 text-[12px] sidebar-scroll">
+            <ul className="flex-1 overflow-auto py-1 text-[12px]">
               {allTables.map((tb) => {
                 const hidden = filter.hidden.has(tb.name);
                 const deg = graph.degree.get(tb.name) || 0;

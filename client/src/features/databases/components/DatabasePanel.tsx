@@ -302,7 +302,7 @@ export default function DatabasePanel({ serverId }: { serverId: string }) {
           </div>
           {error && <p role="alert" className="shrink-0 px-3 py-2 text-[11px] text-red-500 break-words border-b border-[var(--border)]">{error}</p>}
 
-          <div className="flex-1 min-h-0 overflow-auto p-1.5 sidebar-scroll" role="tree" aria-label={t('db.connections')}>
+          <div className="flex-1 min-h-0 overflow-auto p-1.5" role="tree" aria-label={t('db.connections')}>
             {conns.map((c) => {
               const st = tree[c.id];
               const eng = engineOf(c.engine);
