@@ -4,13 +4,15 @@
 // Motion: a read-head draws the chart left to right with a live readout; once drawn, a target reticle
 // slowly moves between the points worth looking at (each peak, the latest value).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { HistoryPoint } from '../api';
+import { fetchHistory, type HistoryPoint } from '../api';
 import type { Thresholds } from '@/features/monitoring/api';
-import { SERIES, RANGES, inRange, segments, seriesStats, nearestIdx, fmtDuration, type Metric, type RangeId } from '../lib/telemetry';
+import { SERIES, RANGES, inRange, peakOf, segments, seriesStats, nearestIdx, fmtDuration, type Metric, type RangeId } from '../lib/telemetry';
 import { useT } from '@/shared/i18n';
 import { CyberDefs, BlueprintFrame, useChartId, cellFill, reticlePath, easeInOut, useOnScreen, useReveal, useIdleTick } from '@/shared/ui/cyber-chart';
 
 interface Props {
+  serverId: string;
+  /** The last 24 hours. Longer ranges are loaded when they are chosen. */
   points: HistoryPoint[];
   thresholds?: Thresholds;
   height?: number;
@@ -19,10 +21,15 @@ interface Props {
 const PAD = { top: 18, right: 8, bottom: 22, left: 34 };
 const REVEAL_MS = 1600;
 const IDLE_MS = 2600;
+const DAY = 86_400_000;
+const RELOAD_MS = 5 * 60_000;
 const time = (t: number, sec = false) =>
   new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(sec ? { second: '2-digit' } : {}) });
 
-export default function TelemetryChart({ points, thresholds, height = 200 }: Props) {
+const day = (t: number, span: number) =>
+  new Date(t).toLocaleDateString([], span > 90 * DAY ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+
+export default function TelemetryChart({ serverId, points, thresholds, height = 200 }: Props) {
   const t = useT();
   const cid = useChartId('tele');
   const [range, setRange] = useState<RangeId>('1h');
@@ -41,7 +48,23 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
   }, []);
 
   const ms = RANGES.find((r) => r.id === range)!.ms;
-  const data = useMemo(() => inRange(points, ms), [points, ms]);
+  const long = ms > DAY;
+  const [older, setOlder] = useState<{ key: string; points: HistoryPoint[]; error?: string } | null>(null);
+  const key = `${serverId} ${range}`;
+  useEffect(() => {
+    if (!long) return;
+    let current = true;
+    // A year in points of one day: finer ones only show day and night as a solid band.
+    const load = () => fetchHistory(serverId, ms / 3_600_000, ms > 90 * DAY ? 1440 : 0).then(
+      (p) => { if (current) setOlder({ key, points: p }); },
+      (e) => { if (current) setOlder((prev) => (prev?.key === key && prev.points.length ? prev : { key, points: [], error: e.message })); }
+    );
+    load();
+    const timer = setInterval(() => { if (!document.hidden) load(); }, RELOAD_MS);
+    return () => { current = false; clearInterval(timer); };
+  }, [serverId, ms, long, key]);
+  const loaded = older?.key === key ? older : null;
+  const data = useMemo(() => (long ? loaded?.points ?? [] : inRange(points, ms)), [long, loaded, points, ms]);
   const segs = useMemo(() => segments(data), [data]);
   const stats = useMemo(
     () => Object.fromEntries(SERIES.map((s) => [s.key, seriesStats(data, s.key, thresholds?.[s.key])])),
@@ -63,6 +86,8 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
   const hp = hover != null ? data[hover] : null;
   // One alert line when the visible metrics share a threshold (the default), otherwise one per threshold.
   const alertLines = [...new Set(visible.map((s) => thresholds?.[s.key]).filter((v): v is number => v != null))];
+  const byDay = tEnd - tStart > 2 * DAY;
+  const at = (tt: number, sec = false) => (long ? `${new Date(tt).toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time(tt)}` : time(tt, sec));
   const ticks = Array.from({ length: 4 }, (_, i) => tStart + ((tEnd - tStart) * (i + 0.5)) / 4);
   const replay = `${visible.map((s) => s.key).join()}-${range}`;
 
@@ -178,7 +203,7 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
       <div ref={boxRef} className="relative">
         {data.length < 2 ? (
           <div style={{ height }} className="flex items-center justify-center text-xs text-[var(--muted-foreground)] border border-dashed border-[var(--border)] rounded-lg">
-            {t('telemetry.collecting')}
+            {!long ? t('telemetry.collecting') : loaded ? loaded.error ?? t('telemetry.noData') : t('common.loading')}
           </div>
         ) : (
           <svg
@@ -205,7 +230,7 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
               </g>
             ))}
             {ticks.map((tt) => (
-              <text key={tt} x={x(tt)} y={height - 6} textAnchor="middle" fontSize={10} fill="var(--muted-foreground)" className="font-mono">{time(tt)}</text>
+              <text key={tt} x={x(tt)} y={height - 6} textAnchor="middle" fontSize={10} fill="var(--muted-foreground)" className="font-mono">{byDay ? day(tt, tEnd - tStart) : time(tt)}</text>
             ))}
 
             {alertLines.map((v) => (
@@ -272,7 +297,7 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
                 {headPoint && (
                   <g transform={`translate(${Math.min(headX + 8, width - PAD.right - 112)},${PAD.top + 4})`}>
                     <rect width={104} height={14 + visible.length * 12} rx={2} fill="var(--card)" fillOpacity={0.9} stroke="var(--border)" />
-                    <text x={6} y={11} fontSize={9} fill="var(--muted-foreground)" className="font-mono">{t('telemetry.reading')} {time(headPoint.t)}</text>
+                    <text x={6} y={11} fontSize={9} fill="var(--muted-foreground)" className="font-mono">{t('telemetry.reading')} {byDay ? day(headPoint.t, 0) : time(headPoint.t)}</text>
                     {visible.map((s, j) => (
                       <text key={s.key} x={6} y={23 + j * 12} fontSize={10} fill={s.color} className="font-mono">
                         {s.label} {Math.round(headPoint[s.key])}%
@@ -313,12 +338,15 @@ export default function TelemetryChart({ points, thresholds, height = 200 }: Pro
             className="pointer-events-none absolute top-1 z-10 min-w-[128px] rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-xs shadow-lg"
             style={x(hp.t) > width - 160 ? { right: width - x(hp.t) + 10 } : { left: x(hp.t) + 10 }}
           >
-            <div className="mb-1 font-mono text-[10px] text-[var(--muted-foreground)]">{time(hp.t, true)}</div>
+            <div className="mb-1 font-mono text-[10px] text-[var(--muted-foreground)]">{at(hp.t, true)}</div>
             {visible.map((s) => (
               <div key={s.key} className="flex items-center gap-2">
                 <span className="w-2.5 h-[2px] rounded-full" style={{ background: s.color }} />
                 <strong className="font-mono tabular-nums text-[var(--foreground)]">{Math.round(hp[s.key])}%</strong>
                 <span className="text-[var(--muted-foreground)]">{s.label}</span>
+                {Math.round(peakOf(hp, s.key)) > Math.round(hp[s.key]) && (
+                  <span className="ml-auto pl-2 font-mono text-[10px] text-[var(--muted-foreground)]">{t('telemetry.peak').toLowerCase()} {Math.round(peakOf(hp, s.key))}%</span>
+                )}
               </div>
             ))}
           </div>

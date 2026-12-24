@@ -1,9 +1,10 @@
 import { API_BASE, apiFetch, jsonPost, unwrap, downloadBlob } from '@/shared/api/client';
 import type { ServerItem, ServerMetrics } from '@/features/servers/types';
 
-export type HistoryPoint = { t: number; cpu: number; mem: number; disk: number };
-export const fetchHistory = async (id: string) =>
-  unwrap<HistoryPoint[]>(await apiFetch(`${API_BASE}/servers/${id}/history`), 'Failed to fetch history');
+/** Averages of a time slot. The highest value is only there when it is above the average. */
+export type HistoryPoint = { t: number; cpu: number; mem: number; disk: number; cpuMax?: number; memMax?: number; diskMax?: number };
+export const fetchHistory = async (id: string, hours = 24, minutesPerPoint = 0) =>
+  unwrap<HistoryPoint[]>(await apiFetch(`${API_BASE}/servers/${id}/history?hours=${hours}&step=${minutesPerPoint}`), 'Failed to fetch history');
 
 export interface SoftwareItem {
   id: string;

@@ -315,7 +315,7 @@ export default function OverviewTab() {
               <Network className="w-3.5 h-3.5" /> {t('overview.openTopology')}
             </Button>
           </div>
-          <TelemetryChart points={ctx.history} thresholds={ctx.thresholds} height={220} />
+          <TelemetryChart serverId={server.id} points={ctx.history} thresholds={ctx.thresholds} height={220} />
         </Card>
       </div>
 

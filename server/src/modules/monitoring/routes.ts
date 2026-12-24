@@ -5,7 +5,6 @@ import {
   saveMonitor,
   clearAlertHistory,
   getAlertHistory,
-  getHistory,
   getSettings as getMonitorSettings,
   getStatus as getMonitorStatus,
   getUptime,
@@ -18,7 +17,7 @@ import {
   updateSettings as updateMonitorSettings
 } from './monitor.js';
 import { readAudit } from '../../infra/audit.js';
-import { uptimeHistory } from '../../infra/db.js';
+import { metricHistory, uptimeHistory } from '../../infra/db.js';
 import { withServer } from '../../http/handlers.js';
 import { need } from '../../http/auth.js';
 import { getStatusPageConfig, renderStatusPage, tokenMatches, updateStatusPage } from './statusPage.js';
@@ -54,7 +53,10 @@ monitoringRoutes.get('/servers/:id/audit', withServer(async (target, req: Reques
 
 
 monitoringRoutes.get('/servers/:id/history', (req: Request, res: Response) => {
-  res.json({ success: true, data: getHistory(req.params.id as string) });
+  // hours: how far back. step: at least this many minutes per point.
+  const hours = Math.min(24 * 3650, Math.max(1, Number(req.query.hours) || 24));
+  const step = Math.min(24 * 60, Math.max(0, Number(req.query.step) || 0));
+  res.json({ success: true, data: metricHistory(req.params.id as string, hours, step) });
 });
 
 monitoringRoutes.get('/monitor', (_req: Request, res: Response) => {

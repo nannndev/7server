@@ -34,5 +34,12 @@ assert.deepEqual(inRange(pts, 2 * M, 14 * M).map((p) => p.t / M), [13, 14]);
 
 assert.equal(fmtDuration(5 * M), '5m');
 assert.equal(fmtDuration(125 * M), '2h 5m');
+assert.equal(fmtDuration(3 * 1440 * M + 65 * M), '3d 1h');
+
+// Points of a longer range are averages; the peak comes from their highest value.
+const slots = [{ ...pt(0, 10), cpuMax: 40 }, { ...pt(60, 12), cpuMax: 99 }, pt(120, 30)];
+assert.equal(seriesStats(slots, 'cpu')!.max, 99);
+assert.equal(seriesStats(slots, 'cpu')!.maxAt, 60 * M);
+assert.equal(seriesStats(slots, 'cpu', 90)!.aboveMs, 0, 'the average was not above the limit');
 
 console.log('telemetry tests ok');
