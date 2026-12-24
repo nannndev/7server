@@ -16,7 +16,7 @@ export function parseCrontab(raw: string): CronJobItem[] {
     const disabledMatch = line.match(/^#\s*([0-9*,/-]+\s+[0-9*,/-]+\s+[0-9*,/-]+\s+[0-9*,/-]+\s+[0-9*,/-]+|@[a-z]+)\s+(.+)$/);
     if (disabledMatch) {
       const schedule = disabledMatch[1];
-      let remainder = disabledMatch[2];
+      const remainder = disabledMatch[2];
       let comment = pendingComment;
 
       // Check inline comment: cmd # comment
@@ -52,7 +52,7 @@ export function parseCrontab(raw: string): CronJobItem[] {
     const cronMatch = line.match(/^([0-9*,/-]+\s+[0-9*,/-]+\s+[0-9*,/-]+\s+[0-9*,/-]+\s+[0-9*,/-]+|@[a-z]+)\s+(.+)$/);
     if (cronMatch) {
       const schedule = cronMatch[1];
-      let remainder = cronMatch[2];
+      const remainder = cronMatch[2];
       let comment = pendingComment;
 
       // Check inline comment: cmd # comment

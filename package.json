@@ -19,6 +19,14 @@
     "pack:npm": "node packages/npm/build.mjs && cd packages/npm && npm pack",
     "test": "node scripts/run-tests.mjs",
     "release": "node scripts/release.mjs",
-    "discord:bot": "node scripts/discord-bot.mjs"
+    "discord:bot": "node scripts/discord-bot.mjs",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.77.0"
   }
 }

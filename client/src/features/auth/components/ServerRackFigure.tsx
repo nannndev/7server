@@ -281,7 +281,6 @@ export default function ServerRackFigure({ state, theme }: { state: RackState; t
   return (
     <div ref={ref} className="iso select-none" data-theme={theme} aria-hidden>
       <style>{ISO_CSS + FIGURE_CSS}</style>
-      {/* eslint-disable-next-line react/no-danger */}
       <div dangerouslySetInnerHTML={{ __html: SVG }} />
     </div>
   );
