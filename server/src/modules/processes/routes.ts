@@ -401,7 +401,8 @@ processesRoutes.post('/servers/:id/webapps/point-domain', need('service.control'
     const now = getDeployConfig(t.id, appName);
     if (!now || !spec) return;
     const pointed = { domain: spec.domain, exposure: spec.exposure, autoSsl: spec.autoSsl };
-    saveDeployConfig(t.id, { ...now.spec, ...pointed, ...(now.lastDeployAt ? {} : { port: spec.port }) }, now.deployedSpec ? { deployedSpec: { ...now.deployedSpec, ...pointed } } : {});
+    const aliases = now.spec.aliases?.filter((a) => a.domain !== spec.domain);
+    saveDeployConfig(t.id, { ...now.spec, ...pointed, aliases, ...(now.lastDeployAt ? {} : { port: spec.port }) }, now.deployedSpec ? { deployedSpec: { ...now.deployedSpec, ...pointed, aliases: spec.aliases } } : {});
   });
 }));
 

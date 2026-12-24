@@ -10,6 +10,8 @@ import { fetchGitHubBranches } from '@/features/git/api';
 import { updateDeployConfig } from '../api';
 import type { SavedDeployConfig } from '../types';
 import { ProcessFields } from './ProcessFields';
+import { AliasFields, NginxFields } from './DomainFields';
+import DnsPreFlightBadge from '@/features/tunnels/components/DnsPreFlightBadge';
 import { FIELD_LABELS, isContainer, settingsPatch, toForm, type AppSettingsForm } from '../lib/settings';
 
 const hint = 'text-[11px] text-[var(--muted-foreground)]';
@@ -26,6 +28,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /** Everything the deploy wizard asked for, for an app that already exists. */
 export function AppSettings({
   serverId,
+  serverIp,
   config,
   usedPorts,
   busy,
@@ -36,6 +39,7 @@ export function AppSettings({
   onEditEnv
 }: {
   serverId: string;
+  serverIp: string;
   config: SavedDeployConfig;
   /** Ports that something else on the server listens on. */
   usedPorts: Set<string>;
@@ -62,6 +66,8 @@ export function AppSettings({
   const isStatic = !container && !form.startCmd.trim();
   const hasProcess = !isStatic;
   const pending = config.pending ?? [];
+  const tunnel = spec.exposure === 'tunnel';
+  const newDomain = 'domain' in patch && form.domain.trim() !== '';
 
   useEffect(() => {
     const [owner, repo] = spec.repo.split('/');
@@ -83,7 +89,7 @@ export function AppSettings({
     }
   };
 
-  const field = (key: Exclude<keyof AppSettingsForm, 'worker' | 'processes' | 'jobs'>, label: MessageKey, extra: { hint?: ReactNode; placeholder?: string; type?: string; list?: string; required?: boolean; min?: number; max?: number } = {}) => {
+  const field = (key: Exclude<keyof AppSettingsForm, 'worker' | 'processes' | 'jobs' | 'aliases' | 'autoSsl' | 'streaming' | 'assetCaching'>, label: MessageKey, extra: { hint?: ReactNode; placeholder?: string; type?: string; list?: string; className?: string; required?: boolean; min?: number; max?: number } = {}) => {
     const { hint: help, ...input } = extra;
     return (
       <div>
@@ -196,6 +202,27 @@ export function AppSettings({
             <ProcessFields value={form} onChange={(p) => setEdits((prev) => ({ ...prev, ...p }))} container={container} />
             {field('postDeployCmd', 'deploy.postDeployCmd', { hint: t(container ? 'processes.postDeployHintContainer' : 'processes.postDeployHint') })}
             {spec.engine === 'docker' && field('composeService', 'processes.composeService', { placeholder: 'web', hint: t('processes.composeServiceHint') })}
+          </Section>
+
+          <Section title={t('domains.title')}>
+            <div className="sm:col-span-2 space-y-3">
+              <div>
+                {field('domain', 'domains.main', { placeholder: 'example.com', className: 'font-mono sensitive', hint: t('domains.mainHint') })}
+                {newDomain && !tunnel && <DnsPreFlightBadge domain={form.domain} serverIp={serverIp} />}
+              </div>
+              {form.domain.trim() && (
+                <>
+                  <AliasFields domain={form.domain} value={form.aliases} onChange={(aliases) => setEdits((prev) => ({ ...prev, aliases }))} serverIp={tunnel ? undefined : serverIp} />
+                  {!tunnel && (
+                    <label className="flex items-start gap-2 text-xs cursor-pointer">
+                      <input type="checkbox" checked={form.autoSsl} onChange={(e) => setEdits((prev) => ({ ...prev, autoSsl: e.target.checked }))} className="mt-0.5" />
+                      {t('deploy.autoSslLabel')}
+                    </label>
+                  )}
+                </>
+              )}
+            </div>
+            {(form.domain.trim() || isStatic) && <NginxFields value={form} onChange={(p) => setEdits((prev) => ({ ...prev, ...p }))} proxied={!isStatic} />}
           </Section>
 
           <Section title={t('appSettings.health')}>

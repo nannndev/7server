@@ -50,7 +50,8 @@ export default function DnsPreFlightBadge({ domain, serverIp }: DnsPreFlightBadg
 
   if (!result) return null;
 
-  const targetSubdomain = cleanDomain.split('.')[0] || '@';
+  const labels = cleanDomain.split('.');
+  const targetSubdomain = labels.length > 2 ? labels[0] : '@';
 
   const copyRecord = () => {
     const text = serverIp ? `Type: A | Host: ${targetSubdomain} | Points to: ${serverIp}` : cleanDomain;
@@ -61,7 +62,7 @@ export default function DnsPreFlightBadge({ domain, serverIp }: DnsPreFlightBadg
 
   if (result.status === 'ok') {
     return (
-      <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 pt-1">
+      <div className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400 pt-1">
         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
         <span>DNS verified: points to <span className="sensitive">{result.serverIp || result.resolvedIps[0]}</span> (Let's Encrypt SSL ready)</span>
       </div>
@@ -70,10 +71,10 @@ export default function DnsPreFlightBadge({ domain, serverIp }: DnsPreFlightBadg
 
   if (result.status === 'nxdomain') {
     return (
-      <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 space-y-1.5 mt-1.5">
+      <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-[var(--foreground)] space-y-1.5 mt-1.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-medium">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
             <span>DNS record not found (NXDOMAIN)</span>
           </div>
           {serverIp && (
@@ -87,11 +88,11 @@ export default function DnsPreFlightBadge({ domain, serverIp }: DnsPreFlightBadg
             </button>
           )}
         </div>
-        <p className="text-[11px] text-amber-200/80 leading-relaxed">
+        <p className="text-[11px] text-[var(--muted-foreground)] leading-relaxed">
           {serverIp ? (
             <>
               Before Let's Encrypt SSL can be issued, add an <strong>A-Record</strong> in Cloudflare/DNS provider:{' '}
-              <code className="text-amber-100 bg-amber-950/60 px-1 py-0.5 rounded font-mono sensitive">
+              <code className="text-[var(--foreground)] bg-[var(--muted)] px-1 py-0.5 rounded font-mono sensitive">
                 {targetSubdomain} → {serverIp}
               </code>
             </>
@@ -104,14 +105,14 @@ export default function DnsPreFlightBadge({ domain, serverIp }: DnsPreFlightBadg
   }
 
   return (
-    <div className="p-2.5 rounded-lg bg-yellow-500/10 border border-yellow-500/20 text-xs text-yellow-300 space-y-1 mt-1.5">
+    <div className="p-2.5 rounded-lg bg-yellow-500/10 border border-yellow-500/20 text-xs text-[var(--foreground)] space-y-1 mt-1.5">
       <div className="flex items-center gap-1.5 font-medium">
-        <AlertCircle className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+        <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
         <span>DNS IP Mismatch</span>
       </div>
-      <p className="text-[11px] text-yellow-200/80">
-        Domain resolves to <code className="font-mono text-white sensitive">{result.resolvedIps.join(', ')}</code>, but server IP is{' '}
-        <code className="font-mono text-white sensitive">{result.serverIp}</code>. SSL challenge may fail if DNS is pointed to another host.
+      <p className="text-[11px] text-[var(--muted-foreground)]">
+        Domain resolves to <code className="font-mono text-[var(--foreground)] sensitive">{result.resolvedIps.join(', ')}</code>, but server IP is{' '}
+        <code className="font-mono text-[var(--foreground)] sensitive">{result.serverIp}</code>. SSL challenge may fail if DNS is pointed to another host.
       </p>
     </div>
   );

@@ -456,6 +456,7 @@ export default function AppsTab() {
         <AppSettings
           key={settings.id}
           serverId={server.id}
+          serverIp={server.host}
           config={settings}
           usedPorts={new Set([...(livePorts ?? [])].filter((p) => !own.includes(p)))}
           busy={appBusy(settings.appName)}
@@ -619,7 +620,7 @@ export default function AppsTab() {
                           {app.domain
                             .split(',')
                             .filter(Boolean)
-                            .filter((d) => !d.startsWith('www.'))
+                            .filter((d, _, all) => !(d.startsWith('www.') && all.includes(d.slice(4))))
                             .map((d) => (
                               <a
                                 key={d}

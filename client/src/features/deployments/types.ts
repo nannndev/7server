@@ -44,6 +44,13 @@ export interface AppJob {
   command: string;
 }
 
+/** Another domain of an app. */
+export interface DomainAlias {
+  domain: string;
+  /** Sends visitors to the main domain instead of serving the app. */
+  redirect?: true;
+}
+
 export interface SavedDeployConfig {
   id: string;
   serverId: string;
@@ -59,6 +66,11 @@ export interface SavedDeployConfig {
     outputDir?: string;
     port: number;
     domain: string;
+    aliases?: DomainAlias[];
+    maxUploadMb?: number;
+    requestTimeout?: number;
+    streaming?: boolean;
+    assetCaching?: boolean;
     exposure?: 'public' | 'tunnel' | 'none';
     engine: string;
     env: Array<{ key: string; value: string }>;

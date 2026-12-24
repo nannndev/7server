@@ -76,7 +76,7 @@ execFileSync('bash', ['-n'], { input: buildDeployScript(parseDeploySpec({ ...bas
 
   const scriptProxied = buildPointDomainScript({ appName: 'my-app', domain: 'app.example.com', port: 3000, enableSsl: true });
   assert.ok(scriptProxied.includes('proxy_pass http://127.0.0.1:3000;'));
-  assert.ok(scriptProxied.includes('certbot --nginx -d app.example.com'));
+  assert.ok(scriptProxied.includes('certbot --nginx ') && scriptProxied.includes('want="app.example.com"'));
   execFileSync('bash', ['-n'], { input: scriptProxied });
 
   const scriptStatic = buildPointDomainScript({ appName: 'static-app', domain: 'static.example.com', enableSsl: false });

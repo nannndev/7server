@@ -157,6 +157,7 @@ Under **Configure & Build** you choose how the app is reached:
 
 - **Public domain**: Nginx serves the domain and Certbot requests a certificate. While you type the domain, a [DNS pre-flight check](/workloads/cloudflare-tunnel#dns-pre-flight-check) shows whether it already points at the server.
 - **Cloudflare Tunnel**: the hostname is added to the server's `cloudflared` ingress config and routed in Cloudflare DNS. See [Cloudflare Tunnel](/workloads/cloudflare-tunnel). This mode is preselected when `cloudflared` is running and the server's address is private or a Tailscale IP.
+- **Other domains**: next to the main domain, an app can have up to 20 other domains. The wizard suggests the `www` version (or the one without it) with one click. With **Redirect to the main domain**, visitors are sent there and keep the path; without it, the domain shows the app itself. This works for a public domain and for a tunnel.
 - **None**: no domain. The app is served directly on its port (it is started with `HOST=0.0.0.0`), and static sites get an Nginx server block on that port.
 
 ---
@@ -200,7 +201,7 @@ After each Docker deploy, 7Server removes the images of this app that no longer 
 
 **Rolling back.** The deploy history of an app has a **Rollback** button on every successful deploy. Any commit works as long as it still exists on GitHub, also when it is on another branch or older than the current clone. Two options:
 
-- **Also restore the settings and env variables of that deploy** (off by default): uses the commands, env variables and health check settings saved with that deploy, and keeps them once the rollback succeeds. Domain, port, branch and watched paths stay as they are now. Deploys from before this feature have no saved settings.
+- **Also restore the settings and env variables of that deploy** (off by default): uses the commands, env variables and health check settings saved with that deploy, and keeps them once the rollback succeeds. Domains, Nginx options, port, branch and watched paths stay as they are now. Deploys from before this feature have no saved settings.
 - **Pause auto-deploy** (on by default when auto-deploy is enabled): otherwise the next push replaces the rollback. If the rollback fails, auto-deploy is turned on again.
 
 A successful deploy shows **Visit App**. A failed one stops at the stage that broke, keeps the full log, and offers **Retry Deploy**, **Back to Configuration** and **Fix with AI Copilot**.
@@ -221,11 +222,18 @@ When a domain is set, or the app is static/PHP without a start command:
 - Apps with a process (PM2/Docker) are proxied with `proxy_pass http://127.0.0.1:<port>`, including WebSocket upgrade headers (`Upgrade`, `Connection "upgrade"`) and `Host` / `X-Real-IP` / `X-Forwarded-*` headers.
 - Static and PHP apps are served from the first build folder found (`dist`, `build`, `out`, `.output/public`, `public`), with PHP-FPM when the root contains `index.php`.
 - **Output Folder** sets that folder yourself, relative to the root directory, for example `dist/my-app/browser` for Angular or `_site` for Eleventy. If the build does not create it, the deploy stops before the running version is touched, and the log lists the folders that do contain an `index.html`.
-- The config is only rewritten when the app's domain, port or folder changed. Otherwise a redeploy leaves the file alone, including your own edits and the HTTPS block from Certbot. After a rewrite, the old file is in `/etc/nginx/7server/<app>/previous.bak`.
-- Settings that must survive every rewrite, such as `client_max_body_size` or timeouts, go in `/etc/nginx/7server/<app>/extra.conf`. It is included in the app's server block and 7Server never changes it.
+- The config is only rewritten when the app's domains, port, folder or Nginx options changed. Otherwise a redeploy leaves the file alone, including your own edits and the HTTPS block from Certbot. After a rewrite, the old file is in `/etc/nginx/7server/<app>/previous.bak`.
+- **Nginx options** in the wizard and in App Settings survive every redeploy:
+  - **Largest upload**: Nginx allows 1 MB by default and answers larger requests with `413 Request Entity Too Large`.
+  - **Request timeout**: how long the app may be silent before visitors get a `504`, 60 seconds by default.
+  - **Send responses without buffering**: for live output such as AI answers or server-sent events.
+  - **Compress text and cache built files**: turns on gzip, and lets browsers keep files with a hash in their name (`index-BxT3k9Qz.js`, `/_next/static/…`) for a year. Pages, other files and files where the app sets its own `Cache-Control` are not cached. On for new apps; apps from before this option keep it off until you turn it on.
+- Other settings of your own go in `/etc/nginx/7server/<app>/extra.conf`. It is included in the app's server block and 7Server never changes it. For the options above, the value in App Settings wins.
 - The config is checked with `nginx -t` before Nginx is reloaded. If Nginx rejects a new config, the previous one is put back and the deploy fails.
 - With **Auto-issue Let's Encrypt SSL** on and a public domain, Certbot requests a certificate after the health check, and only when the site has no valid one. If the request fails (usually DNS not pointing at the server yet), the deploy logs a warning and the site stays on HTTP. With the option off, Certbot does not run. A site that already has a valid certificate keeps HTTPS either way.
-- A domain set with **Point Domain** is saved in the app's deploy settings, so the next redeploy keeps it.
+- All domains of an app share one certificate. A domain without a DNS record is left out of the request and served over HTTP; redeploy once the record is there. If the request fails because one domain points elsewhere, the main domain still gets its certificate.
+- After you remove a domain, the certificate still contains it, and Certbot can't renew it once that domain no longer points to the server. Before you remove the DNS record, run `certbot certonly --nginx --cert-name <main domain> -d <main domain> -d <other domains you keep>` on the server.
+- A domain set with **Point Domain** is saved in the app's deploy settings, so the next redeploy keeps it. The app's other domains stay.
 
 The **SSL & Certificates** tab lists certificates and flags the ones that expire within 30 days.
 
@@ -272,7 +280,7 @@ The **Apps** tab lists every folder in `/var/www` with its detected framework, N
 
 ### App Settings
 
-**Actions → App Settings** changes what the wizard asked for: branch, root directory, install, build, start, pre-release and post-deploy commands, workers, scheduled jobs, output folder, port and health check. The domain is changed with **Point Domain**.
+**Actions → App Settings** changes what the wizard asked for: branch, root directory, install, build, start, pre-release and post-deploy commands, workers, scheduled jobs, output folder, domains, Nginx options, port and health check.
 
 - Saving does not touch the running app. The page lists the settings that are **saved, but not live yet**, and the app's **Redeploy** button gets an amber dot until a deploy with them succeeds. A failed deploy leaves them on the list.
 - With auto-deploy on, a new branch counts at once: from then on, only pushes to that branch start a deploy.
