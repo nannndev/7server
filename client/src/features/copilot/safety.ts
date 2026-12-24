@@ -16,54 +16,77 @@ const READ_ONLY = new Set([
   'php', 'node', 'python3', 'mysql', 'psql', 'pm2', 'ufw', 'iptables', 'getent', 'sha256sum', 'md5sum', 'openssl'
 ]);
 
-/** Per-command extra rules; return true when that particular use is read-only. */
+/** Folders whose programs are the system's own; /tmp/ls could be anything. */
+const SYSTEM_BIN = /^\/(usr\/(local\/)?)?s?bin\//;
+/** Settings in front of a command that only change how it prints. LD_PRELOAD or PATH would run other code. */
+const HARMLESS_ENV = /^((LANG|LC_\w+|TZ|COLUMNS|SYSTEMD_COLORS|SYSTEMD_PAGER)=[\w.:/+-]*\s+)+/;
+const operands = (a: string) => a.trim().split(/\s+/).filter((x) => x && !x.startsWith('-'));
+
+/**
+ * Per-command extra rules; return true when that particular use is read-only. They get the arguments without quotes and
+ * backslashes, as the program does. Match all arguments, not only the first: options may come in any order.
+ */
 const RULES: Record<string, (args: string) => boolean> = {
-  systemctl: (a) => /^(status|list-units|list-unit-files|list-timers|is-active|is-enabled|is-failed)\b|^--failed\b|^$/.test(a.replace(/^(--no-pager|-l|--full)\s+/g, '').trim()),
-  journalctl: (a) => !/(^|\s)(-f|--follow|--vacuum\S*|--rotate|--flush|--sync)\b/.test(a),
-  docker: (a) => /^(ps|images|logs|info|version|top|port|diff|history|stats\s+--no-stream|network\s+ls|volume\s+ls|image\s+ls|container\s+ls|system\s+df|compose\s+(ps|ls|logs))\b/.test(a.trim()) && !/(^|\s)(-f|--follow)\b/.test(a),
-  tail: (a) => !/(^|\s)(-f|-F|--follow)\b/.test(a),
+  systemctl: (a) => !/\s(-H|-M|--host|--machine)/.test(` ${a}`) && /^(status|list-units|list-unit-files|list-timers|is-active|is-enabled|is-failed)\b|^--failed\b|^$/.test(a.replace(/^(--no-pager|-l|--full)\s+/g, '').trim()),
+  journalctl: (a) => !/(^|\s)(-\w*f|--fol|--vac|--rot|--fl|--sy|--rel|--smart|--setup|--upd|--cursor-f)/.test(a),
+  docker: (a) => /^(ps|images|logs|info|version|top|port|diff|history|stats\s+--no-stream|network\s+ls|volume\s+ls|image\s+ls|container\s+ls|system\s+df|compose\s+(ps|ls|logs))\b/.test(a.trim()) && !/(^|\s)(-\w*f(?!ormat)|--fol)/.test(a),
+  tail: (a) => !/(^|\s)(-\w*[fF]|--f|--ret)/.test(a),
   top: (a) => /(^|\s)-b/.test(a),
   // only line printing: `sed -n '10,20p' file` (sed's e/w commands execute or write)
-  sed: (a) => /^-n\s+(['"]?)\$?\d*(,\s*\$?\d+)?p\1(\s|$)/.test(a.trim()),
-  awk: (a) => !/system\s*\(|>\s*"/.test(a),
-  find: (a) => !/(^|\s)(-delete|-exec|-execdir|-ok|-fprint\S*)\b/.test(a),
-  nginx: (a) => /^-(t|v|V)\b/.test(a.trim()), // not -T: dumps full config incl. credentials
-  apachectl: (a) => /^(-t|-S|configtest|-v)\b/.test(a.trim()),
-  certbot: (a) => /^certificates\b/.test(a.trim()),
-  crontab: (a) => /^-l\b/.test(a.trim()) || /^-u\s+\S+\s+-l\b/.test(a.trim()),
-  openssl: (a) => /^(x509\s.*-noout|version)\b/.test(a.trim()),
-  php: (a) => /^(-v|-m|-i|--version|--ini)\b/.test(a.trim()),
-  node: (a) => /^(-v|--version)\b/.test(a.trim()),
-  python3: (a) => /^(-V|--version)\b/.test(a.trim()),
-  mysql: (a) => /^(-V|--version)\b/.test(a.trim()),
-  psql: (a) => /^(-V|--version)\b/.test(a.trim()),
+  sed: (a) => /^-n\s+\$?\d*(,\s*\$?\d+)?p(\s+[^-\s]\S*)*$/.test(a.trim()),
+  awk: (a) => !/system|getline|@|[{,]-|(^|\s)-(?!F|v)/.test(a), // -i inplace writes, -f and -l load code
+  find: (a) => !/(^|\s)-(delete|exec|ok|fprint|fls)/.test(a),
+  sort: (a) => !/(^|\s)(-\w*[oT]|--(o|co|t))/.test(a), // -o writes, --compress-program runs a program
+  uniq: (a) => operands(a).length < 2, // the second file is written
+  ss: (a) => !/(^|\s)(-\w*[KD]|--(k|di))/.test(a),
+  file: (a) => !/(^|\s)(-\w*C|--comp)/.test(a),
+  hostname: (a) => !operands(a).length && !/(^|\s)(-\w*[bF]|--(b|f))/.test(a),
+  hostnamectl: (a) => /^(status)?$/.test(a.trim()),
+  timedatectl: (a) => /^(status|show|list-timezones|timesync-status)?$/.test(a.trim()),
+  date: (a) => !/(^|\s)(-(?!I)\w*s|--s|\d{8,})/.test(a),
+  nginx: (a) => /^-[tvVq]+(\s+-q)?$/.test(a.trim()), // not -T: dumps full config incl. credentials; -c and -g can load modules
+  apachectl: (a) => /^(-t|-S|configtest|-v)$/.test(a.trim()),
+  certbot: (a) => /^certificates$/.test(a.trim()),
+  crontab: (a) => /^(-u\s+[\w.-]+\s+)?-l$/.test(a.trim()),
+  openssl: (a) => /^version\b/.test(a.trim()) || (/^x509\s.*-noout\b/.test(a.trim()) && !/\s-(out|engine|provider|writerand|CA|set_serial|signkey)/.test(a)),
+  php: (a) => /^(-v|-m|-i|--version|--ini)$/.test(a.trim()),
+  node: (a) => /^(-v|--version)$/.test(a.trim()),
+  python3: (a) => /^(-V|--version)$/.test(a.trim()),
+  mysql: (a) => /^(-V|--version)$/.test(a.trim()),
+  psql: (a) => /^(-V|--version)$/.test(a.trim()),
   pm2: (a) => /^(ls|list|status|logs\s.*--nostream|--version)\b/.test(a.trim()),
   ufw: (a) => /^status\b/.test(a.trim()),
-  iptables: (a) => /^(-L|-S|-nL|-nvL|-vnL|-t\s+\w+\s+-(L|S|nL|nvL))\b/.test(a.trim()),
-  mount: (a) => a.trim() === '' || /^-l\b/.test(a.trim())
+  iptables: (a) => !/(^|\s)(-\w*[ZFXADIRPNE]|--(z|fl|d|a|in|re|pol|new))/.test(a) && /^(-L|-S|-nL|-nvL|-vnL|-t\s+\w+\s+-(L|S|nL|nvL))\b/.test(a.trim()),
+  mount: (a) => /^(-l)?$/.test(a.trim())
 };
 
 // Paths/words that point at credentials: reading them is never automatic.
 const SENSITIVE = /(\/etc\/(shadow|gshadow|sudoers)|\.ssh\/|id_(rsa|ed25519|ecdsa|dsa)|authorized_keys|\.env\b|\.pem\b|\.key\b|\.p12\b|\.pfx\b|\.kube|\.aws|\.docker\/config|\.npmrc|\.pgpass|\.my\.cnf|\.netrc|\.git-credentials|wp-config|\/proc\/[^\s]*\/environ|secret|passw|credential|token|private|letsencrypt\/(live|archive)|\bprintenv\b|history\b)/i;
+/** A wildcard that can stand for one of the above: /etc/shad?w, .en*, /proc/self/env*. */
+const HIDDEN_NAME = /\/etc\/[^\s/]*[*?[]|(^|[\s/])\.[^\s/]*[*?[]|\/proc\/\S*[*?[]/;
+
+const unquote = (s: string) => s.replace(/['"\\]/g, '');
 
 /** true = safe to auto-run. */
 export function isReadOnlyCommand(command: string): boolean {
   const cmd = command.trim();
   if (!cmd) return false;
-  if (SENSITIVE.test(cmd)) return false;
-  // Redirection to files, command substitution, background jobs, heredocs, sudo/env tricks.
-  if (/(^|[^0-9&])>|>>|\$\(|`|<<|&\s*$|(^|[;&|]\s*)(sudo|su|env|nohup|xargs|eval|exec|source|\.)\s/.test(cmd.replace(/2>&1|2>\/dev\/null|>\/dev\/null/g, ''))) return false;
+  if (SENSITIVE.test(cmd) || SENSITIVE.test(unquote(cmd)) || HIDDEN_NAME.test(unquote(cmd))) return false;
+  // Any redirection to a file, substitution, heredoc or background job. "&&" is split below.
+  if (/>|<[<(]|\$[('"]|`|&/.test(cmd.replace(/(2>&1|[12]?>\s?\/dev\/null)(?![\w./-])/g, '').replace(/&&/g, ''))) return false;
   const lines = cmd.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   if (!lines.length) return false;
   return lines.every((line) =>
     line.split(/\|\||&&|;|\|/).every((seg) => {
-      const s = seg.trim().replace(/^(\w+=\S*\s+)+/, '');
+      const s = seg.trim().replace(HARMLESS_ENV, '');
       if (!s) return true;
       const [bin, ...rest] = s.split(/\s+/);
-      const name = bin.replace(/^.*\//, '');
+      const name = bin.replace(SYSTEM_BIN, '');
       if (!READ_ONLY.has(name)) return false;
-      const rule = RULES[name];
-      return rule ? rule(rest.join(' ')) : true;
+      const args = rest.join(' ');
+      // The shell can turn ${IFS}, $X or {a,b} into other arguments than the rules see. Awk uses {a,b} and $x itself, sed $p.
+      if (/\$(\{|IFS)/.test(args) || (name !== 'awk' && /\{[^{}]*(,|\.\.)[^{}]*\}/.test(args)) || (!['awk', 'sed'].includes(name) && /\$[a-z_]/i.test(args))) return false;
+      return RULES[name]?.(unquote(args)) ?? true;
     })
   );
 }
