@@ -514,7 +514,8 @@ export default function AiCopilotDrawer({
   origin
 }: AiCopilotDrawerProps) {
   const { t, locale } = useI18n();
-  const canExecute = useCan('copilot.execute') && useCan('terminal.open');
+  const mayExecute = useCan('copilot.execute'), mayOpenTerminal = useCan('terminal.open');
+  const canExecute = mayExecute && mayOpenTerminal;
 
   // Stay mounted while the exit animation plays; `shown` drives the enter/exit classes.
   const [mounted, setMounted] = useState(open);
