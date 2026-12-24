@@ -99,10 +99,11 @@ backupRoutes.get('/servers/:id/backups/download', need('service.control'), async
         const stream = sftp.createReadStream(file);
         stream.on('error', reject);
         stream.on('end', () => resolve());
+        res.on('close', () => resolve()); // the browser left halfway
         res.setHeader('Content-Type', 'application/octet-stream');
         res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
         stream.pipe(res);
-      })
+      }), { bulk: true }
     );
   } catch (err: any) {
     if (!res.headersSent) res.status(500).json({ success: false, error: err.message });

@@ -53,9 +53,10 @@ filesRoutes.get('/servers/:id/files/download', need('terminal.open'), async (req
       const stream = sftp.createReadStream(file);
       stream.on('error', reject);
       stream.on('end', () => resolve());
+      res.on('close', () => resolve()); // the browser left halfway
       res.setHeader('Content-Type', 'application/octet-stream');
       stream.pipe(res);
-    }));
+    }), { bulk: true });
   } catch (err: any) {
     if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
     else res.end();
@@ -101,6 +102,6 @@ filesRoutes.post('/servers/:id/files/upload', need('terminal.open'), express.raw
   if (!file || !Buffer.isBuffer(req.body)) return res.status(400).json({ success: false, error: 'path and file body are required' });
   await withSftp(target, (sftp) => new Promise<void>((resolve, reject) =>
     sftp.writeFile(file, req.body, (err: any) => (err ? reject(err) : resolve()))
-  ));
+  ), { bulk: true });
   res.json({ success: true });
 });

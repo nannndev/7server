@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { closeConnectionsOf } from '../../infra/ssh.js';
 import { createServer, deleteServer, getAllServers, getServerById, updateServer, reorderServers } from './store.js';
 import { deleteDeploysOf } from '../../infra/db.js';
 import { dropAlertsOfDeletedServers } from '../monitoring/monitor.js';
@@ -82,12 +83,14 @@ serversRoutes.put('/servers/:id', need('server.manage'), (req: Request, res: Res
   if (!updated) {
     return res.status(404).json({ success: false, error: 'Server not found' });
   }
+  closeConnectionsOf(updated.id);
   res.json({ success: true, data: updated });
 });
 
 serversRoutes.delete('/servers/:id', need('server.manage'), (req: Request, res: Response) => {
   const success = deleteServer(req.params.id as string);
   if (success) {
+    closeConnectionsOf(req.params.id as string);
     deleteDeploysOf(req.params.id as string);
     dropAlertsOfDeletedServers();
   }
