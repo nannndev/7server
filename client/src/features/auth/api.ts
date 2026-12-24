@@ -21,8 +21,8 @@ export async function login(password: string, username = 'admin'): Promise<Login
     ...jsonPost({ username, password }),
     credentials: 'same-origin'
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Login gagal');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   if (data.requiresMfa) {
     return data;
   }
@@ -37,8 +37,8 @@ export async function verifyMfaLogin(mfaTicket: string, code: string): Promise<L
     ...jsonPost({ mfaTicket, code }),
     credentials: 'same-origin'
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Verifikasi 2FA gagal');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   if (data.token) {
     setToken(data.token);
   }

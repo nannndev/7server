@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
 
+/* dark: follows the theme button (class on <html>), not the operating system. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Privacy mode (toggle in the top bar): blur IPs, domains, paths so the screen can be shared. */
 html.privacy .sensitive {
   filter: blur(6px);
@@ -16,6 +19,7 @@ html.privacy .sensitive:focus-within {
 }
 
 :root {
+  color-scheme: dark;
   --background: #0b0b0c;
   --foreground: #ececee;
   --card: #141416;
@@ -49,6 +53,7 @@ html.privacy .sensitive:focus-within {
 }
 
 html.light {
+  color-scheme: light;
   --background: #f2f2ef;
   --foreground: #18181a;
   --card: #fbfbfa;
@@ -181,22 +186,6 @@ html.light .well {
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, .08);
 }
 
-/* Headline in brushed silver. */
-.silver-text {
-  background: linear-gradient(180deg, var(--foreground) 30%, color-mix(in srgb, var(--foreground) 58%, var(--background)));
-  -webkit-background-clip: text; background-clip: text; color: transparent !important;
-}
-
-/* Carbon-fibre ground behind hero & login, faded out at the edges. */
-.carbon {
-  position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background:
-    linear-gradient(45deg, var(--weave) 25%, transparent 25% 50%, var(--weave) 50% 75%, transparent 75%) 0 0 / 6px 6px,
-    linear-gradient(-45deg, var(--weave) 25%, transparent 25% 50%, var(--weave) 50% 75%, transparent 75%) 3px 3px / 6px 6px;
-  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 75%);
-  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 75%);
-}
-
 /* The icon's optical core: a soft violet/cyan glow behind the card, slowly breathing. */
 .core-glow { position: relative; isolation: isolate; }
 .core-glow::before {
@@ -208,20 +197,17 @@ html.light .well {
 }
 @keyframes core { 0%, 100% { opacity: .75; transform: scale(1) } 50% { opacity: 1; transform: scale(1.06) } }
 
-/* Custom scrollbars */
-::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-::-webkit-scrollbar-track {
-  background: var(--background);
-}
+/* Scrollbars. Do not set scrollbar-width or scrollbar-color for Chromium: either one makes it ignore
+   ::-webkit-scrollbar and draw its own. Firefox only knows those two. */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 3px;
+  border: 2px solid transparent; border-radius: 4px;
+  background: var(--line-strong) content-box;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: var(--muted-foreground);
+::-webkit-scrollbar-thumb:hover { background-color: var(--muted-foreground); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 }
 
 /* Focus styles: no ring on mouse focus for text inputs, visible ring for keyboard users everywhere. */
@@ -260,12 +246,6 @@ input:focus, textarea:focus, select:focus {
   from { opacity: 0; transform: translateY(-3px); }
   to { opacity: 1; transform: none; }
 }
-@keyframes auth-shake {
-  0%, 100% { transform: translateX(0); }
-  15%, 45%, 75% { transform: translateX(-8px) scale(0.99); }
-  30%, 60%, 90% { transform: translateX(8px) scale(1.01); }
-}
-
 @keyframes terminal-scanline {
   0% { transform: translateY(-100%); }
   100% { transform: translateY(1000%); }
@@ -277,37 +257,45 @@ input:focus, textarea:focus, select:focus {
   100% { transform: scaleX(1); opacity: 0; }
 }
 
-.animate-auth-shake {
-  animation: auth-shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-}
-
 @keyframes shimmer {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(100%); }
 }
-/* Login backdrop: two soft drifting color glows behind the carbon weave, so the page isn't flat. */
-.login-aurora {
-  position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden;
+/* ---------------- Login rack ---------------- */
+.auth-rack {
+  --hole: #000; --rail: #101012; --slot: #060607; --led-off: #2c2c31;
+  height: 100%; overflow: hidden; display: flex; justify-content: center;
+  background: #050506; border-right: 1px solid var(--line);
 }
-.login-aurora::before,
-.login-aurora::after {
-  content: ''; position: absolute; border-radius: 50%; filter: blur(90px); opacity: .22;
+html.light .auth-rack { --hole: #a9a9ae; --rail: #d9d9dc; --slot: #c4c4c9; --led-off: #b4b4ba; background: #c9c9cd; }
+.auth-rack-frame {
+  display: flex; flex-direction: column; gap: 5px;
+  width: min(100% - 72px, 640px); height: calc(100% + 48px); margin-top: -24px; padding-inline: 32px;
+  background:
+    radial-gradient(circle, var(--hole) 3px, transparent 3.6px) left top / 32px 24px repeat-y,
+    radial-gradient(circle, var(--hole) 3px, transparent 3.6px) right top / 32px 24px repeat-y,
+    var(--rail);
+  border-inline: 1px solid var(--line-strong);
 }
-.login-aurora::before {
-  width: 520px; height: 520px; top: -10%; left: -8%;
-  background: radial-gradient(circle, var(--accent), transparent 65%);
-  animation: aurora-drift 18s ease-in-out infinite;
+.auth-unit {
+  flex: 1; min-height: 0; display: flex; align-items: center; gap: 20px; padding: 0 22px;
+  border: 1px solid; border-radius: 5px; color: var(--foreground);
+  filter: brightness(.5); transition: filter .4s calc(var(--i) * 40ms) var(--ease-out);
 }
-.login-aurora::after {
-  width: 460px; height: 460px; bottom: -12%; right: -6%;
-  background: radial-gradient(circle, #38bdf8, transparent 65%);
-  animation: aurora-drift 22s ease-in-out infinite reverse;
-}
-html.light .login-aurora::before, html.light .login-aurora::after { opacity: .14; }
-@keyframes aurora-drift {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(6%, 8%) scale(1.12); }
-}
+html.light .auth-unit { filter: brightness(.84); }
+.auth-unit[data-on], html.light .auth-unit[data-on] { filter: none; }
+.auth-unit-handle { width: 9px; height: 46%; border-radius: 5px; background: linear-gradient(90deg, var(--rim-hi), var(--rim-mid)); }
+.auth-unit-face { flex: 1; height: 44%; border-radius: 3px; }
+.auth-unit-face[data-face="bays"] { background: linear-gradient(90deg, var(--slot) 86%, transparent 0) 0 0 / 40px 100% round; }
+.auth-unit-face[data-face="mesh"] { background: radial-gradient(circle, var(--slot) 1.7px, transparent 2.1px) 0 0 / 7px 7px; }
+.auth-unit-face[data-face="vents"] { background: repeating-linear-gradient(180deg, var(--slot) 0 3px, transparent 3px 8px); }
+.auth-unit-label { width: 34%; font-size: 15px; font-weight: 500; }
+.auth-unit-led { width: 8px; height: 8px; margin-left: -8px; border-radius: 50%; background: var(--led-off); transition: background .2s, box-shadow .2s; }
+.auth-unit[data-on] .auth-unit-led:not([data-dim]) { background: var(--ok); box-shadow: 0 0 9px color-mix(in srgb, var(--ok) 70%, transparent); }
+.auth-rack[data-state="error"] .auth-unit[data-on] .auth-unit-led { background: #ef4444; box-shadow: 0 0 9px rgba(239, 68, 68, .6); }
+.auth-rack[data-state="busy"] .auth-unit[data-on] .auth-unit-led { background: #f59e0b; animation: rack-sweep .9s calc(var(--i) * 100ms) linear infinite; }
+@keyframes rack-sweep { 0%, 30% { opacity: 1; } 31%, 100% { opacity: .15; } }
+
 /* Copilot mascot: gentle idle float + celebratory hop on task completion */
 @keyframes mascot-float {
   0%, 100% { transform: translateY(0); }
@@ -372,8 +360,6 @@ html.light .shimmer-effect::after {
 /* Old modal markup used a non-existent "animate-in fade-in" pair; give it a real animation. */
 .animate-in { animation: fade-in .18s ease-out both; }
 
-.sidebar-scroll { scrollbar-width: thin; }
-.sidebar-scroll::-webkit-scrollbar-track { background: transparent; }
 
 /* Copilot drawer: macOS Dock-style emerge from / minimize into character origin */
 .copilot-drawer {

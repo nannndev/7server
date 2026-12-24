@@ -255,7 +255,7 @@ export default function Sidebar(p: SidebarProps) {
           </button>
           {!rail && (
             <div className="min-w-0 flex-1">
-              <div className="font-semibold text-sm tracking-tight leading-tight">{t('auth.title')}</div>
+              <div className="font-semibold text-sm tracking-tight leading-tight">{t('nav.welcomeBack')}</div>
               <div className="text-[10px] text-[var(--muted-foreground)] truncate">{t('nav.fleetManagement')}</div>
             </div>
           )}
@@ -279,7 +279,7 @@ export default function Sidebar(p: SidebarProps) {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 sidebar-scroll">
+        <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3">
           <Section rail={rail} title={t('nav.overview')} />
           <Item rail={rail} tip={tipProps} active={isFleet && rail} onClick={() => go({ page: 'fleet', view: p.fleetView })} icon={LayoutDashboard} label={t('nav.fleet')} />
           {!rail && isFleet && (
