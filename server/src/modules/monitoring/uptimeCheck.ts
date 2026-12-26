@@ -1,7 +1,7 @@
 // Uptime monitors that were added by hand: what they check, and the check itself.
 import net from 'node:net';
 import tls from 'node:tls';
-import { badRequest } from '../../http/errors.js';
+import { problem } from '../../http/errors.js';
 import { parseStatusRanges } from '../deployments/health.js';
 
 export interface UptimeMonitor {
@@ -33,41 +33,41 @@ const MAX_BODY = 1024 * 1024;
 // Admin-only input: internal addresses are allowed on purpose (homelab services), so no SSRF blocklist.
 export function normalizeTarget(type: UptimeMonitor['type'], raw: unknown): string {
   const s = String(raw ?? '').trim();
-  if (s.length > 2048) throw badRequest('The address is too long');
+  if (s.length > 2048) throw problem('MONITOR_ADDRESS_LONG');
   if (type === 'tcp') {
     const m = /^(?:tcp:\/\/)?([a-z0-9]([\w.-]*[a-z0-9])?|\[[0-9a-f:.]+\]):(\d{1,5})$/i.exec(s);
-    if (!m || Number(m[3]) < 1 || Number(m[3]) > 65535) throw badRequest('Enter a host and a port, such as db.example.com:5432');
+    if (!m || Number(m[3]) < 1 || Number(m[3]) > 65535) throw problem('MONITOR_HOST_PORT');
     return `tcp://${m[1].toLowerCase()}:${Number(m[3])}`;
   }
   let u: URL;
-  try { u = new URL(s); } catch { throw badRequest('Invalid URL'); }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw badRequest('URL must use http:// or https://');
-  if (u.username || u.password) throw badRequest('URL must not contain a username or password');
+  try { u = new URL(s); } catch { throw problem('MONITOR_URL_INVALID'); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw problem('MONITOR_URL_INVALID');
+  if (u.username || u.password) throw problem('MONITOR_URL_LOGIN');
   u.hash = '';
   return u.toString();
 }
 
-function wholeNumber(value: unknown, min: number, max: number, what: string): number | undefined {
+function wholeNumber(value: unknown, min: number, max: number, code: 'MONITOR_TIMEOUT' | 'MONITOR_INTERVAL'): number | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const n = Number(value);
-  if (!Number.isInteger(n) || n < min || n > max) throw badRequest(`${what} must be between ${min} and ${max}`);
+  if (!Number.isInteger(n) || n < min || n > max) throw problem(code, { min, max });
   return n;
 }
 
 export function parseMonitor(body: any): UptimeMonitor {
   const type = body?.type === 'tcp' ? 'tcp' : 'http';
   const name = String(body?.name ?? '').trim().slice(0, 80);
-  const timeoutSec = wholeNumber(body?.timeoutSec, 1, 60, 'The timeout in seconds');
-  const intervalMin = wholeNumber(body?.intervalMin, 1, 1440, 'The interval in minutes');
+  const timeoutSec = wholeNumber(body?.timeoutSec, 1, 60, 'MONITOR_TIMEOUT');
+  const intervalMin = wholeNumber(body?.intervalMin, 1, 1440, 'MONITOR_INTERVAL');
   const monitor: UptimeMonitor = {
     type, target: normalizeTarget(type, body?.target),
     ...(name ? { name } : {}), ...(timeoutSec ? { timeoutSec } : {}), ...(intervalMin ? { intervalMin } : {})
   };
   if (type === 'tcp') return monitor;
   const expectedStatus = String(body?.expectedStatus ?? '').toLowerCase().replace(/\s+/g, '');
-  if (expectedStatus && !parseStatusRanges(expectedStatus)) throw badRequest('Invalid expected status (use e.g. 200, 2xx or 200-399, separated by commas)');
+  if (expectedStatus && !parseStatusRanges(expectedStatus)) throw problem('MONITOR_STATUS');
   const keyword = String(body?.keyword ?? '').trim();
-  if (keyword.length > 200) throw badRequest('The keyword can have at most 200 characters');
+  if (keyword.length > 200) throw problem('MONITOR_KEYWORD_LONG', { max: 200 });
   return { ...monitor, ...(expectedStatus ? { expectedStatus } : {}), ...(keyword ? { keyword } : {}) };
 }
 

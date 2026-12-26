@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { need } from '../../http/auth.js';
 import { withServer } from '../../http/handlers.js';
+import { problem } from '../../http/errors.js';
 import { 
   getFirewallStatus, 
   previewRuleChange, 
@@ -31,7 +32,7 @@ firewallRoutes.post('/servers/:id/firewall/rules', need('firewall.manage'), with
 // Delete firewall rule
 firewallRoutes.delete('/servers/:id/firewall/rules/:num', need('firewall.manage'), withServer(async (target, req) => {
   const num = parseInt(req.params.num as string, 10);
-  if (isNaN(num)) throw new Error('Rule number is invalid');
+  if (isNaN(num)) throw problem('FIREWALL_RULE_NOT_FOUND', { rule: String(req.params.num) });
   return await deleteFirewallRule(target, num);
 }));
 

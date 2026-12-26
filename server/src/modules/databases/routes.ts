@@ -8,6 +8,7 @@ import { inferRelations } from '../../databases/schema.js';
 import { run as runDb, runDump } from '../../databases/runner.js';
 import { isServerAllowed, withDb, withServer } from '../../http/handlers.js';
 import { can, need } from '../../http/auth.js';
+import { refuse } from '../../http/errors.js';
 import { writeAudit } from '../../infra/audit.js';
 
 export const databasesRoutes = Router();
@@ -16,7 +17,7 @@ export const databasesRoutes = Router();
 databasesRoutes.use('/db/connections/:cid', (req: Request, res: Response, next: NextFunction) => {
   const conn = getConnection(req.params.cid as string);
   if (conn && !isServerAllowed(req.user?.servers, conn.serverId)) {
-    return res.status(403).json({ success: false, error: 'Forbidden: Akses ke database di server ini dibatasi untuk akun Anda' });
+    return refuse(res, 'SERVER_NOT_ALLOWED');
   }
   next();
 });

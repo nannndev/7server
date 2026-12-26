@@ -32,7 +32,7 @@ const fail = async (p: Promise<unknown>, status: number, re: RegExp) => {
 };
 await fail(setup.completeSetup({ username: 'boss', password: 'longenough' }, '203.0.113.9'), 403, /setup code/);
 await fail(setup.completeSetup({ username: 'boss', password: 'longenough', code: '000000' === code ? '111111' : '000000' }, '203.0.113.9'), 403, /setup code/);
-await fail(setup.completeSetup({ username: 'x', password: 'longenough' }, '127.0.0.1'), 400, /Username/);
+await fail(setup.completeSetup({ username: 'x', password: 'longenough' }, '127.0.0.1'), 400, /username/);
 await fail(setup.completeSetup({ username: 'boss', password: 'short' }, '127.0.0.1'), 400, /8 characters/);
 assert.equal(getUsers().length, 0, 'failed attempts create nothing');
 
@@ -47,7 +47,7 @@ assert.ok(await verifyPassword('longenough', getUsers()[0].passwordHash));
 assert.equal(setup.needsSetup(), false);
 assert.equal(setup.__setupCode(), null);
 assert.equal(setup.openSetup(), null);
-await fail(setup.completeSetup({ username: 'other', password: 'longenough' }, '127.0.0.1'), 409, /already done/);
+await fail(setup.completeSetup({ username: 'other', password: 'longenough' }, '127.0.0.1'), 409, /already created/);
 assert.equal(getUsers().length, 1);
 
 fs.rmSync(dir, { recursive: true, force: true });

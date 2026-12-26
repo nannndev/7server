@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { listDocs, replaceDocs } from '../../infra/db.js';
+import { problem } from '../../http/errors.js';
 import { User, SafeUser, Session, Role } from './types.js';
 import { hashPassword, hashToken, generateToken } from './passwords.js';
 
@@ -106,7 +107,7 @@ export async function createUser(data: {
 }): Promise<SafeUser> {
   const existing = getUserByUsername(data.username);
   if (existing) {
-    throw new Error(`Username "${data.username}" already exists`);
+    throw problem('USERNAME_TAKEN', { username: data.username });
   }
 
   const passwordHash = await hashPassword(data.password);
@@ -138,7 +139,7 @@ export async function updateUser(
 ): Promise<SafeUser> {
   const users = getUsers();
   const idx = users.findIndex((u) => u.id === id);
-  if (idx === -1) throw new Error('User not found');
+  if (idx === -1) throw problem('USER_NOT_FOUND');
 
   const user = { ...users[idx] };
   if (updates.role !== undefined) user.role = updates.role;
@@ -165,7 +166,7 @@ export function deleteUser(id: string): boolean {
   const target = users.find((u) => u.id === id);
   if (!target) return false;
   if (target.username.toLowerCase() === 'admin') {
-    throw new Error('Cannot delete primary admin user');
+    throw problem('USER_IS_MAIN_ADMIN');
   }
 
   saveUsers(users.filter((u) => u.id !== id));

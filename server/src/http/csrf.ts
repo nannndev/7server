@@ -2,6 +2,7 @@
 // Bearer-token requests (scripts, CLI, API keys) are exempt because browsers do not attach Bearer headers automatically.
 import type { Request, Response, NextFunction } from 'express';
 import { isOriginAllowed } from '../modules/terminal/ws.js';
+import { refuse } from './errors.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -26,11 +27,7 @@ export function csrfOriginCheck(req: Request, res: Response, next: NextFunction)
   const origin = req.headers.origin;
   if (origin) {
     if (!isOriginAllowed(req)) {
-      return res.status(403).json({
-        success: false,
-        code: 'CSRF_BLOCKED',
-        error: 'Forbidden: Request origin does not match server domain (CSRF check failed)'
-      });
+      return refuse(res, 'CSRF_BLOCKED');
     }
     return next();
   }
@@ -47,18 +44,10 @@ export function csrfOriginCheck(req: Request, res: Response, next: NextFunction)
         }
       };
       if (!isOriginAllowed(fakeReq as any)) {
-        return res.status(403).json({
-          success: false,
-          code: 'CSRF_BLOCKED',
-          error: 'Forbidden: Referer origin does not match server domain (CSRF check failed)'
-        });
+        return refuse(res, 'CSRF_BLOCKED');
       }
     } catch {
-      return res.status(403).json({
-        success: false,
-        code: 'CSRF_BLOCKED',
-        error: 'Forbidden: Malformed Referer header'
-      });
+      return refuse(res, 'CSRF_BLOCKED');
     }
   }
 

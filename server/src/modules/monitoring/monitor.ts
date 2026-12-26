@@ -9,7 +9,7 @@ import { investigate, shouldInvestigate } from './investigate.js';
 import { dropAlerts, dropPending, getActiveAlerts, isActive, isPending, track, type Reading, type Rule } from './alerts.js';
 import { checkHttp, checkTcp, parseMonitor, sslExpiry, type UptimeMonitor } from './uptimeCheck.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
-import { badRequest, conflict, notFound } from '../../http/errors.js';
+import { problem } from '../../http/errors.js';
 
 export { acknowledgeAlert, getActiveAlerts } from './alerts.js';
 
@@ -93,9 +93,9 @@ const clamp = (v: unknown, min: number, max: number, def: number) => {
 export function validateCustomWebhook(raw: unknown): string {
   const url = String(raw || '').trim();
   let parsed: URL;
-  try { parsed = new URL(url); } catch { throw badRequest('Invalid webhook URL'); }
+  try { parsed = new URL(url); } catch { throw problem('WEBHOOK_URL_INVALID'); }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw badRequest('Webhook URL must use http:// or https://');
+    throw problem('WEBHOOK_URL_INVALID');
   }
   return parsed.toString();
 }
@@ -148,7 +148,7 @@ export function updateSettings(input: any) {
 export function validateWebhook(raw: unknown): string {
   const url = String(raw || '').trim();
   if (!/^https:\/\/(?:ptb\.|canary\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(url)) {
-    throw badRequest('Invalid Discord webhook URL (must start with https://discord.com/api/webhooks/...)');
+    throw problem('DISCORD_URL_INVALID');
   }
   return url;
 }
@@ -156,9 +156,18 @@ export function validateWebhook(raw: unknown): string {
 export type AlertLevel = 'alert' | 'ok' | 'info';
 const COLORS: Record<AlertLevel, number> = { alert: 0xef4444, ok: 0x22c55e, info: 0x3b82f6 };
 
+// fetch only says "fetch failed"; the reason (no such host, refused, timeout) is one level deeper.
+async function post(channel: string, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err: any) {
+    throw problem('NOTIFY_UNREACHABLE', { channel, detail: err?.cause?.code || err?.cause?.message || err?.message || String(err) });
+  }
+}
+
 export async function sendDiscord(text: string, level: AlertLevel = 'info'): Promise<void> {
-  if (!settings.discordWebhook) throw badRequest('Webhook Discord belum dikonfigurasi');
-  const res = await fetch(decrypt(settings.discordWebhook), {
+  if (!settings.discordWebhook) throw problem('DISCORD_NOT_SET');
+  const res = await post('Discord', decrypt(settings.discordWebhook), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -168,14 +177,14 @@ export async function sendDiscord(text: string, level: AlertLevel = 'info'): Pro
     }),
     signal: AbortSignal.timeout(10000)
   });
-  if (!res.ok) throw new Error(`Discord: ${(await res.json().catch(() => ({}))).message || res.status}`);
+  if (!res.ok) throw problem('NOTIFY_REFUSED', { channel: 'Discord', detail: (await res.json().catch(() => ({}))).message || res.status });
 }
 
 export async function sendTelegram(text: string): Promise<void> {
-  if (!settings.telegramBotToken || !settings.telegramChatId) throw badRequest('Telegram Bot Token atau Chat ID belum dikonfigurasi');
+  if (!settings.telegramBotToken || !settings.telegramChatId) throw problem('TELEGRAM_NOT_SET');
   const token = decrypt(settings.telegramBotToken);
   const plain = text.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
-  const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+  const res = await post('Telegram', `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -185,7 +194,7 @@ export async function sendTelegram(text: string): Promise<void> {
     }),
     signal: AbortSignal.timeout(10000)
   });
-  if (!res.ok) throw new Error(`Telegram: ${(await res.json().catch(() => ({}))).description || res.status}`);
+  if (!res.ok) throw problem('NOTIFY_REFUSED', { channel: 'Telegram', detail: (await res.json().catch(() => ({}))).description || res.status });
 }
 
 // shortcut: ntfy is recognised by hostname (ntfy.sh or ntfy.*), a self-hosted ntfy on another name gets JSON; add an explicit channel type if users ask.
@@ -194,22 +203,22 @@ export const isNtfyUrl = (url: string) => {
 };
 
 export async function sendCustomWebhook(text: string, level: AlertLevel = 'info'): Promise<void> {
-  if (!settings.customWebhookUrl) throw badRequest('Custom Webhook URL belum dikonfigurasi');
+  if (!settings.customWebhookUrl) throw problem('WEBHOOK_NOT_SET');
   const plain = text.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
   const url = decrypt(settings.customWebhookUrl);
   // ntfy shows a JSON body verbatim, so it gets plain text plus its title/priority headers.
   // Slack ({text}) and Gotify ({message}) already read the JSON payload below.
   if (isNtfyUrl(url)) {
-    const res = await fetch(url, {
+    const res = await post('ntfy', url, {
       method: 'POST',
       headers: { Title: '7Server', Priority: level === 'alert' ? 'high' : 'default', Tags: level === 'alert' ? 'rotating_light' : level === 'ok' ? 'white_check_mark' : 'information_source' },
       body: plain,
       signal: AbortSignal.timeout(10000)
     });
-    if (!res.ok) throw new Error(`ntfy HTTP ${res.status}`);
+    if (!res.ok) throw problem('NOTIFY_REFUSED', { channel: 'ntfy', detail: `HTTP ${res.status}` });
     return;
   }
-  const res = await fetch(url, {
+  const res = await post('Webhook', url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -221,7 +230,7 @@ export async function sendCustomWebhook(text: string, level: AlertLevel = 'info'
     }),
     signal: AbortSignal.timeout(10000)
   });
-  if (!res.ok) throw new Error(`Webhook HTTP ${res.status}`);
+  if (!res.ok) throw problem('NOTIFY_REFUSED', { channel: 'Webhook', detail: `HTTP ${res.status}` });
 }
 
 export const notify = (text: string, level: AlertLevel) => {
@@ -479,9 +488,9 @@ export const dueMonitors = (now = Date.now()) => monitors.filter((m) => now - (l
 export async function saveMonitor(body: unknown, isNew: boolean): Promise<UptimeResult[]> {
   const m = parseMonitor(body);
   const old = monitors.find((x) => x.target === m.target);
-  if (isNew && old) throw conflict('This address is already monitored');
-  if (!isNew && !old) throw notFound('This monitor no longer exists');
-  if (isNew && monitors.length >= MAX_MONITORS) throw badRequest(`At most ${MAX_MONITORS} monitors`);
+  if (isNew && old) throw problem('MONITOR_EXISTS');
+  if (!isNew && !old) throw problem('MONITOR_NOT_FOUND');
+  if (isNew && monitors.length >= MAX_MONITORS) throw problem('MONITOR_LIMIT', { max: MAX_MONITORS });
   monitors = old ? monitors.map((x) => (x === old ? m : x)) : [...monitors, m];
   writeJSON(MONITORS_FILE, monitors);
   busy.delete(m.target); // a check with the old settings may still run; its result is dropped

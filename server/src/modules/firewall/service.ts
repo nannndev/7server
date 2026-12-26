@@ -2,7 +2,8 @@ import { isIP } from 'node:net';
 import { ServerCredentials } from '../servers/types.js';
 import { executeCommand } from '../../infra/ssh.js';
 import { sq } from '../../databases/shell.js';
-import { badRequest } from '../../http/errors.js';
+import { badRequest, problem } from '../../http/errors.js';
+import { messageText } from '../../http/messages.js';
 import { FirewallRule, FirewallStatus, RulePreview } from './types.js';
 
 type RuleAction = 'allow' | 'deny';
@@ -63,15 +64,15 @@ if [ "$(id -u)" -eq 0 ]; then sh -c ${body}; else sudo ${pass ? "-k -S -p ''" : 
   if (r.code !== 0) {
     const msg = `${r.stderr}\n${r.stdout}`.trim();
     if (/password is required|terminal is required|incorrect password|try again/i.test(msg)) {
-      throw badRequest('Could not run ufw: sudo needs a password. Save it in Edit server → Sudo password.');
+      throw problem('FIREWALL_SUDO');
     }
-    throw badRequest(msg || `ufw failed (exit ${r.code})`);
+    throw msg ? badRequest(msg) : problem('FIREWALL_EXIT', { exit: String(r.code) });
   }
   return r.stdout;
 }
 
 const assertInstalled = (out: string) => {
-  if (out.includes('UFW_NOT_INSTALLED')) throw badRequest('UFW is not installed on this server');
+  if (out.includes('UFW_NOT_INSTALLED')) throw problem('FIREWALL_NOT_INSTALLED');
   return out;
 };
 
@@ -80,7 +81,7 @@ export async function getFirewallStatus(server: ServerCredentials): Promise<Fire
   const raw = await ufw(server, 'ufw status numbered');
   const installed = !raw.includes('UFW_NOT_INSTALLED');
   const enabled = /status: active/i.test(raw);
-  if (installed && !enabled && !/status: inactive/i.test(raw)) throw badRequest(`Could not read the UFW status: ${raw.trim() || 'no output'}`);
+  if (installed && !enabled && !/status: inactive/i.test(raw)) throw problem('FIREWALL_UNREADABLE', { detail: raw.trim() || 'no output' });
   const rules = parseUfwRules(raw, sshPort);
   return {
     installed,
@@ -96,16 +97,16 @@ export async function getFirewallStatus(server: ServerCredentials): Promise<Fire
 
 /** Everything here ends up in a root shell command, so only known-good values pass. */
 export function buildRuleCommand(action: unknown, port: unknown, proto: unknown = 'tcp', fromIp?: unknown, comment?: unknown): string {
-  if (action !== 'allow' && action !== 'deny') throw badRequest('Action must be allow or deny');
+  if (action !== 'allow' && action !== 'deny') throw problem('FIREWALL_ACTION');
   const p = Number(port);
-  if (!Number.isInteger(p) || p < 1 || p > 65535) throw badRequest('Port must be a number from 1 to 65535');
-  if (proto !== 'tcp' && proto !== 'udp' && proto !== 'any') throw badRequest('Protocol must be tcp, udp or any');
+  if (!Number.isInteger(p) || p < 1 || p > 65535) throw problem('FIREWALL_PORT');
+  if (proto !== 'tcp' && proto !== 'udp' && proto !== 'any') throw problem('FIREWALL_PROTOCOL');
   const from = String(fromIp ?? '').trim();
   if (from) {
     const [ip, mask, extra] = from.split('/');
     const v = isIP(ip);
     if (!v || extra !== undefined || (mask !== undefined && !(/^\d{1,3}$/.test(mask) && Number(mask) <= (v === 6 ? 128 : 32)))) {
-      throw badRequest('Source must be an IP address or CIDR range');
+      throw problem('FIREWALL_SOURCE');
     }
   }
   const note = String(comment ?? '').replace(/['\r\n]/g, '').trim().slice(0, 200); // ufw rejects single quotes in comments
@@ -125,7 +126,7 @@ export function previewRuleChange(
   if (action === 'deny' && Number(port) === activeSshPort) {
     return {
       allowed: false,
-      reason: `Pengaman 7Server: Tidak dapat memblokir port SSH aktif (${activeSshPort}) karena akan memutus akses dashboard ke server ini!`,
+      reason: messageText('FIREWALL_BLOCKS_SSH', { port: activeSshPort }),
       command: '',
       activeSshPort,
       willBlockSsh: true
@@ -144,17 +145,17 @@ export async function addFirewallRule(
   comment?: string
 ): Promise<FirewallStatus> {
   const preview = previewRuleChange(server, action, port, proto, fromIp);
-  if (!preview.allowed) throw badRequest(preview.reason!);
+  if (!preview.allowed) throw problem('FIREWALL_BLOCKS_SSH', { port: preview.activeSshPort });
   assertInstalled(await ufw(server, buildRuleCommand(action, port, proto, fromIp, comment)));
   return getFirewallStatus(server);
 }
 
 export async function deleteFirewallRule(server: ServerCredentials, ruleNumber: number): Promise<FirewallStatus> {
   const status = await getFirewallStatus(server);
-  if (!status.rules.some((r) => r.number === ruleNumber)) throw badRequest(`Rule #${ruleNumber} does not exist`);
+  if (!status.rules.some((r) => r.number === ruleNumber)) throw problem('FIREWALL_RULE_NOT_FOUND', { rule: ruleNumber });
   const ssh = sshRules(status.rules, server);
   if (ssh.length === 1 && ssh[0].number === ruleNumber) {
-    throw badRequest(`Pengaman 7Server: Tidak dapat menghapus aturan SSH #${ruleNumber}. Harus ada minimal 1 aturan ALLOW untuk port SSH (${status.sshPort}) sebelum menghapus aturan ini!`);
+    throw problem('FIREWALL_LAST_SSH_RULE', { rule: ruleNumber, port: status.sshPort });
   }
   await ufw(server, `ufw --force delete ${ruleNumber}`);
   return getFirewallStatus(server);
@@ -181,10 +182,10 @@ export async function toggleFirewallState(server: ServerCredentials, enable: boo
   }
   const port = server.port || 22;
   const before = await getFirewallStatus(server);
-  if (!before.installed) throw badRequest('UFW is not installed on this server');
+  if (!before.installed) throw problem('FIREWALL_NOT_INSTALLED');
   if (!before.enabled) {
     const blocking = blockingSshRules(await ufw(server, 'ufw show added'), port);
-    if (blocking.length) throw badRequest(`Remove this rule first, it blocks SSH port ${port}: ${blocking[0]}`);
+    if (blocking.length) throw problem('FIREWALL_RULE_BLOCKS_SSH', { port, rule: blocking[0] });
   }
   // && : UFW is only turned on once the SSH rule is in place.
   await ufw(server, `ufw allow ${port}/tcp comment '7Server SSH access protection' && ufw --force enable`);

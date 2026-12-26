@@ -1,10 +1,10 @@
-import { API_BASE, apiFetch, jsonPost, unwrap } from '@/shared/api/client';
+import { API_BASE, apiFetch, jsonPost, unwrap, serverError } from '@/shared/api/client';
 import type { WebAppInfo, NginxSiteInfo, ListeningPortInfo, SavedDeployConfig, DeployHistoryRecord, DeployJobInfo, AppWebhook, DeployNotify } from '@/features/deployments/types';
 
 export async function fetchWebApps(id: string): Promise<WebAppInfo[]> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/webapps`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch webapps');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch webapps'));
   return data.data;
 }
 

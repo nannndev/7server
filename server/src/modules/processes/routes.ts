@@ -44,7 +44,7 @@ import { runScript } from '../software/routes.js';
 import { executeCommand } from '../../infra/ssh.js';
 import { sq } from '../../databases/shell.js';
 import { auditDetail } from '../../http/audit.js';
-import { HttpError, badRequest, conflict, notFound } from '../../http/errors.js';
+import { HttpError, badRequest, conflict, notFound, refuse } from '../../http/errors.js';
 
 export const deployWebhookRoutes = Router();
 
@@ -71,7 +71,7 @@ export const processesRoutes = Router();
 const checkServerScope = (req: Request, res: Response) => {
   const serverId = req.params.id as string;
   if (req.user && !isServerAllowed(req.user.servers, serverId)) {
-    res.status(403).json({ success: false, error: 'Forbidden: Akses ke server ini dibatasi untuk akun Anda' });
+    refuse(res, 'SERVER_NOT_ALLOWED');
     return false;
   }
   return true;

@@ -19,13 +19,14 @@ import {
 } from './service.js';
 import { readAudit, exportAuditCsv } from '../../infra/audit.js';
 import { clearSessionCookie } from '../../http/cookies.js';
+import { refuse, sendError } from '../../http/errors.js';
 
 export const usersRoutes = Router();
 
 // ---------------- User Self Profile & Sessions ----------------
 
 usersRoutes.get('/auth/me', (req: Request, res: Response) => {
-  if (!req.user) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  if (!req.user) return refuse(res, 'AUTH_REQUIRED');
   res.json({
     success: true,
     data: {
@@ -43,47 +44,47 @@ usersRoutes.get('/auth/me', (req: Request, res: Response) => {
 });
 
 usersRoutes.post('/auth/change-password', async (req: Request, res: Response) => {
-  if (!req.user) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  if (!req.user) return refuse(res, 'AUTH_REQUIRED');
   try {
     const { oldPassword, newPassword } = req.body || {};
     await changePasswordService(req.user.id, oldPassword, newPassword, req.ip || '');
-    res.json({ success: true, message: 'Password berhasil diubah' });
+    res.json({ success: true, message: 'Password changed' });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
 // ---------------- 2FA (TOTP) Profile Endpoints ----------------
 
 usersRoutes.post('/auth/2fa/setup', async (req: Request, res: Response) => {
-  if (!req.user) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  if (!req.user) return refuse(res, 'AUTH_REQUIRED');
   try {
     const data = await setupTotpService(req.user.id);
     res.json({ success: true, ...data });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
 usersRoutes.post('/auth/2fa/confirm', async (req: Request, res: Response) => {
-  if (!req.user) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  if (!req.user) return refuse(res, 'AUTH_REQUIRED');
   try {
     const { code } = req.body || {};
     const data = await confirmTotpService(req.user.id, String(code || ''));
     res.json({ success: true, recoveryCodes: data.recoveryCodes });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
 usersRoutes.post('/auth/2fa/disable', async (req: Request, res: Response) => {
-  if (!req.user) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  if (!req.user) return refuse(res, 'AUTH_REQUIRED');
   try {
     const { password } = req.body || {};
     await disableTotpService(req.user.id, String(password || ''));
-    res.json({ success: true, message: '2FA berhasil dinonaktifkan' });
+    res.json({ success: true, message: 'Two-factor sign-in turned off' });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
@@ -92,24 +93,24 @@ usersRoutes.post('/auth/logout', (req: Request, res: Response) => {
     logoutService(req.user.sessionId, req.user.username, req.ip || '');
   }
   clearSessionCookie(req, res);
-  res.json({ success: true, message: 'Logout berhasil' });
+  res.json({ success: true, message: 'Signed out' });
 });
 
 // ---------------- Sessions Management ----------------
 
 usersRoutes.get('/sessions', (req: Request, res: Response) => {
-  if (!req.user) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  if (!req.user) return refuse(res, 'AUTH_REQUIRED');
   const sessions = listSessionsService(req.user);
   res.json({ success: true, data: sessions });
 });
 
 usersRoutes.delete('/sessions/:id', (req: Request, res: Response) => {
-  if (!req.user) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  if (!req.user) return refuse(res, 'AUTH_REQUIRED');
   try {
     revokeSessionService(req.user, req.params.id as string, req.ip || '');
-    res.json({ success: true, message: 'Sesi berhasil dicabut' });
+    res.json({ success: true, message: 'Session ended' });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
@@ -123,12 +124,12 @@ usersRoutes.post('/users', need('users.manage'), async (req: Request, res: Respo
   try {
     const { username, password, role, servers } = req.body || {};
     if (!username || !password || !role) {
-      return res.status(400).json({ success: false, error: 'Username, password, dan role wajib diisi' });
+      return refuse(res, 'USER_FIELDS_REQUIRED');
     }
     const newUser = await createUser({ username, password, role, servers });
     res.json({ success: true, data: newUser });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
@@ -138,20 +139,20 @@ usersRoutes.put('/users/:id', need('users.manage'), async (req: Request, res: Re
     const updated = await updateUser(req.params.id as string, { role, servers, disabled, password });
     res.json({ success: true, data: updated });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
 usersRoutes.delete('/users/:id', need('users.manage'), (req: Request, res: Response) => {
   try {
     if (req.user?.id === req.params.id) {
-      return res.status(400).json({ success: false, error: 'Tidak dapat menghapus akun Anda sendiri' });
+      return refuse(res, 'USER_IS_YOU');
     }
     const ok = deleteUser(req.params.id as string);
-    if (!ok) return res.status(404).json({ success: false, error: 'User tidak ditemukan' });
-    res.json({ success: true, message: 'User berhasil dihapus' });
+    if (!ok) return refuse(res, 'USER_NOT_FOUND');
+    res.json({ success: true, message: 'User deleted' });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
@@ -159,9 +160,9 @@ usersRoutes.post('/users/:id/reset-password', need('users.manage'), async (req: 
   try {
     const { password } = req.body || {};
     await resetPasswordByAdmin(req.user?.username || 'admin', req.params.id as string, password, req.ip || '');
-    res.json({ success: true, message: 'Password user berhasil direset' });
+    res.json({ success: true, message: 'Password reset' });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 

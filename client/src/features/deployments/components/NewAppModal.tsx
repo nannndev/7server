@@ -7,7 +7,7 @@ import { Input } from '@/shared/ui/input';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { BrandIcon } from '@/shared/ui/brand-icon';
 import { toast } from '@/shared/ui/toast';
-import { useT } from '@/shared/i18n';
+import { serverText, useT } from '@/shared/i18n';
 import type { ServerItem } from '@/features/servers/types';
 import type { NormalizedRepo, InspectResult, DetectedEngine } from '@/features/git/types';
 import type { WebAppInfo } from '@/features/deployments/types';
@@ -1537,20 +1537,20 @@ Check whether any port configuration, Docker compose settings, or environment va
                                             : 'bg-blue-500'
                                         }`}
                                       />
-                                      {issue.title}
+                                      {serverText(issue.title, `${issue.code}_TITLE`)}
                                     </span>
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--muted)] text-[var(--muted-foreground)] font-mono">
                                       {issue.category.replace('_', ' ')}
                                     </span>
                                   </div>
                                   <p className="text-[11px] text-[var(--muted-foreground)] leading-relaxed">
-                                    {issue.message}
+                                    {serverText(issue.message, issue.code, issue.vars)}
                                   </p>
                                   {issue.suggested_fix && (
                                     <div className="mt-1.5 p-2 rounded-md bg-[var(--muted)]/60 border border-[var(--border)] flex items-center justify-between gap-2">
                                       <div className="flex items-center gap-1.5 text-[11px] font-mono text-[var(--foreground)] overflow-x-auto">
                                         <Wrench className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
-                                        <span>{issue.suggested_fix}</span>
+                                        <span>{serverText(issue.suggested_fix, `${issue.code}_FIX`, issue.vars)}</span>
                                       </div>
                                     </div>
                                   )}

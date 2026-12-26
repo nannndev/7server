@@ -6,6 +6,7 @@
 // admin non-interactively (Docker/CI), in which case setup never opens.
 import crypto from 'crypto';
 import { getUsers, createUser } from './store.js';
+import { problem } from '../../http/errors.js';
 import { isPrivateIp, normalizeIp } from '../ai-gateway/internalOnly.js';
 
 let code: string | null = null;
@@ -25,18 +26,18 @@ export interface SetupInput { username?: unknown; password?: unknown; code?: unk
 
 /** Creates the first admin. Throws with a user-facing message; `status` says how to answer. */
 export async function completeSetup(input: SetupInput, ip: string) {
-  if (!needsSetup()) throw Object.assign(new Error('Setup is already done. Sign in instead.'), { status: 409 });
+  if (!needsSetup()) throw problem('SETUP_DONE');
   if (!isLoopback(ip)) {
     const given = String(input.code ?? '').trim();
     const ok = !!code && given.length === code.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(code));
-    if (!ok) throw Object.assign(new Error('Wrong or missing setup code. It is printed in the 7server log.'), { status: 403 });
+    if (!ok) throw problem('SETUP_CODE_WRONG');
   }
   const username = String(input.username ?? '').trim().toLowerCase();
   const password = String(input.password ?? '');
-  if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(username)) throw Object.assign(new Error('Username: 2–32 characters, letters, digits, . _ -'), { status: 400 });
-  if (password.length < 8) throw Object.assign(new Error('Password needs at least 8 characters'), { status: 400 });
+  if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(username)) throw problem('USERNAME_INVALID');
+  if (password.length < 8) throw problem('PASSWORD_TOO_SHORT', { min: 8 });
   // Re-check right before writing: two setup requests racing must not create two admins.
-  if (!needsSetup()) throw Object.assign(new Error('Setup is already done. Sign in instead.'), { status: 409 });
+  if (!needsSetup()) throw problem('SETUP_DONE');
   const user = await createUser({ username, password, role: 'admin', servers: '*' });
   code = null;
   return user;

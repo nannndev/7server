@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { en } from './en';
 import { id } from './id';
-import { format, translate } from './index';
+import { format, serverText, translate } from './index';
 
 // Same key set in both catalogs (the type already enforces this; this guards against `as any` edits).
 assert.deepEqual(Object.keys(id).sort(), Object.keys(en).sort());
@@ -19,5 +19,18 @@ assert.equal(format('{a} and {b}', { a: 1 }), '1 and {b}'); // unknown var left 
 assert.equal(format('no vars'), 'no vars');
 assert.equal(translate('id', 'nav.servers', { n: 2 }), 'Server · 2');
 assert.equal(translate('en', 'fleet.onlineOffline', { online: 2, offline: 1 }), '2 online · 1 offline');
+
+// Server errors: every code has a translation, no translation is left over, and the English texts are the same.
+// Loaded by URL: the server is not part of the client's TypeScript project.
+const { MESSAGES } = await import(new URL('../../../../server/src/http/messages.ts', import.meta.url).href);
+const errors = Object.fromEntries(Object.entries(en).filter(([k]) => k.startsWith('error.')).map(([k, v]) => [k.slice('error.'.length), v]));
+assert.deepEqual(errors, { ...MESSAGES });
+
+const given = { rule: 3, port: 22 };
+assert.match(serverText('Rule #3 …', 'FIREWALL_LAST_SSH_RULE', given, 'id'), /^Aturan #3 .* port 22\./);
+assert.match(serverText('Rule #3 …', 'FIREWALL_LAST_SSH_RULE', given, 'en'), /^Rule #3 .* port 22\./);
+// An unknown code (newer server) or none at all: the server's own text.
+assert.equal(serverText('disk full', 'SOMETHING_NEW', undefined, 'id'), 'disk full');
+assert.equal(serverText('disk full', undefined, undefined, 'id'), 'disk full');
 
 console.log('i18n tests ok');

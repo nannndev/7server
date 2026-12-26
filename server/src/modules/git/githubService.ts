@@ -4,6 +4,7 @@ import { isLaravel, readProcfile, suggestProcesses } from './procfile.js';
 import { getOAuthConfig } from './store.js';
 import { parseDotenv } from '../deployments/dotenv.js';
 import { analyzeCompatibility } from './compatibilityInspector.js';
+import { problem } from '../../http/errors.js';
 
 export const GITHUB_API_BASE = 'https://api.github.com';
 const USER_AGENT = '7Server-Panel';
@@ -19,10 +20,28 @@ export function ghHeaders(accessToken?: string, accept = 'application/vnd.github
   return headers;
 }
 
+/** fetch for GitHub, with an error a person can act on when there is no usable answer. */
+async function ghFetch(url: string, init: RequestInit, repo?: string): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (err: any) {
+    throw problem('GITHUB_UNREACHABLE', { detail: err?.cause?.message || err?.message || String(err) });
+  }
+  if (res.ok) return res;
+  const body = await res.text();
+  // Never a 401 from here: the dashboard would take it for its own session and sign the user out.
+  if (res.status === 401) throw problem('GITHUB_TOKEN_REJECTED');
+  if (res.status === 404 && repo) throw problem('GITHUB_NOT_VISIBLE', { repo });
+  let said = '';
+  try { said = JSON.parse(body).message ?? ''; } catch { /* not JSON */ }
+  throw problem('GITHUB_FAILED', { detail: `${res.status} ${said}`.trim() });
+}
+
 export function getGitHubAuthorizeUrl(redirectUri: string, state: string): string {
   const { githubClientId } = getOAuthConfig();
   if (!githubClientId) {
-    throw new Error('GitHub Client ID belum dikonfigurasi. Atur di file server/.env atau Settings panel.');
+    throw problem('GITHUB_CLIENT_MISSING');
   }
   const scopes = ['repo', 'read:user', 'admin:repo_hook'].join(',');
   const params = new URLSearchParams({
@@ -41,10 +60,10 @@ export async function exchangeGitHubCode(code: string, redirectUri: string): Pro
 }> {
   const { githubClientId, githubClientSecret } = getOAuthConfig();
   if (!githubClientId || !githubClientSecret) {
-    throw new Error('GitHub Client ID atau Secret belum dikonfigurasi.');
+    throw problem('GITHUB_CLIENT_MISSING');
   }
 
-  const res = await fetch('https://github.com/login/oauth/access_token', {
+  const res = await ghFetch('https://github.com/login/oauth/access_token', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -59,14 +78,9 @@ export async function exchangeGitHubCode(code: string, redirectUri: string): Pro
     })
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gagal menukar kode GitHub OAuth: ${res.status} ${errText}`);
-  }
-
   const data = (await res.json()) as any;
   if (data.error) {
-    throw new Error(`GitHub OAuth error: ${data.error_description || data.error}`);
+    throw problem('GITHUB_FAILED', { detail: data.error_description || data.error });
   }
 
   return data;
@@ -78,14 +92,9 @@ export async function fetchGitHubUserProfile(accessToken: string): Promise<{
   name: string | null;
   avatar_url: string;
 }> {
-  const res = await fetch(`${GITHUB_API_BASE}/user`, {
+  const res = await ghFetch(`${GITHUB_API_BASE}/user`, {
     headers: ghHeaders(accessToken)
   });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gagal mengambil profil GitHub: ${res.status} ${errText}`);
-  }
 
   return (await res.json()) as any;
 }
@@ -104,14 +113,9 @@ export async function fetchGitHubRepos(
   const type = options?.type || 'all';
 
   const url = `${GITHUB_API_BASE}/user/repos?sort=updated&per_page=${perPage}&page=${page}&type=${type}`;
-  const res = await fetch(url, {
+  const res = await ghFetch(url, {
     headers: ghHeaders(accessToken)
   });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gagal mengambil repositori GitHub: ${res.status} ${errText}`);
-  }
 
   const repos = (await res.json()) as any[];
   let list: NormalizedRepo[] = repos.map((r) => ({
@@ -150,14 +154,9 @@ export async function fetchGitHubRepos(
 
 export async function fetchGitHubBranches(accessToken: string, owner: string, repo: string): Promise<string[]> {
   const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches?per_page=100`;
-  const res = await fetch(url, {
+  const res = await ghFetch(url, {
     headers: ghHeaders(accessToken)
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gagal mengambil branch repositori ${owner}/${repo}: ${res.status} ${errText}`);
-  }
+  }, `${owner}/${repo}`);
 
   const branches = (await res.json()) as any[];
   return branches.map((b) => b.name);
@@ -529,14 +528,9 @@ export async function inspectGitHubRepo(
 ): Promise<InspectResult> {
   const cleanSubDir = subDir.trim().replace(/^\/+|\/+$/g, '');
   const recursiveUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
-  const res = await fetch(recursiveUrl, {
+  const res = await ghFetch(recursiveUrl, {
     headers: ghHeaders(accessToken)
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gagal membaca file repository ${owner}/${repo} pada branch ${branch}: ${res.status} ${errText}`);
-  }
+  }, `${owner}/${repo} (${branch})`);
 
   const data = (await res.json()) as any;
   const treeItems: any[] = data.tree || [];

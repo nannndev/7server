@@ -206,7 +206,7 @@ test('Compatibility Engine - detects PHP/Laravel 12 version mismatch with Docker
 
   assert.equal(report.is_compatible, false);
   assert.equal(report.score, 'incompatible');
-  assert.ok(report.issues.some((i) => i.title === 'PHP Version Incompatibility'));
+  assert.ok(report.issues.some((i) => i.code === 'COMPAT_PHP' && i.vars?.required === '8.3'));
   assert.ok(report.issues.some((i) => i.suggested_fix?.includes('8.3')));
 });
 
@@ -222,8 +222,8 @@ test('Compatibility Engine - detects Go compiler mismatch and CGO SQLite require
   });
 
   assert.equal(report.is_compatible, false);
-  assert.ok(report.issues.some((i) => i.title === 'Go Compiler Version Mismatch'));
-  assert.ok(report.issues.some((i) => i.title.includes('CGO Required for SQLite')));
+  assert.ok(report.issues.some((i) => i.code === 'COMPAT_GO'));
+  assert.ok(report.issues.some((i) => i.code === 'COMPAT_CGO'));
 });
 
 test('Compatibility Engine - detects Python localhost binding', async () => {

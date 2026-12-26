@@ -43,13 +43,6 @@ export default function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) 
     onType();
   };
 
-  const failure = (err: { status?: number; message: string }) => {
-    if (err.status === 401) return t(mfaTicket ? 'auth.mfaWrong' : 'auth.wrong');
-    if (err.status === 403) return t('auth.disabled');
-    if (err.status === 429) return t('auth.tooMany', { seconds: err.message.match(/\d+/)?.[0] ?? '60' });
-    return err.status ? err.message : t('auth.offline');
-  };
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -66,9 +59,15 @@ export default function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) 
         }
       }
     } catch (err: any) {
-      setError(failure(err));
+      // Without a status there was no answer at all; with one, the message says what is wrong.
+      setError(err.status ? err.message : t('auth.offline'));
       setRack('error');
-      document.getElementById(mfaTicket ? 'mfa-code' : 'password')?.focus();
+      const startOver = err.code === 'MFA_EXPIRED';
+      if (startOver) {
+        setMfaTicket(null);
+        setCode('');
+      }
+      document.getElementById(mfaTicket && !startOver ? 'mfa-code' : 'password')?.focus();
     }
   };
 

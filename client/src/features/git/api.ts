@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch } from '@/shared/api/client';
+import { API_BASE, apiFetch, serverError } from '@/shared/api/client';
 import type {
   SafeGitIntegration,
   GitOAuthConfig,
@@ -9,7 +9,7 @@ import type {
 export async function fetchGitIntegrations(): Promise<SafeGitIntegration[]> {
   const res = await apiFetch(`${API_BASE}/git/integrations`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal memuat integrasi Git');
+  if (!res.ok) throw new Error(serverError(data, res.status));
   return data.data || [];
 }
 
@@ -18,13 +18,13 @@ export async function deleteGitIntegration(id: string): Promise<void> {
     method: 'DELETE'
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal menghapus integrasi Git');
+  if (!res.ok) throw new Error(serverError(data, res.status));
 }
 
 export async function fetchGitOAuthConfig(): Promise<GitOAuthConfig> {
   const res = await apiFetch(`${API_BASE}/git/oauth-config`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal memuat konfigurasi OAuth');
+  if (!res.ok) throw new Error(serverError(data, res.status));
   return data.data;
 }
 
@@ -38,7 +38,7 @@ export async function saveGitOAuthConfig(payload: {
     body: JSON.stringify(payload)
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal menyimpan konfigurasi OAuth');
+  if (!res.ok) throw new Error(serverError(data, res.status));
 }
 
 export async function connectGitViaToken(token: string): Promise<SafeGitIntegration> {
@@ -48,7 +48,7 @@ export async function connectGitViaToken(token: string): Promise<SafeGitIntegrat
     body: JSON.stringify({ token })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal menghubungkan token GitHub');
+  if (!res.ok) throw new Error(serverError(data, res.status));
   return data.data;
 }
 
@@ -57,7 +57,7 @@ export async function getGitHubAuthUrl(): Promise<string> {
     headers: { Accept: 'application/json' }
   });
   const data = await res.json();
-  if (!res.ok || !data.url) throw new Error(data.error || 'Gagal memulai otentikasi GitHub');
+  if (!res.ok || !data.url) throw new Error(serverError(data, res.status));
   return data.url;
 }
 
@@ -77,7 +77,7 @@ export async function fetchGitHubRepos(options?: {
 
   const res = await apiFetch(`${API_BASE}/git/github/repos?${params.toString()}`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal memuat repositori GitHub');
+  if (!res.ok) throw new Error(serverError(data, res.status));
   return data.data || [];
 }
 
@@ -93,7 +93,7 @@ export async function fetchGitHubBranches(
     `${API_BASE}/git/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches?${params.toString()}`
   );
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal memuat branch repositori');
+  if (!res.ok) throw new Error(serverError(data, res.status));
   return data.branches || [];
 }
 
@@ -110,7 +110,7 @@ export async function inspectGitHubRepo(payload: {
     body: JSON.stringify(payload)
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal menginspeksi proyek');
+  if (!res.ok) throw new Error(serverError(data, res.status));
   return data.data;
 }
 

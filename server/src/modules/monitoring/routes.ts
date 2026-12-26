@@ -20,6 +20,7 @@ import { readAudit } from '../../infra/audit.js';
 import { metricHistory, uptimeHistory } from '../../infra/db.js';
 import { withServer } from '../../http/handlers.js';
 import { need } from '../../http/auth.js';
+import { sendError } from '../../http/errors.js';
 import { getStatusPageConfig, renderStatusPage, tokenMatches, updateStatusPage } from './statusPage.js';
 
 // Mounted before requireAuth: anyone with the link may read it, so it shows only the picked domains.
@@ -67,7 +68,7 @@ monitoringRoutes.put('/monitor', need('server.manage'), (req: Request, res: Resp
   try {
     res.json({ success: true, data: updateMonitorSettings(req.body) });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
@@ -78,28 +79,28 @@ monitoringRoutes.post('/monitor/run', need('service.control'), async (_req: Requ
 
 monitoringRoutes.post('/monitor/discord-test', need('server.manage'), async (_req: Request, res: Response) => {
   try {
-    await sendDiscord('✅ **7Server**: notifikasi Discord berhasil terhubung.', 'ok');
+    await sendDiscord('✅ **7Server**: Discord notifications work.', 'ok');
     res.json({ success: true });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
 monitoringRoutes.post('/monitor/telegram-test', need('server.manage'), async (_req: Request, res: Response) => {
   try {
-    await sendTelegram('✅ 7Server: notifikasi Telegram berhasil terhubung.');
+    await sendTelegram('✅ 7Server: Telegram notifications work.');
     res.json({ success: true });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 
 monitoringRoutes.post('/monitor/webhook-test', need('server.manage'), async (_req: Request, res: Response) => {
   try {
-    await sendCustomWebhook('✅ 7Server: notifikasi Custom Webhook berhasil terhubung.', 'ok');
+    await sendCustomWebhook('✅ 7Server: webhook notifications work.', 'ok');
     res.json({ success: true });
   } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, 400);
   }
 });
 

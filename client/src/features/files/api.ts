@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, jsonPost, unwrap, downloadBlob } from '@/shared/api/client';
+import { API_BASE, apiFetch, jsonPost, unwrap, downloadBlob, serverError } from '@/shared/api/client';
 
 export type RemoteFile = { name: string; isDir: boolean; size: number; mtime: number };
 const q = (p: string) => encodeURIComponent(p);
@@ -22,6 +22,6 @@ export const downloadFile = (id: string, path: string) =>
 
 export const fetchFileBlob = async (id: string, path: string): Promise<Blob> => {
   const res = await apiFetch(`${API_BASE}/servers/${id}/files/download?path=${q(path)}`);
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Failed to load file');
+  if (!res.ok) throw new Error(serverError(await res.json().catch(() => ({})), 'Failed to load file'));
   return await res.blob();
 };

@@ -1,6 +1,6 @@
 import type { AccountUsage } from './types';
 import type { OAuthProviderId, SubscriptionAccount, LoginStart } from './types';
-import { API_BASE, apiFetch, jsonPost, unwrap } from '@/shared/api/client';
+import { API_BASE, apiFetch, jsonPost, unwrap, serverError } from '@/shared/api/client';
 import type {
   VirtualApiKey,
   AiGatewayConfig,
@@ -15,7 +15,7 @@ import type {
 export async function fetchGatewayKeys(): Promise<VirtualApiKey[]> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/keys`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch virtual keys');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch virtual keys'));
   return data.keys;
 }
 
@@ -33,7 +33,7 @@ export async function createGatewayKey(
 ): Promise<VirtualApiKey> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/keys`, jsonPost({ name, allowedProviders, ...policy }));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to create virtual key');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to create virtual key'));
   return data.key;
 }
 
@@ -52,7 +52,7 @@ export async function updateGatewayKey(
     body: JSON.stringify(updates)
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to update virtual key');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to update virtual key'));
   return data.key;
 }
 
@@ -62,7 +62,7 @@ export async function deleteGatewayKey(id: string): Promise<void> {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || 'Failed to delete virtual key');
+    throw new Error(serverError(data, 'Failed to delete virtual key'));
   }
 }
 
@@ -73,28 +73,28 @@ export async function toggleGatewayKey(id: string, enabled?: boolean): Promise<V
     body: JSON.stringify({ enabled })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to toggle virtual key');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to toggle virtual key'));
   return data.key;
 }
 
 export async function fetchGatewayConfig(): Promise<AiGatewayConfig> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/config`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch AI gateway configuration');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch AI gateway configuration'));
   return data.config;
 }
 
 export async function saveGatewayConfig(updates: Partial<AiGatewayConfig>): Promise<AiGatewayConfig> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/config`, jsonPost(updates));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to save AI gateway configuration');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to save AI gateway configuration'));
   return data.config;
 }
 
 export async function fetchGatewayUsage(limit = 100): Promise<AiUsageLog[]> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/usage?limit=${limit}`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch AI usage logs');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch AI usage logs'));
   return data.logs;
 }
 
@@ -104,14 +104,14 @@ export async function clearGatewayUsage(): Promise<void> {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || 'Failed to clear usage logs');
+    throw new Error(serverError(data, 'Failed to clear usage logs'));
   }
 }
 
 export async function fetchGatewayStats(): Promise<AiGatewayStats> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/stats`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch gateway statistics');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch gateway statistics'));
   return data.stats;
 }
 
@@ -128,7 +128,7 @@ export async function fetchUsageAnalytics(
   if (opts?.keyId && opts.keyId !== 'all') params.set('keyId', opts.keyId);
   const res = await apiFetch(`${API_BASE}/ai-gateway/analytics?${params.toString()}`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch AI usage analytics');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch AI usage analytics'));
   return data.analytics;
 }
 
@@ -154,7 +154,7 @@ export async function verifyProvider(
     jsonPost({ apiKey, baseUrl })
   );
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Provider verification failed');
+  if (!res.ok) throw new Error(serverError(data, 'Provider verification failed'));
   return data;
 }
 
@@ -169,21 +169,21 @@ export async function connectProviderApi(
     jsonPost({ apiKey, baseUrl, ...opts })
   );
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to connect provider');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to connect provider'));
   return data;
 }
 
 export async function disconnectProviderApi(providerId: AiProviderId, keyId?: string): Promise<AiGatewayConfig> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/providers/${encodeURIComponent(providerId)}/disconnect`, jsonPost({ keyId }));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to disconnect provider');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to disconnect provider'));
   return data.config;
 }
 
 export async function reorderProviderKeysApi(providerId: AiProviderId, keyIds: string[]): Promise<AiGatewayConfig> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/providers/${encodeURIComponent(providerId)}/reorder`, jsonPost({ keyIds }));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to reorder provider keys');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to reorder provider keys'));
   return data.config;
 }
 
@@ -194,14 +194,14 @@ export async function toggleProviderKeyAccountApi(providerId: AiProviderId, keyI
     body: JSON.stringify({ enabled })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to toggle API key account');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to toggle API key account'));
   return data.config;
 }
 
 export async function addProviderCustomModelApi(providerId: AiProviderId | OAuthProviderId, model: string): Promise<AiGatewayConfig> {
   const res = await apiFetch(`${API_BASE}/ai-gateway/providers/${encodeURIComponent(providerId)}/custom-models`, jsonPost({ model }));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to add custom model');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to add custom model'));
   return data.config;
 }
 
@@ -212,7 +212,7 @@ export async function removeProviderCustomModelApi(providerId: AiProviderId | OA
     body: JSON.stringify({ model })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to remove custom model');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to remove custom model'));
   return data.config;
 }
 
@@ -223,7 +223,7 @@ export async function toggleAccountApi(provider: OAuthProviderId, accountId: str
     body: JSON.stringify({ accountId, enabled })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to toggle account');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to toggle account'));
   return data.accounts;
 }
 
@@ -233,7 +233,7 @@ export async function toggleAccountApi(provider: OAuthProviderId, accountId: str
 const acct = (p: OAuthProviderId, action = '') => `${API_BASE}/ai-gateway/accounts/${encodeURIComponent(p)}${action ? `/${action}` : ''}`;
 async function body<T>(res: Response, fallback: string): Promise<T> {
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || fallback);
+  if (!res.ok) throw new Error(serverError(data, fallback));
   return data;
 }
 

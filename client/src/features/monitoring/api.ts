@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, jsonPost, unwrap, downloadBlob } from '@/shared/api/client';
+import { API_BASE, apiFetch, jsonPost, unwrap, downloadBlob, serverError } from '@/shared/api/client';
 
 // ----------------- MONITOR / UPTIME / AUDIT ----------------- //
 
@@ -110,17 +110,17 @@ export const saveMonitor = async (
 export async function testDiscord(): Promise<void> {
   const res = await apiFetch(`${API_BASE}/monitor/discord-test`, { method: 'POST' });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Discord test failed');
+  if (!res.ok) throw new Error(serverError(data, 'Discord test failed'));
 }
 export async function testTelegram(): Promise<void> {
   const res = await apiFetch(`${API_BASE}/monitor/telegram-test`, { method: 'POST' });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Telegram test failed');
+  if (!res.ok) throw new Error(serverError(data, 'Telegram test failed'));
 }
 export async function testCustomWebhook(): Promise<void> {
   const res = await apiFetch(`${API_BASE}/monitor/webhook-test`, { method: 'POST' });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Webhook test failed');
+  if (!res.ok) throw new Error(serverError(data, 'Webhook test failed'));
 }
 export const acknowledgeAlertApi = async (key: string) =>
   unwrap<MonitorStatus>(await apiFetch(`${API_BASE}/monitor/alerts/${encodeURIComponent(key)}/ack`, { method: 'POST' }), 'Failed to acknowledge alert');
