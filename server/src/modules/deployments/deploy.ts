@@ -9,6 +9,7 @@ import { pm2Run, pm2Setup } from './pm2.js';
 import { checkOutput, isProxied, nginxSite, wantsSsl } from './nginx.js';
 import { rollbackFunctions } from './rollback.js';
 import { jsToolsSetup, usesJsTools } from './jsInstall.js';
+import { nodeRangeCheck, nodeSetup, pruneNodeVersions } from './nodeVersion.js';
 import { isPython, pythonSetup, withPythonEnv } from './python.js';
 import { cronCheck, hasWorkers, installJobs, pm2Workers, postDeploy, release } from './processes.js';
 import { healthCheck } from './health.js';
@@ -110,6 +111,7 @@ DEPLOY_SUCCESS=0
 CHANGING=0
 ${diskFunctions(s)}
 ${rollbackFunctions(s, appDir, site)}
+${pruneNodeVersions}
 
 # Stops whatever this deploy started.
 remove_failed() {
@@ -263,11 +265,11 @@ ${s.composeSidecar && !isDocker ? `if command -v docker >/dev/null 2>&1; then
 else
   echo "Warning: this repo has a compose file (database/cache) but Docker is not installed"
 fi
-` : ''}${s.nodeMajor && !isDocker ? `if command -v node >/dev/null 2>&1; then
+` : ''}${isDocker ? '' : `rm -f .7server-path.sh\n${nodeSetup(s)}\n`}${s.nodeMajor && !s.nodeVersion && !isDocker ? `if command -v node >/dev/null 2>&1; then
   have=$(node -p 'process.versions.node.split(".")[0]')
-  if [ "$have" -lt ${s.nodeMajor} ]; then echo "This app needs Node ${s.nodeMajor}+, server has $(node -v). Upgrade Node in Software, then retry."; exit 1; fi
+  if [ "$have" -lt ${s.nodeMajor} ]; then echo "This app needs Node ${s.nodeMajor}+, server has $(node -v). Choose Node.js ${s.nodeMajor} in the settings of this app, then deploy again."; exit 1; fi
 fi
-` : ''}${isPython(s) ? `${pythonSetup(s)}\n` : ''}${usesJsTools(s) ? `${jsToolsSetup(s, appDir)}\n` : ''}${s.installCmd && !isDocker ? buildInstallBlock(s) : 'echo "No install step"'}
+` : ''}${isPython(s) ? `${pythonSetup(s)}\n` : ''}${usesJsTools(s) ? `${jsToolsSetup(s, appDir)}\n` : ''}${isDocker ? '' : `${nodeRangeCheck(s)}\n`}${s.installCmd && !isDocker ? buildInstallBlock(s) : 'echo "No install step"'}
 
 step build
 # Installing used some of the space, so less has to be left.
@@ -288,6 +290,7 @@ ${s.domain ? '' : `echo "No domain set: the app is served directly on port ${s.p
 ${wantsSsl(s) ? 'site_ssl\n' : ''}${installJobs(s, workDir)}
 DEPLOY_SUCCESS=1
 drop_previous
+prune_node_versions || true
 ${!isDocker && (s.startCmd || hasWorkers(s)) ? 'pm2_boot || true\n' : ''}${isProxied(s) ? '' : '# Otherwise PM2 starts the old process again after a reboot.\nif [ -n "$TOOK_OVER" ] && has pm2; then for u in $(pm2_users); do pm2_as "$u" save --force >/dev/null 2>&1 || true; done; fi\n'}rm -f ${sq(appDir)}/.7server-deploying 2>/dev/null || true
 echo "Deployment finished"
 `;

@@ -684,6 +684,9 @@ export async function inspectGitHubRepo(
   let engines: unknown;
   try { engines = packageJsonStr ? JSON.parse(packageJsonStr)?.engines?.node : undefined; } catch { /* detect already handled bad JSON */ }
   detected.node_version = minNodeMajor(typeof engines === 'string' ? engines : nvmStr);
+  if (nvmStr || typeof engines === 'string') {
+    detected.node_request = { ...(nvmStr ? { file: nvmStr.slice(0, 200) } : {}), ...(typeof engines === 'string' ? { range: engines.slice(0, 200) } : {}) };
+  }
   detected.suggested_config.root_dir = cleanSubDir ? `/${cleanSubDir}` : '/';
   detected.available_directories = available_directories;
   detected.project_roots = project_roots;

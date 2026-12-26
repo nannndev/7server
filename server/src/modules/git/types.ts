@@ -109,6 +109,8 @@ export interface InspectResult {
   suggested_processes?: SuggestedProcesses;
   /** Lowest Node major the repo declares (engines.node, .nvmrc, .node-version), if any */
   node_version?: number;
+  /** The same as written in the repo: the text of .nvmrc or .node-version, and engines.node of package.json. */
+  node_request?: { file?: string; range?: string };
   /** Repo has a compose file that only provides services (db, cache) for the app; deploy starts it first. */
   compose_sidecar?: boolean;
   /** Pre-flight universal stack compatibility report (version mismatch, host binding, builder checks) */

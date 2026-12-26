@@ -15,6 +15,8 @@ import { fetchGitHubBranches, inspectGitHubRepo } from '@/features/git/api';
 import { useTaskManager } from '@/shared/tasks/TaskContext';
 import { updateServer, fetchSoftware } from '@/features/servers/api';
 import { MARKETPLACE_CATALOG, generateBatchToolsScript } from '@/features/servers/lib/templates';
+import { suggestNodeVersion, usesNode } from '@/features/deployments/lib/nodeVersion';
+import { NodeVersionField } from './NodeVersionField';
 import { requiredSoftware, planInstall, freePort, needsStartCmd } from '@/features/deployments/lib/requirements';
 import { fetchAppWebhook, fetchListeningPorts } from '@/features/deployments/api';
 import { splitPaths, suggestedOrigin, suggestedPaths } from '@/features/deployments/lib/autoDeploy';
@@ -199,6 +201,7 @@ export default function NewAppModal({
   const [buildCmd, setBuildCmd] = useState('');
   const [startCmd, setStartCmd] = useState('');
   const [outputDir, setOutputDir] = useState('');
+  const [nodeVersion, setNodeVersion] = useState<string | null>(null); // null: what the repository asks for
   const [health, setHealth] = useState<HealthSettings>(DEFAULT_HEALTH);
   const [postDeployCmd, setPostDeployCmd] = useState('');
   const [extras, setExtras] = useState<RunExtras>(NO_EXTRAS);
@@ -228,6 +231,7 @@ export default function NewAppModal({
     buildCmd: string;
     startCmd: string;
     outputDir?: string;
+    nodeVersion?: string | null;
     internalPort: number;
     customDomain: string;
     envVars: Array<{ key: string; value: string }>;
@@ -297,6 +301,7 @@ export default function NewAppModal({
       setBuildCmd(m.body.buildCmd);
       setStartCmd(m.body.startCmd);
       setOutputDir(m.body.outputDir || '');
+      setNodeVersion(m.body.nodeVersion || '');
       setInternalPort(m.body.port);
       setCustomDomain(m.body.domain);
       setEnvVars(m.body.env);
@@ -321,6 +326,7 @@ export default function NewAppModal({
     setInspectResult(null);
     setHealth(DEFAULT_HEALTH); // "no health check" must not carry over to the next app
     setAllowLockfileChanges(false);
+    setNodeVersion(null);
     setAutoDeploy(false);
     setWatchPaths(null);
     setDeployTaskId(null);
@@ -351,7 +357,13 @@ export default function NewAppModal({
 
   const required = requiredSoftware({ composeSidecar: inspectResult?.compose_sidecar, engine: inspectResult?.detected_engine, installCmd, buildCmd, startCmd, domain: customDomain,
     otherCmds: [extras.preDeployCmd, ...extras.processes.map((p) => p.command), ...extras.jobs.map((j) => j.command)], hasWorkers: extras.processes.some((p) => p.command.trim()) });
-  const nodeMajor = inspectResult?.detected_engine === 'docker' ? undefined : inspectResult?.node_version;
+  const serverNode = installedIds?.get('node');
+  /** The Node.js version an app gets; empty for the server's own, and for apps that do not use it. */
+  const nodeFor = (engine: string | undefined, commands: string[], chosen: string | null | undefined, inspected: InspectResult | null | undefined) =>
+    usesNode(engine, commands) ? (chosen ?? suggestNodeVersion(inspected?.node_request, serverNode)).trim() : '';
+  const appNode = nodeFor(inspectResult?.detected_engine, [installCmd, buildCmd, startCmd], nodeVersion, inspectResult);
+  // With a version of its own, the app does not need another one on the server.
+  const nodeMajor = inspectResult?.detected_engine === 'docker' || appNode ? undefined : inspectResult?.node_version;
   const plan = installedIds ? planInstall(required, installedIds, nodeMajor) : { missing: [] as string[], versions: {}, nodeTooOld: false };
   const missing = plan.missing;
 
@@ -395,6 +407,7 @@ export default function NewAppModal({
       setBuildCmd(result.suggested_config.build_command);
       setStartCmd(result.suggested_config.start_command);
       setOutputDir('');
+      setNodeVersion(null);
       suggestPort(result.suggested_config.internal_port);
       if (result.suggested_env && result.suggested_env.length > 0) {
         setEnvVars(result.suggested_env);
@@ -757,6 +770,7 @@ export default function NewAppModal({
           buildCmd: svc.buildCmd,
           startCmd: svc.startCmd,
           outputDir: svc.outputDir,
+          nodeVersion: nodeFor(svc.detectedEngine, [svc.installCmd, svc.buildCmd, svc.startCmd], svc.nodeVersion, svc.inspectResult),
           port: svc.internalPort,
           domain: exposureMode === 'none' ? '' : svc.customDomain,
           exposure: exposureMode,
@@ -871,7 +885,7 @@ export default function NewAppModal({
     ];
     const body = {
       appName, repo: selectedRepo?.full_name, branch: selectedBranch, rootDir,
-      installCmd, buildCmd, startCmd, outputDir, port: internalPort,
+      installCmd, buildCmd, startCmd, outputDir, nodeVersion: appNode, port: internalPort,
       domain: exposureMode === 'none' ? '' : customDomain,
       exposure: exposureMode,
       autoSsl: exposureMode === 'public' && !!customDomain && autoSsl,
@@ -1816,6 +1830,21 @@ Check whether any port configuration, Docker compose settings, or environment va
                     placeholder="e.g. npm start"
                   />
                 </div>
+
+                {(activeStackSvc
+                  ? usesNode(activeStackSvc.detectedEngine, [activeStackSvc.installCmd, activeStackSvc.buildCmd, activeStackSvc.startCmd])
+                  : usesNode(inspectResult?.detected_engine, [installCmd, buildCmd, startCmd])) && (
+                  <NodeVersionField
+                    value={(activeStackSvc ? activeStackSvc.nodeVersion : nodeVersion) ?? suggestNodeVersion((activeStackSvc ? activeStackSvc.inspectResult : inspectResult)?.node_request, serverNode)}
+                    onChange={(v) => {
+                      if (activeStackSvc) updateActiveStackSvc({ nodeVersion: v });
+                      else setNodeVersion(v);
+                    }}
+                    serverVersion={serverNode}
+                    range={(activeStackSvc ? activeStackSvc.inspectResult : inspectResult)?.node_request?.range}
+                    className="h-8 text-xs font-mono"
+                  />
+                )}
 
                 {!isContainer((activeStackSvc ? activeStackSvc.detectedEngine : inspectResult?.detected_engine) ?? '') && !(activeStackSvc ? activeStackSvc.startCmd : startCmd).trim() && (
                   <div>

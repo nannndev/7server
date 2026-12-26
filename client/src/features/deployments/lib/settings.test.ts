@@ -14,6 +14,7 @@ assert.deepEqual(settingsPatch(spec, { port: '4000', startupTimeout: '90', worke
 assert.deepEqual(settingsPatch({ ...spec, startupTimeout: 90, healthCheck: 'none', outputDir: 'x' }, { startupTimeout: '', worker: false, outputDir: '' }), {
   startupTimeout: 0, healthCheck: null, outputDir: ''
 });
+assert.deepEqual(settingsPatch({ ...spec, nodeVersion: '20' }, { nodeVersion: '' }), { nodeVersion: '' }, "back to the server's version");
 // Workers and jobs: the whole list is sent, and a row that was added but left empty is no change.
 const queue = { name: 'queue', command: 'node w.js', instances: 1 };
 const withWorker = { ...spec, processes: [queue] };

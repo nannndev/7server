@@ -10,8 +10,10 @@ import { fetchGitHubBranches } from '@/features/git/api';
 import { updateDeployConfig } from '../api';
 import type { SavedDeployConfig } from '../types';
 import { ProcessFields } from './ProcessFields';
+import { NodeVersionField } from './NodeVersionField';
 import { AliasFields, NginxFields } from './DomainFields';
 import DnsPreFlightBadge from '@/features/tunnels/components/DnsPreFlightBadge';
+import { usesNode } from '../lib/nodeVersion';
 import { FIELD_LABELS, isContainer, settingsPatch, toForm, type AppSettingsForm } from '../lib/settings';
 
 const hint = 'text-[11px] text-[var(--muted-foreground)]';
@@ -193,6 +195,9 @@ export function AppSettings({
                   required: spec.engine === 'native_python',
                   hint: spec.engine === 'native_python' ? undefined : t('appSettings.startCmdHint')
                 })}
+                {(form.nodeVersion || usesNode(spec.engine, [form.installCmd, form.buildCmd, form.startCmd])) && (
+                  <NodeVersionField value={form.nodeVersion} onChange={(nodeVersion) => setEdits((prev) => ({ ...prev, nodeVersion }))} />
+                )}
                 {isStatic && field('outputDir', 'appSettings.outputDir', { placeholder: 'dist', hint: t('appSettings.outputDirHint') })}
               </>
             )}
