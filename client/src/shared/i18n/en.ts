@@ -3,6 +3,9 @@ export const en = {
   // common
   'common.cancel': 'Cancel',
   'common.close': 'Close',
+  'lazy.failedTitle': "Could not load this part",
+  'lazy.failedBody': "7Server was updated, or the connection was lost. Reload the page to continue. Terminal sessions and unsaved input in this tab will be lost.",
+  'lazy.reload': "Reload page",
   'common.save': 'Save',
   'common.refresh': 'Refresh',
   'common.retry': 'Try again',

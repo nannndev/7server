@@ -62,7 +62,7 @@ import {
   type AgentPreferences
 } from '../preferences';
 import { fetchAccounts, fetchCombos, fetchGatewayConfig } from '@/features/ai-gateway/api';
-import { PROVIDERS_META } from '@/pages/AiGatewayPage';
+import { PROVIDERS_META } from '@/features/ai-gateway/providers';
 import { useCan } from '@/features/auth/AuthContext';
 import type {
   ChatMessage,

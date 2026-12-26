@@ -6,21 +6,11 @@ import { createServer, updateServer, deleteServer } from '@/features/servers/api
 import { useServers } from '@/features/servers/hooks/useServers';
 import { useMonitorSettings } from '@/features/monitoring/hooks/useMonitorSettings';
 import AddServerModal from '@/features/servers/components/AddServerModal';
-import TerminalModal from '@/features/terminal/components/TerminalModal';
-import BatchCommandModal from '@/features/terminal/components/BatchCommandModal';
-import ProcessServiceModal from '@/features/processes/components/ProcessServiceModal';
-import FileManagerModal from '@/features/files/components/FileManagerModal';
-import MonitoringPage from '@/features/monitoring/components/MonitoringPage';
 import FleetPage from '@/pages/FleetPage';
-import ServerPage from '@/pages/ServerPage';
-import AiGatewayPage from '@/pages/AiGatewayPage';
-import AiCopilotDrawer from '@/features/copilot/components/AiCopilotDrawer';
 import AiCopilotTrigger from '@/features/copilot/components/AiCopilotTrigger';
 import type { CopilotBubbleAction, CopilotLiveStatus } from '@/features/copilot/types';
 import { JobsWatcher } from './JobsWatcher';
 import { BackgroundTasksWidget } from '@/shared/tasks/BackgroundTasksWidget';
-import UsersPage from '@/pages/UsersPage';
-import IntegrationsPage from '@/pages/IntegrationsPage';
 import ChangePasswordModal from '@/features/users/components/ChangePasswordModal';
 import TwoFactorModal from '@/features/users/components/TwoFactorModal';
 import { useAuth, useCan } from '@/features/auth/AuthContext';
@@ -35,6 +25,20 @@ import { useRoute, type FleetView, type ServerTab } from './router';
 import { useT } from '@/shared/i18n';
 import { toast } from '@/shared/ui/toast';
 import { confirmModal } from '@/shared/ui/confirm-dialog';
+import { LazyOverlay, LazyPage, lazyPart } from './lazyPart';
+import { preloadAll, savesData } from './preload';
+
+// In the order they are downloaded in the background.
+const ServerPage = lazyPart(() => import('@/pages/ServerPage'));
+const TerminalModal = lazyPart(() => import('@/features/terminal/components/TerminalModal'));
+const FileManagerModal = lazyPart(() => import('@/features/files/components/FileManagerModal'));
+const ProcessServiceModal = lazyPart(() => import('@/features/processes/components/ProcessServiceModal'));
+const BatchCommandModal = lazyPart(() => import('@/features/terminal/components/BatchCommandModal'));
+const MonitoringPage = lazyPart(() => import('@/features/monitoring/components/MonitoringPage'));
+const AiGatewayPage = lazyPart(() => import('@/pages/AiGatewayPage'));
+const UsersPage = lazyPart(() => import('@/pages/UsersPage'));
+const IntegrationsPage = lazyPart(() => import('@/pages/IntegrationsPage'));
+const AiCopilotDrawer = lazyPart(() => import('@/features/copilot/components/AiCopilotDrawer'));
 
 const VIEW_KEY = 'vps_hub_view';
 const readView = (): FleetView => {
@@ -62,8 +66,14 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
   const [copilotStatus, setCopilotStatus] = useState<CopilotLiveStatus>({ state: 'idle' });
   const [copilotOrigin, setCopilotOrigin] = useState<{ x: number; y: number } | undefined>(undefined);
   const copilotActionRef = useRef<((action: CopilotBubbleAction) => void) | null>(null);
+  // A question asked while the copilot is still being downloaded; it is asked again once the copilot listens.
+  const earlyAskRef = useRef<unknown>(null);
   const handleCopilotActionReady = useCallback((fn: ((action: CopilotBubbleAction) => void) | null) => {
     copilotActionRef.current = fn;
+    const detail = earlyAskRef.current;
+    if (!fn || !detail) return;
+    earlyAskRef.current = null;
+    setTimeout(() => window.dispatchEvent(new CustomEvent('7server-copilot-ask', { detail })));
   }, []);
   const handleCopilotBubbleAction = useCallback((action: CopilotBubbleAction) => {
     copilotActionRef.current?.(action);
@@ -84,16 +94,26 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
   }, [route]);
 
   useEffect(() => {
-    const handleAsk = () => setCopilotOpen(true);
+    const handleAsk = (e: Event) => {
+      setCopilotOpen(true);
+      if (!copilotActionRef.current) earlyAskRef.current = (e as CustomEvent).detail;
+    };
     window.addEventListener('7server-copilot-ask', handleAsk);
     return () => window.removeEventListener('7server-copilot-ask', handleAsk);
   }, []);
+
+  useEffect(() => { if (!savesData()) void preloadAll(); }, []);
 
   const managedServerId = route.page === 'server' ? route.id : null;
   const managedServer = servers.find((s) => s.id === managedServerId) || null;
   const openManageServer = (s: ServerItem, tab: ServerTab = 'overview') => navigate({ page: 'server', id: s.id, tab });
   const openAdd = () => { setEditingServer(null); setShowAddModal(true); };
   const openEdit = (s: ServerItem) => { setEditingServer(s); setShowAddModal(true); };
+
+  const closeTerminal = () => {
+    setTerminalServer(null);
+    setTerminalInitialCommand(undefined);
+  };
 
   const handleSaveServer = async (data: any) => {
     if (editingServer) await updateServer(editingServer.id, data);
@@ -179,75 +199,77 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
         )}
 
         <main id="main" key={route.page === 'server' ? `server:${route.id}` : route.page} className="page-enter flex-1 w-full max-w-[1600px] mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-          {route.page === 'monitoring' ? (
-            <MonitoringPage
-              tab={route.tab}
-              onTabChange={(t) => navigate({ page: 'monitoring', tab: t })}
-              onThresholdsSaved={monitor.setThresholds}
-              onAlertsChanged={monitor.setActiveAlertCount}
-            />
-          ) : route.page === 'ai-gateway' ? (
-            <AiGatewayPage
-              tab={route.tab || 'quickstart'}
-              onTabChange={(t) => navigate({ page: 'ai-gateway', tab: t })}
-            />
-          ) : route.page === 'users' ? (
-            <UsersPage
-              tab={route.tab || 'users'}
-              onTabChange={(t) => navigate({ page: 'users', tab: t })}
-              servers={servers}
-            />
-          ) : route.page === 'integrations' ? (
-            <IntegrationsPage />
-          ) : route.page === 'server' ? (
-            managedServer ? (
-              <ServerPage
-                key={managedServer.id}
-                server={managedServer}
+          <LazyPage>
+            {route.page === 'monitoring' ? (
+              <MonitoringPage
                 tab={route.tab}
-                onTabChange={(t) => navigate({ page: 'server', id: managedServer.id, tab: t })}
-                history={history[managedServer.id] || []}
-                thresholds={monitor.thresholds}
-                onEdit={openEdit}
-                onMetricsUpdated={onMetricsUpdated}
-                onServerUpdated={reload}
+                onTabChange={(t) => navigate({ page: 'monitoring', tab: t })}
+                onThresholdsSaved={monitor.setThresholds}
+                onAlertsChanged={monitor.setActiveAlertCount}
               />
-            ) : loading ? (
-              <div role="status" aria-label={t('fleet.loading')} className="space-y-4">
-                <Skeleton className="h-8 w-64" />
-                <Skeleton className="h-9 w-full max-w-xl" />
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
+            ) : route.page === 'ai-gateway' ? (
+              <AiGatewayPage
+                tab={route.tab || 'quickstart'}
+                onTabChange={(t) => navigate({ page: 'ai-gateway', tab: t })}
+              />
+            ) : route.page === 'users' ? (
+              <UsersPage
+                tab={route.tab || 'users'}
+                onTabChange={(t) => navigate({ page: 'users', tab: t })}
+                servers={servers}
+              />
+            ) : route.page === 'integrations' ? (
+              <IntegrationsPage />
+            ) : route.page === 'server' ? (
+              managedServer ? (
+                <ServerPage
+                  key={managedServer.id}
+                  server={managedServer}
+                  tab={route.tab}
+                  onTabChange={(t) => navigate({ page: 'server', id: managedServer.id, tab: t })}
+                  history={history[managedServer.id] || []}
+                  thresholds={monitor.thresholds}
+                  onEdit={openEdit}
+                  onMetricsUpdated={onMetricsUpdated}
+                  onServerUpdated={reload}
+                />
+              ) : loading ? (
+                <div role="status" aria-label={t('fleet.loading')} className="space-y-4">
+                  <Skeleton className="h-8 w-64" />
+                  <Skeleton className="h-9 w-full max-w-xl" />
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
+                  </div>
+                  <Skeleton className="h-64 rounded-xl" />
                 </div>
-                <Skeleton className="h-64 rounded-xl" />
-              </div>
+              ) : (
+                <div className="text-center py-20 max-w-md mx-auto space-y-3">
+                  <Server className="w-8 h-8 mx-auto opacity-30" />
+                  <h2 className="font-semibold text-sm">{t('server.notFoundTitle')}</h2>
+                  <p className="text-xs text-[var(--muted-foreground)]">{t('server.notFoundBody')}</p>
+                  <Button size="sm" onClick={() => navigate({ page: 'fleet' }, { replace: true })}>{t('server.backToFleet')}</Button>
+                </div>
+              )
             ) : (
-              <div className="text-center py-20 max-w-md mx-auto space-y-3">
-                <Server className="w-8 h-8 mx-auto opacity-30" />
-                <h2 className="font-semibold text-sm">{t('server.notFoundTitle')}</h2>
-                <p className="text-xs text-[var(--muted-foreground)]">{t('server.notFoundBody')}</p>
-                <Button size="sm" onClick={() => navigate({ page: 'fleet' }, { replace: true })}>{t('server.backToFleet')}</Button>
-              </div>
-            )
-          ) : (
-            <FleetPage
-              servers={servers}
-              loading={loading}
-              history={history}
-              view={view}
-              setView={(v) => navigate({ page: 'fleet', view: v })}
-              alertsFor={monitor.alertsFor}
-              openManageServer={openManageServer}
-              onAddServer={openAdd}
-              onEditServer={openEdit}
-              onDeleteServer={handleDeleteServer}
-              onMetricsUpdated={onMetricsUpdated}
-              setTerminalServer={setTerminalServer}
-              setProcessServer={setProcessServer}
-              setFilesServer={setFilesServer}
-              onReorder={reorder}
-            />
-          )}
+              <FleetPage
+                servers={servers}
+                loading={loading}
+                history={history}
+                view={view}
+                setView={(v) => navigate({ page: 'fleet', view: v })}
+                alertsFor={monitor.alertsFor}
+                openManageServer={openManageServer}
+                onAddServer={openAdd}
+                onEditServer={openEdit}
+                onDeleteServer={handleDeleteServer}
+                onMetricsUpdated={onMetricsUpdated}
+                setTerminalServer={setTerminalServer}
+                setProcessServer={setProcessServer}
+                setFilesServer={setFilesServer}
+                onReorder={reorder}
+              />
+            )}
+          </LazyPage>
         </main>
       </div>
 
@@ -268,18 +290,13 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
         <AddServerModal server={editingServer} onSave={handleSaveServer} onClose={() => { setShowAddModal(false); setEditingServer(null); }} />
       )}
       {terminalServer && (
-        <TerminalModal
-          server={terminalServer}
-          initialCommand={terminalInitialCommand}
-          onClose={() => {
-            setTerminalServer(null);
-            setTerminalInitialCommand(undefined);
-          }}
-        />
+        <LazyOverlay onClose={closeTerminal}>
+          <TerminalModal server={terminalServer} initialCommand={terminalInitialCommand} onClose={closeTerminal} />
+        </LazyOverlay>
       )}
-      {processServer && <ProcessServiceModal server={processServer} onClose={() => setProcessServer(null)} />}
-      {filesServer && <FileManagerModal server={filesServer} onClose={() => setFilesServer(null)} />}
-      {showBatchModal && <BatchCommandModal servers={servers} onClose={() => setShowBatchModal(false)} />}
+      {processServer && <LazyOverlay onClose={() => setProcessServer(null)}><ProcessServiceModal server={processServer} onClose={() => setProcessServer(null)} /></LazyOverlay>}
+      {filesServer && <LazyOverlay onClose={() => setFilesServer(null)}><FileManagerModal server={filesServer} onClose={() => setFilesServer(null)} /></LazyOverlay>}
+      {showBatchModal && <LazyOverlay onClose={() => setShowBatchModal(false)}><BatchCommandModal servers={servers} onClose={() => setShowBatchModal(false)} /></LazyOverlay>}
 
       {showChangePasswordModal && (
         <ChangePasswordModal
@@ -292,20 +309,22 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
         <TwoFactorModal open={showTwoFactorModal} onClose={() => setShowTwoFactorModal(false)} />
       )}
 
-      <AiCopilotDrawer
-        open={copilotOpen}
-        onClose={() => setCopilotOpen(false)}
-        servers={servers}
-        activeServer={managedServer}
-        activeTab={route.page === 'server' ? route.tab : undefined}
-        onStatusChange={setCopilotStatus}
-        onActionReady={handleCopilotActionReady}
-        origin={copilotOrigin}
-        onRunInTerminal={(cmd, srv) => {
-          setTerminalInitialCommand(cmd);
-          setTerminalServer(srv);
-        }}
-      />
+      <LazyOverlay open={copilotOpen} onClose={() => setCopilotOpen(false)}>
+        <AiCopilotDrawer
+          open={copilotOpen}
+          onClose={() => setCopilotOpen(false)}
+          servers={servers}
+          activeServer={managedServer}
+          activeTab={route.page === 'server' ? route.tab : undefined}
+          onStatusChange={setCopilotStatus}
+          onActionReady={handleCopilotActionReady}
+          origin={copilotOrigin}
+          onRunInTerminal={(cmd, srv) => {
+            setTerminalInitialCommand(cmd);
+            setTerminalServer(srv);
+          }}
+        />
+      </LazyOverlay>
       <AiCopilotTrigger
         open={copilotOpen}
         onClick={() => setCopilotOpen(true)}

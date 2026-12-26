@@ -24,6 +24,7 @@ Hampir semua komponen meng-import `api.ts` dan `types/index.ts`. Akibatnya, meng
 2. **Dependensi satu arah:** `app → pages → features → shared`. `shared` tidak boleh import dari `features`, dan satu fitur tidak boleh import isi internal fitur lain (hanya lewat `index.ts`-nya).
 3. **Satu file, satu tanggung jawab.** Batas lunak ~300 baris; kalau lebih, pecah.
 4. **Tanpa dependency baru di tahap ini.** Router hash di `lib/router.ts` dan cache di `lib/cache.ts` sudah cukup. (React Router / TanStack Query baru dipertimbangkan kalau memang butuh nested layout atau cache server-state yang kompleks.)
+5. **Halaman, tab, dan jendela besar dimuat terpisah.** Daftarkan dengan `lazyPart()` dari `app/lazyPart.tsx` dan bungkus dengan `LazyPage` atau `LazyOverlay`; sisanya diunduh saat browser menganggur (`app/preload.ts`). Jangan import isi `pages/` dari `features/`, karena seluruh halaman itu ikut terbawa.
 
 ## 3. Struktur target
 

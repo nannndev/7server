@@ -7,48 +7,35 @@ import { apiFetch, serverError } from '@/shared/api/client';
 import type { Thresholds } from '@/features/monitoring/api';
 import { Button } from '@/shared/ui/button';
 import { toast } from '@/shared/ui/toast';
-import FileManagerModal from '@/features/files/components/FileManagerModal';
-import LogsModal from '@/features/logs/components/LogsModal';
 import { SudoPasswordModal } from '@/features/servers/components/SudoPasswordModal';
 import { SERVER_SECTIONS, sectionLabel } from '@/app/serverNav';
 import type { ServerTab } from '@/app/router';
+import { LazyOverlay, LazyPage, lazyPart } from '@/app/lazyPart';
 import { ServerPageProvider, type LogsTarget, type ServerPageCtx } from './server/context';
 import OverviewTab from './server/OverviewTab';
-import TopologyTab from './server/TopologyTab';
-import TemplatesTab from './server/TemplatesTab';
-import AppsTab from './server/AppsTab';
-import Pm2Tab from './server/Pm2Tab';
-import DockerTab from './server/DockerTab';
-import DatabasesTab from './server/DatabasesTab';
-import CronTab from './server/CronTab';
-import ServicesTab from './server/ServicesTab';
-import NginxTab from './server/NginxTab';
-import SslTab from './server/SslTab';
-import PortsTab from './server/PortsTab';
-import SecurityTab from './server/SecurityTab';
-import BackupTab from './server/BackupTab';
-import AuditTab from './server/AuditTab';
-import TerminalTab from './server/TerminalTab';
 import { useT } from '@/shared/i18n';
 import { confirmModal } from '@/shared/ui/confirm-dialog';
 
-const TABS: Record<ServerTab, React.FC> = {
+const FileManagerModal = lazyPart(() => import('@/features/files/components/FileManagerModal'));
+const LogsModal = lazyPart(() => import('@/features/logs/components/LogsModal'));
+
+const TABS: Record<ServerTab, React.ComponentType> = {
   overview: OverviewTab,
-  topology: TopologyTab,
-  templates: TemplatesTab,
-  webapps: AppsTab,
-  pm2: Pm2Tab,
-  docker: DockerTab,
-  databases: DatabasesTab,
-  cron: CronTab,
-  services: ServicesTab,
-  nginx: NginxTab,
-  ssl: SslTab,
-  ports: PortsTab,
-  security: SecurityTab,
-  backups: BackupTab,
-  audit: AuditTab,
-  terminal: TerminalTab
+  topology: lazyPart(() => import('./server/TopologyTab')),
+  templates: lazyPart(() => import('./server/TemplatesTab')),
+  webapps: lazyPart(() => import('./server/AppsTab')),
+  pm2: lazyPart(() => import('./server/Pm2Tab')),
+  docker: lazyPart(() => import('./server/DockerTab')),
+  databases: lazyPart(() => import('./server/DatabasesTab')),
+  cron: lazyPart(() => import('./server/CronTab')),
+  services: lazyPart(() => import('./server/ServicesTab')),
+  nginx: lazyPart(() => import('./server/NginxTab')),
+  ssl: lazyPart(() => import('./server/SslTab')),
+  ports: lazyPart(() => import('./server/PortsTab')),
+  security: lazyPart(() => import('./server/SecurityTab')),
+  backups: lazyPart(() => import('./server/BackupTab')),
+  audit: lazyPart(() => import('./server/AuditTab')),
+  terminal: lazyPart(() => import('./server/TerminalTab'))
 };
 
 interface ServerPageProps {
@@ -327,14 +314,18 @@ export default function ServerPage({ server, tab, onTabChange, history = [], thr
               </pre>
             </div>
           )}
-          <Tab />
+          <LazyPage key={tab}><Tab /></LazyPage>
         </div>
 
         {filesModal && (
-          <FileManagerModal server={server} initialPath={filesModal.path} initialFile={filesModal.file} onClose={() => setFilesModal(null)} />
+          <LazyOverlay onClose={() => setFilesModal(null)}>
+            <FileManagerModal server={server} initialPath={filesModal.path} initialFile={filesModal.file} onClose={() => setFilesModal(null)} />
+          </LazyOverlay>
         )}
         {logsModal && (
-          <LogsModal serverId={server.id} type={logsModal.type} name={logsModal.name} onClose={() => setLogsModal(null)} />
+          <LazyOverlay onClose={() => setLogsModal(null)}>
+            <LogsModal serverId={server.id} type={logsModal.type} name={logsModal.name} onClose={() => setLogsModal(null)} />
+          </LazyOverlay>
         )}
 
         <SudoPasswordModal
