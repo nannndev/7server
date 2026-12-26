@@ -4,6 +4,31 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 
 ---
 
+## v0.11.0 — Firewall Changes That Undo Lockouts, Node.js per App & a Lighter Dashboard
+
+### Before you update
+- **Scripts that use the API:** the `error` texts of sign-in, users, Git, firewall and monitoring changed and are now always in English. Use the new `code` field instead. Some answers have another status: an unknown user or session is 404, ending someone else's session is 403, and errors from GitHub are 400. A two-factor step that took too long answers `MFA_EXPIRED`.
+- **Some firewall changes take a few seconds longer**, because 7Server logs in again before it keeps them.
+- **The deploy wizard no longer upgrades the Node.js of the server** for an app that has its own version.
+- **Going back to v0.10.0** keeps everything. Apps with their own Node.js version use the one of the server from their next deploy.
+
+### Firewall
+- **Changes that cut off SSH undo themselves.** When you delete a rule, add a `DENY` rule or turn UFW on, 7Server logs in again on a new connection. If that fails, the server puts the old rules back after 40 seconds, even when 7Server is offline. It does not cover `ufw` commands in the terminal or from Copilot, or a server that restarts during those 40 seconds.
+- Changes to one server run one after the other.
+
+### Deploys
+- **A Node.js version for each app**, such as `22` or `22.11.0`, in the wizard and in App Settings. It is used for the build, the app, its workers and its scheduled jobs, and is filled in from `.nvmrc`, `.node-version` or `package.json`. Apps without one use the Node.js of the server, as before.
+- 7Server warns when a version does not fit the project or no longer gets security fixes.
+- PM2 always runs on the Node.js of the server, so one app cannot affect the others.
+
+### Dashboard
+- **Opens faster.** The sign-in screen now downloads 186 kB instead of 641 kB. The other pages follow in the background.
+- **Errors in your language** for sign-in, users, Git, firewall and monitoring, and for what the wizard finds in a repository.
+- Errors from GitHub and failed test notifications now say what is wrong.
+- When the two-factor step takes too long, the sign-in says so instead of calling the code wrong.
+
+---
+
 ## v0.10.0 — A Year of Metrics, Faster SSH & a New Sign-in Screen
 
 ### Before you update
