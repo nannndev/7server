@@ -62,6 +62,8 @@ export const MESSAGES = {
   FIREWALL_RULE_NOT_FOUND: 'Rule #{rule} does not exist.',
   FIREWALL_LAST_SSH_RULE: 'Rule #{rule} is the only one that allows SSH on port {port}. Add another allow rule for that port first.',
   FIREWALL_RULE_BLOCKS_SSH: 'Remove this rule first, it blocks SSH port {port}: {rule}',
+  FIREWALL_REVERTED: 'The change was undone: with it, 7Server could no longer log in to this server over SSH. The previous rules are back.',
+  FIREWALL_NOT_REVERTED: 'With this change, 7Server can no longer log in to this server over SSH, and it could not check that the change was undone. Look at the server through the console of your provider.',
 
   // Monitoring
   WEBHOOK_URL_INVALID: 'The webhook URL must be a full http:// or https:// address.',
@@ -133,5 +135,5 @@ export const STATUS: Partial<Record<MessageCode, number>> = {
   AUTH_REQUIRED: 401, SESSION_EXPIRED: 401, INVALID_CREDENTIALS: 401, INVALID_2FA: 401, MFA_EXPIRED: 401, MFA_BROKEN: 401,
   ACCOUNT_DISABLED: 403, PERMISSION_DENIED: 403, SERVER_NOT_ALLOWED: 403, CSRF_BLOCKED: 403, SETUP_CODE_WRONG: 403, SESSION_NOT_YOURS: 403,
   SERVER_NOT_FOUND: 404, CONNECTION_NOT_FOUND: 404, USER_NOT_FOUND: 404, SESSION_NOT_FOUND: 404, GIT_ACCOUNT_NOT_FOUND: 404, MONITOR_NOT_FOUND: 404,
-  SETUP_DONE: 409, MONITOR_EXISTS: 409, RATE_LIMITED: 429
+  SETUP_DONE: 409, MONITOR_EXISTS: 409, FIREWALL_REVERTED: 409, FIREWALL_NOT_REVERTED: 409, RATE_LIMITED: 429
 };

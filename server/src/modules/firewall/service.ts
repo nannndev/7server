@@ -1,9 +1,10 @@
 import { isIP } from 'node:net';
 import { ServerCredentials } from '../servers/types.js';
-import { executeCommand } from '../../infra/ssh.js';
+import { executeCommand, testConnection } from '../../infra/ssh.js';
 import { sq } from '../../databases/shell.js';
 import { badRequest, problem } from '../../http/errors.js';
 import { messageText } from '../../http/messages.js';
+import { onTrial, oneAtATime } from './autoRevert.js';
 import { FirewallRule, FirewallStatus, RulePreview } from './types.js';
 
 type RuleAction = 'allow' | 'deny';
@@ -76,6 +77,11 @@ const assertInstalled = (out: string) => {
   return out;
 };
 
+const changeOnTrial = (server: ServerCredentials, change: string) => onTrial(change, {
+  run: async (script) => assertInstalled(await ufw(server, script)),
+  login: async () => (await testConnection(server)).success
+});
+
 export async function getFirewallStatus(server: ServerCredentials): Promise<FirewallStatus> {
   const sshPort = server.port || 22;
   const raw = await ufw(server, 'ufw status numbered');
@@ -146,18 +152,25 @@ export async function addFirewallRule(
 ): Promise<FirewallStatus> {
   const preview = previewRuleChange(server, action, port, proto, fromIp);
   if (!preview.allowed) throw problem('FIREWALL_BLOCKS_SSH', { port: preview.activeSshPort });
-  assertInstalled(await ufw(server, buildRuleCommand(action, port, proto, fromIp, comment)));
-  return getFirewallStatus(server);
+  const command = buildRuleCommand(action, port, proto, fromIp, comment);
+  return oneAtATime(server.id, async () => {
+    // An allow rule cannot lock anyone out.
+    if (action === 'allow') assertInstalled(await ufw(server, command));
+    else await changeOnTrial(server, command);
+    return getFirewallStatus(server);
+  });
 }
 
-export async function deleteFirewallRule(server: ServerCredentials, ruleNumber: number): Promise<FirewallStatus> {
+export const deleteFirewallRule = (server: ServerCredentials, ruleNumber: number) => oneAtATime(server.id, () => deleteRule(server, ruleNumber));
+
+async function deleteRule(server: ServerCredentials, ruleNumber: number): Promise<FirewallStatus> {
   const status = await getFirewallStatus(server);
   if (!status.rules.some((r) => r.number === ruleNumber)) throw problem('FIREWALL_RULE_NOT_FOUND', { rule: ruleNumber });
   const ssh = sshRules(status.rules, server);
   if (ssh.length === 1 && ssh[0].number === ruleNumber) {
     throw problem('FIREWALL_LAST_SSH_RULE', { rule: ruleNumber, port: status.sshPort });
   }
-  await ufw(server, `ufw --force delete ${ruleNumber}`);
+  await changeOnTrial(server, `ufw --force delete ${ruleNumber}`);
   return getFirewallStatus(server);
 }
 
@@ -175,7 +188,9 @@ export function blockingSshRules(added: string, port: number): string[] {
   });
 }
 
-export async function toggleFirewallState(server: ServerCredentials, enable: boolean): Promise<FirewallStatus> {
+export const toggleFirewallState = (server: ServerCredentials, enable: boolean) => oneAtATime(server.id, () => toggle(server, enable));
+
+async function toggle(server: ServerCredentials, enable: boolean): Promise<FirewallStatus> {
   if (!enable) {
     assertInstalled(await ufw(server, 'ufw disable'));
     return getFirewallStatus(server);
@@ -188,6 +203,6 @@ export async function toggleFirewallState(server: ServerCredentials, enable: boo
     if (blocking.length) throw problem('FIREWALL_RULE_BLOCKS_SSH', { port, rule: blocking[0] });
   }
   // && : UFW is only turned on once the SSH rule is in place.
-  await ufw(server, `ufw allow ${port}/tcp comment '7Server SSH access protection' && ufw --force enable`);
+  await changeOnTrial(server, `ufw allow ${port}/tcp comment '7Server SSH access protection' && ufw --force enable`);
   return getFirewallStatus(server);
 }

@@ -11,11 +11,24 @@ Managing iptables or UFW rules across multiple VPS machines is prone to fatal op
 
 ## The SSH Lockout Safeguard
 
-When enabling UFW or deleting rules:
+7Server refuses changes that would certainly cut off its own SSH access:
 
-1. **Active SSH Port Detection**: 7Server inspects the server's running SSH daemon (`sshd`) port (e.g., port 22 or custom port).
-2. **Pre-Enforcement Verification**: If UFW is currently disabled, 7Server **blocks** the user from turning UFW on unless an explicit `ALLOW` rule for the SSH port already exists in the ruleset.
-3. **Delete Safeguard Warnings**: Attempting to delete the active SSH rule triggers a high-severity alert dialog informing the user that deletion will sever 7Server's connection to the node.
+- blocking the SSH port it uses for this server
+- deleting the only rule that allows SSH on that port
+- turning UFW on while a saved rule blocks that port. Turning it on adds a rule that allows it first.
+
+### Changes that undo themselves
+
+Some lockouts cannot be seen beforehand. For example, the remaining SSH rule only allows another address, or a router forwards a different port to the server. So deleting a rule, adding a `DENY` rule and turning UFW on are made on trial:
+
+1. The server saves its current rules and starts a countdown of 40 seconds.
+2. The change is made, and 7Server logs in again on a new connection.
+3. If that works, the change stays. This usually takes a few seconds.
+4. If not, the server puts the saved rules back by itself, also when 7Server is stopped or offline. The dashboard then says that the change was undone.
+
+Changes to one server are made one after the other. A change you make during the countdown waits for it.
+
+The countdown covers changes made on this page, not `ufw` commands in the terminal or from the Copilot. It checks that 7Server can log in, not that your own computer can.
 
 ---
 

@@ -59,7 +59,7 @@ Tambah user, ubah peran dan batas server, nonaktifkan, reset password, lihat dan
 - **Pengaman wajib** (sesuai aturan "jangan ganggu yang berjalan"):
   - Tidak bisa menutup atau me-deny port SSH yang sedang dipakai 7Server ke server itu, dan tidak bisa mengaktifkan UFW kalau aturan allow SSH belum ada.
   - Preview perubahan (diff aturan) dan konfirmasi sebelum diterapkan; dua kali konfirmasi untuk aksi ke banyak server.
-  - Mode "auto-revert": aturan baru dibatalkan otomatis setelah N detik kalau 7Server kehilangan koneksi SSH ke server itu.
+  - Mode "auto-revert": aturan baru dibatalkan otomatis setelah N detik kalau 7Server kehilangan koneksi SSH ke server itu. (Sudah ada untuk satu server: `server/src/modules/firewall/autoRevert.ts`.)
 - Izin `firewall.manage` (Admin; Operator opsional).
 
 ## 4. Audit log per user
