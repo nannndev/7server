@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  build: {
+    // One file for all icons. Otherwise every icon that two pages share becomes a request of its own.
+    rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'icons', test: /node_modules[\\/]lucide-react/ }] } } }
+  },
   server: {
     port: 3000,
     host: true,

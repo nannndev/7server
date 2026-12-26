@@ -4,6 +4,9 @@ import type { en } from './en';
 export const id: Record<keyof typeof en, string> = {
   'common.cancel': 'Batal',
   'common.close': 'Tutup',
+  'lazy.failedTitle': "Bagian ini gagal dimuat",
+  'lazy.failedBody': "7Server baru saja diperbarui, atau koneksi terputus. Muat ulang halaman untuk melanjutkan. Sesi terminal dan isian yang belum disimpan di tab ini akan hilang.",
+  'lazy.reload': "Muat ulang halaman",
   'common.save': 'Simpan',
   'common.refresh': 'Refresh',
   'common.retry': 'Coba lagi',
