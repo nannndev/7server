@@ -27,6 +27,9 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 - Errors from GitHub and failed test notifications now say what is wrong.
 - When the two-factor step takes too long, the sign-in says so instead of calling the code wrong.
 
+### Updates on Linux
+- **`7server update` now restarts the service and keeps its port, host and your own changes to it.** Before, the old version kept running until the next restart, and the service was set back to port 5001 on all addresses.
+
 ---
 
 ## v0.10.0 — A Year of Metrics, Faster SSH & a New Sign-in Screen

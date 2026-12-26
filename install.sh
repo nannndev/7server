@@ -5,15 +5,24 @@
 #   curl -fsSL https://raw.githubusercontent.com/nannndev/7server/main/install.sh | sudo bash
 # Optional env vars:
 #   SEVENSERVER_VERSION=0.3.1   (default: latest GitHub release)
-#   SEVENSERVER_PORT=5001       (default: 5001)
-#   SEVENSERVER_HOST=0.0.0.0    (default: 0.0.0.0)
+#   SEVENSERVER_PORT=5001       (default: 5001, or what the installed service uses)
+#   SEVENSERVER_HOST=0.0.0.0    (default: 0.0.0.0, or what the installed service uses)
 set -euo pipefail
 
 REPO="nannndev/7server"
 INSTALL_DIR="/opt/sevenserver"
 DATA_DIR="/var/lib/7server"
-PORT="${SEVENSERVER_PORT:-5001}"
-HOST="${SEVENSERVER_HOST:-0.0.0.0}"
+UNIT=/etc/systemd/system/sevenserver.service
+# An option of the installed service, so that an update keeps it.
+installed() { sed -n "s/^ExecStart=.*--$1[ =]\([^ ]*\).*/\1/p" "$UNIT" 2>/dev/null | tail -n 1 || true; }
+running() { tr '\0' '\n' < "/proc/$(systemctl show -p MainPID --value sevenserver 2>/dev/null)/cmdline" 2>/dev/null | grep -x -A 1 -e "--$1" | tail -n 1 || true; }
+# Updates used to put the defaults into the service without restarting it. The settings it still runs with are the right ones.
+if [ "$(installed host):$(installed port)" = 0.0.0.0:5001 ] && [ -n "$(running host)" ] && [ "$(running host):$(running port)" != 0.0.0.0:5001 ]; then
+  SEVENSERVER_HOST="${SEVENSERVER_HOST:-$(running host)}"
+  SEVENSERVER_PORT="${SEVENSERVER_PORT:-$(running port)}"
+fi
+PORT="${SEVENSERVER_PORT:-$(installed port)}"; PORT="${PORT:-5001}"
+HOST="${SEVENSERVER_HOST:-$(installed host)}"; HOST="${HOST:-0.0.0.0}"
 REQ_NODE_MAJ=22
 REQ_NODE_MIN=13
 
@@ -101,8 +110,10 @@ chmod +x "${INSTALL_DIR}/bin/7server.js"
 ln -sf "${INSTALL_DIR}/bin/7server.js" /usr/local/bin/7server
 
 if need_cmd systemctl && [ -d /run/systemd/system ]; then
-  log "Configuring systemd service (sevenserver.service)..."
-  cat > /etc/systemd/system/sevenserver.service <<EOF
+  # An installed service may have been edited, so it is only replaced when asked for another port or host.
+  if [ ! -f "$UNIT" ] || [ -n "${SEVENSERVER_PORT:-}${SEVENSERVER_HOST:-}" ]; then
+    log "Configuring systemd service (sevenserver.service)..."
+    cat > "$UNIT" <<EOF
 [Unit]
 Description=7Server Self-Hosted VPS & AI Gateway Dashboard
 After=network-online.target
@@ -118,9 +129,15 @@ Environment=NODE_ENV=production
 [Install]
 WantedBy=multi-user.target
 EOF
+  fi
   systemctl daemon-reload
-  systemctl enable --now sevenserver
-  log "7Server v${VERSION} is running! Open http://$(hostname -I | awk '{print $1}'):${PORT}"
+  systemctl enable sevenserver
+  # Not "enable --now": that leaves a running service on the old version.
+  systemctl restart sevenserver
+  sleep 3
+  systemctl is-active --quiet sevenserver || err "7Server v${VERSION} is installed but does not start. See: journalctl -u sevenserver -n 50"
+  case "$HOST" in 127.*|localhost|::1) ADDRESS=localhost ;; 0.0.0.0|::) ADDRESS=$(hostname -I | awk '{print $1}') ;; *) ADDRESS=$HOST ;; esac
+  log "7Server v${VERSION} is running! Open http://${ADDRESS}:${PORT}"
 else
   log "7Server v${VERSION} installed! Start it with: 7server --host ${HOST} --port ${PORT}"
 fi
