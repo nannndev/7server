@@ -23,6 +23,7 @@ import {
 } from './store.js';
 import { verifyPassword, hashPassword } from './passwords.js';
 import { writeAudit } from '../../infra/audit.js';
+import { problem } from '../../http/errors.js';
 import { encrypt, decrypt } from '../../infra/crypto.js';
 import { 
   generateTotpSecret, 
@@ -74,7 +75,7 @@ export async function loginService(params: {
       detail: `action=login.failed username=${username} reason=user_not_found`,
       status: 401
     });
-    throw new Error('Username atau password salah');
+    throw problem('INVALID_CREDENTIALS');
   }
 
   if (user.disabled) {
@@ -86,9 +87,7 @@ export async function loginService(params: {
       detail: `action=login.failed username=${username} reason=account_disabled`,
       status: 403
     });
-    const err: any = new Error('Akun Anda dinonaktifkan oleh administrator');
-    err.code = 'ACCOUNT_DISABLED';
-    throw err;
+    throw problem('ACCOUNT_DISABLED');
   }
 
   const valid = await verifyPassword(password, user.passwordHash);
@@ -101,7 +100,7 @@ export async function loginService(params: {
       detail: `action=login.failed username=${username} reason=invalid_password`,
       status: 401
     });
-    throw new Error('Username atau password salah');
+    throw problem('INVALID_CREDENTIALS');
   }
 
   // 2FA / TOTP Check: If enabled, return MFA ticket challenge
@@ -170,19 +169,19 @@ export async function verifyMfaLoginService(params: {
   const challenge = mfaChallenges.get(params.mfaTicket);
   if (!challenge || challenge.expiresAt < Date.now()) {
     mfaChallenges.delete(params.mfaTicket);
-    throw new Error('Sesi verifikasi 2FA telah kedaluwarsa, silakan login ulang');
+    throw problem('MFA_EXPIRED');
   }
 
   const user = getUserById(challenge.userId);
   if (!user || user.disabled) {
     mfaChallenges.delete(params.mfaTicket);
-    throw new Error('User tidak ditemukan atau dinonaktifkan');
+    throw problem('ACCOUNT_DISABLED');
   }
 
   const secret = decrypt(user.totpSecretEnc || '');
   if (!secret) {
     mfaChallenges.delete(params.mfaTicket);
-    throw new Error('Konfigurasi 2FA rusak pada akun ini');
+    throw problem('MFA_BROKEN');
   }
 
   const trimmedCode = (params.code || '').trim();
@@ -215,7 +214,7 @@ export async function verifyMfaLoginService(params: {
       user: user.username,
       status: 401
     });
-    throw new Error('Kode autentikasi 2FA atau recovery code tidak valid');
+    throw problem('INVALID_2FA');
   }
 
   mfaChallenges.delete(params.mfaTicket);
@@ -254,7 +253,7 @@ export async function verifyMfaLoginService(params: {
 
 export async function setupTotpService(userId: string): Promise<{ secret: string; otpauthUri: string }> {
   const user = getUserById(userId);
-  if (!user) throw new Error('User tidak ditemukan');
+  if (!user) throw problem('USER_NOT_FOUND');
 
   const secret = generateTotpSecret();
   const encryptedSecret = encrypt(secret);
@@ -271,11 +270,11 @@ export async function setupTotpService(userId: string): Promise<{ secret: string
 
 export async function confirmTotpService(userId: string, code: string): Promise<{ recoveryCodes: string[] }> {
   const user = getUserById(userId);
-  if (!user || !user.totpSecretEnc) throw new Error('Inisialisasi 2FA belum dimulai');
+  if (!user || !user.totpSecretEnc) throw problem('TOTP_NOT_STARTED');
 
   const secret = decrypt(user.totpSecretEnc);
   if (!verifyTotpCode(secret, code)) {
-    throw new Error('Kode verifikasi TOTP salah, periksa jam perangkat Anda');
+    throw problem('TOTP_CODE_WRONG');
   }
 
   const recoveryCodes = generateRecoveryCodes(10);
@@ -291,10 +290,10 @@ export async function confirmTotpService(userId: string, code: string): Promise<
 
 export async function disableTotpService(userId: string, passwordConfirm: string): Promise<void> {
   const user = getUserById(userId);
-  if (!user) throw new Error('User tidak ditemukan');
+  if (!user) throw problem('USER_NOT_FOUND');
 
   const valid = await verifyPassword(passwordConfirm, user.passwordHash);
-  if (!valid) throw new Error('Password konfirmasi salah');
+  if (!valid) throw problem('PASSWORD_WRONG');
 
   await dbUpdateUser(userId, {
     totpEnabled: false,
@@ -326,14 +325,14 @@ export async function changePasswordService(
   ip = ''
 ): Promise<{ success: boolean }> {
   if (!newPass || newPass.length < 6) {
-    throw new Error('Password baru minimal 6 karakter');
+    throw problem('PASSWORD_TOO_SHORT', { min: 6 });
   }
 
   const user = getUserById(userId);
-  if (!user) throw new Error('User tidak ditemukan');
+  if (!user) throw problem('USER_NOT_FOUND');
 
   const valid = await verifyPassword(oldPass, user.passwordHash);
-  if (!valid) throw new Error('Password lama salah');
+  if (!valid) throw problem('PASSWORD_WRONG');
 
   await dbUpdateUser(userId, { password: newPass });
 
@@ -358,11 +357,11 @@ export async function resetPasswordByAdmin(
   ip = ''
 ): Promise<{ success: boolean }> {
   if (!newPass || newPass.length < 6) {
-    throw new Error('Password baru minimal 6 karakter');
+    throw problem('PASSWORD_TOO_SHORT', { min: 6 });
   }
 
   const target = getUserById(targetUserId);
-  if (!target) throw new Error('User target tidak ditemukan');
+  if (!target) throw problem('USER_NOT_FOUND');
 
   await dbUpdateUser(targetUserId, { password: newPass });
 
@@ -390,10 +389,10 @@ export function listSessionsService(user: { id: string; role: Role }) {
 export function revokeSessionService(user: { id: string; role: Role; username: string }, sessionId: string, ip = '') {
   const sessions = getAllSessions();
   const target = sessions.find((s) => s.id === sessionId);
-  if (!target) throw new Error('Sesi tidak ditemukan');
+  if (!target) throw problem('SESSION_NOT_FOUND');
 
   if (user.role !== 'admin' && target.userId !== user.id) {
-    throw new Error('Forbidden: Anda hanya bisa mencabut sesi sendiri');
+    throw problem('SESSION_NOT_YOURS');
   }
 
   dbDeleteSession(sessionId);

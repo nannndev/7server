@@ -2,7 +2,7 @@
 // server also asks for the one-time setup code it printed in its log.
 import React, { useEffect, useState } from 'react';
 import { Check, Loader2 } from 'lucide-react';
-import { setToken } from '@/shared/api/client';
+import { serverError, setToken } from '@/shared/api/client';
 import { useI18n } from '@/shared/i18n';
 import AuthField, { AuthError } from './AuthField';
 import type { RackUnit } from './AuthRack';
@@ -64,9 +64,7 @@ export default function SetupForm({ needsCode, onDone, onType, onState, onUnits 
     try {
       const res = await fetch('/api/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password, code }) });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 403) return fail('setup-code', t('setup.codeWrong'), true);
-      if (res.status === 409) return fail(undefined, t('setup.taken'), true);
-      if (!res.ok) return fail(undefined, data.error || t('setup.failed'), true);
+      if (!res.ok) return fail(data.code === 'SETUP_CODE_WRONG' ? 'setup-code' : undefined, serverError(data, t('setup.failed')), true);
       setToken(data.token);
       onDone();
     } catch {

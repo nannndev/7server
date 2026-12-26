@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, unwrap } from '@/shared/api/client';
+import { API_BASE, apiFetch, unwrap, serverError } from '@/shared/api/client';
 import type { CloudflareTunnelStatus, DnsCheckResult } from './types';
 
 export async function fetchCloudflareTunnelStatus(serverId: string): Promise<CloudflareTunnelStatus> {
@@ -38,7 +38,7 @@ export async function checkDomainDns(domain: string, serverIp?: string): Promise
   if (serverIp) params.set('serverIp', serverIp);
   const res = await apiFetch(`${API_BASE}/dns/check?${params.toString()}`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to check DNS');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to check DNS'));
   return data;
 }
 

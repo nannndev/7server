@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, jsonPost, unwrap, downloadBlob } from '@/shared/api/client';
+import { API_BASE, apiFetch, jsonPost, unwrap, downloadBlob, serverError } from '@/shared/api/client';
 import type { ServerItem, ServerMetrics } from '@/features/servers/types';
 
 /** Averages of a time slot. The highest value is only there when it is above the average. */
@@ -54,14 +54,14 @@ export const exportServers = () => downloadBlob(`${API_BASE}/export`, '7server-s
 export async function importServers(items: unknown): Promise<number> {
   const res = await apiFetch(`${API_BASE}/import`, jsonPost(items));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Import failed');
+  if (!res.ok) throw new Error(serverError(data, 'Import failed'));
   return data.imported;
 }
 
 export async function fetchServers(): Promise<ServerItem[]> {
   const res = await apiFetch(`${API_BASE}/servers`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch servers');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch servers'));
   return data.data;
 }
 
@@ -72,7 +72,7 @@ export async function createServer(payload: Partial<ServerItem> & { password?: s
     body: JSON.stringify(payload)
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to create server');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to create server'));
   return data.data;
 }
 
@@ -83,7 +83,7 @@ export async function updateServer(id: string, payload: Partial<ServerItem> & { 
     body: JSON.stringify(payload)
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to update server');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to update server'));
   return data.data;
 }
 
@@ -94,14 +94,14 @@ export async function reorderServers(serverIds: string[]): Promise<ServerItem[]>
     body: JSON.stringify({ serverIds })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to reorder servers');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to reorder servers'));
   return data.data;
 }
 
 export async function deleteServer(id: string): Promise<{ success: boolean }> {
   const res = await apiFetch(`${API_BASE}/servers/${id}`, { method: 'DELETE' });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to delete server');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to delete server'));
   return data;
 }
 
@@ -122,7 +122,7 @@ export async function pingServer(id: string): Promise<{ success: boolean; latenc
 export async function fetchServerMetrics(id: string): Promise<ServerMetrics> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/metrics`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch metrics');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch metrics'));
   return data.data;
 }
 

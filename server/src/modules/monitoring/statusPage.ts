@@ -2,7 +2,7 @@
 // because the uptime list can hold internal URLs (homelab IPs) that must not leak.
 import crypto from 'crypto';
 import { getKv, setKv } from '../../infra/db.js';
-import { badRequest } from '../../http/errors.js';
+import { problem } from '../../http/errors.js';
 import { isUp, type UptimeResult } from './monitor.js';
 
 export interface StatusPageConfig {
@@ -21,7 +21,7 @@ export const getStatusPageConfig = () => cfg;
 
 export function updateStatusPage(input: any): StatusPageConfig {
   const title = input?.title !== undefined ? String(input.title).trim().slice(0, 80) : cfg.title;
-  if (!title) throw badRequest('Title is required');
+  if (!title) throw problem('STATUS_TITLE_REQUIRED');
   cfg = {
     enabled: input?.enabled !== undefined ? !!input.enabled : cfg.enabled,
     // Rotating the token is how an admin revokes a link that was shared too widely.
@@ -39,7 +39,7 @@ export function tokenMatches(token: string): boolean {
   return cfg.enabled && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+export const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 // Show the host only: paths and query strings of a custom URL can carry tokens.
 const label = (domain: string) => { try { return new URL(domain).host; } catch { return domain; } };

@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, jsonPost, setToken, unwrap } from '@/shared/api/client';
+import { API_BASE, apiFetch, jsonPost, setToken, unwrap, serverError } from '@/shared/api/client';
 import type { AuthUser, ManagedUser, Role, UserSession } from './types';
 
 export interface LoginResult {
@@ -22,7 +22,7 @@ export async function login(password: string, username = 'admin'): Promise<Login
     credentials: 'same-origin'
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(serverError(data, res.status)), { status: res.status, code: data.code });
   if (data.requiresMfa) {
     return data;
   }
@@ -38,7 +38,7 @@ export async function verifyMfaLogin(mfaTicket: string, code: string): Promise<L
     credentials: 'same-origin'
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(serverError(data, res.status)), { status: res.status, code: data.code });
   if (data.token) {
     setToken(data.token);
   }
@@ -47,29 +47,29 @@ export async function verifyMfaLogin(mfaTicket: string, code: string): Promise<L
 
 export async function setup2fa(): Promise<{ secret: string; otpauthUri: string }> {
   const res = await apiFetch(`${API_BASE}/auth/2fa/setup`, jsonPost({}));
-  return unwrap<{ secret: string; otpauthUri: string }>(res, 'Gagal menyiapkan 2FA');
+  return unwrap<{ secret: string; otpauthUri: string }>(res);
 }
 
 export async function confirm2fa(code: string): Promise<{ recoveryCodes: string[] }> {
   const res = await apiFetch(`${API_BASE}/auth/2fa/confirm`, jsonPost({ code }));
-  return unwrap<{ recoveryCodes: string[] }>(res, 'Gagal mengonfirmasi 2FA');
+  return unwrap<{ recoveryCodes: string[] }>(res);
 }
 
 export async function disable2fa(password: string): Promise<void> {
   const res = await apiFetch(`${API_BASE}/auth/2fa/disable`, jsonPost({ password }));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal menonaktifkan 2FA');
+  if (!res.ok) throw new Error(serverError(data, res.status));
 }
 
 export async function fetchMe(): Promise<{ user: AuthUser; sessionId: string }> {
   const res = await apiFetch(`${API_BASE}/auth/me`);
-  return unwrap<{ user: AuthUser; sessionId: string }>(res, 'Gagal memuat profil pengguna');
+  return unwrap<{ user: AuthUser; sessionId: string }>(res);
 }
 
 export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
   const res = await apiFetch(`${API_BASE}/auth/change-password`, jsonPost({ oldPassword, newPassword }));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal mengubah password');
+  if (!res.ok) throw new Error(serverError(data, res.status));
 }
 
 export async function logoutApi(): Promise<void> {
@@ -83,19 +83,19 @@ export async function logoutApi(): Promise<void> {
 // ---------------- Sessions Management ----------------
 export async function fetchSessions(): Promise<UserSession[]> {
   const res = await apiFetch(`${API_BASE}/sessions`);
-  return unwrap<UserSession[]>(res, 'Gagal memuat daftar sesi');
+  return unwrap<UserSession[]>(res);
 }
 
 export async function revokeSession(sessionId: string): Promise<void> {
   const res = await apiFetch(`${API_BASE}/sessions/${sessionId}`, { method: 'DELETE' });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal mencabut sesi');
+  if (!res.ok) throw new Error(serverError(data, res.status));
 }
 
 // ---------------- User Management (Admin Only) ----------------
 export async function fetchUsers(): Promise<ManagedUser[]> {
   const res = await apiFetch(`${API_BASE}/users`);
-  return unwrap<ManagedUser[]>(res, 'Gagal memuat daftar pengguna');
+  return unwrap<ManagedUser[]>(res);
 }
 
 export async function createUser(data: {
@@ -105,7 +105,7 @@ export async function createUser(data: {
   servers?: string[] | '*';
 }): Promise<ManagedUser> {
   const res = await apiFetch(`${API_BASE}/users`, jsonPost(data));
-  return unwrap<ManagedUser>(res, 'Gagal menambah pengguna');
+  return unwrap<ManagedUser>(res);
 }
 
 export async function updateUser(
@@ -122,17 +122,17 @@ export async function updateUser(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data)
   });
-  return unwrap<ManagedUser>(res, 'Gagal memperbarui pengguna');
+  return unwrap<ManagedUser>(res);
 }
 
 export async function deleteUser(id: string): Promise<void> {
   const res = await apiFetch(`${API_BASE}/users/${id}`, { method: 'DELETE' });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal menghapus pengguna');
+  if (!res.ok) throw new Error(serverError(data, res.status));
 }
 
 export async function resetUserPassword(id: string, newPassword: string): Promise<void> {
   const res = await apiFetch(`${API_BASE}/users/${id}/reset-password`, jsonPost({ newPassword }));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal mereset password pengguna');
+  if (!res.ok) throw new Error(serverError(data, res.status));
 }

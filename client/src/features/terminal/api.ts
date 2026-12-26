@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch } from '@/shared/api/client';
+import { API_BASE, apiFetch, serverError } from '@/shared/api/client';
 import type { BatchResultItem } from '@/features/terminal/types';
 
 export async function requestTerminalTicket(serverId?: string): Promise<string> {
@@ -8,7 +8,7 @@ export async function requestTerminalTicket(serverId?: string): Promise<string> 
     body: JSON.stringify({ serverId })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Gagal meminta tiket terminal');
+  if (!res.ok) throw new Error(serverError(data, res.status));
   return data.ticket;
 }
 
@@ -19,6 +19,6 @@ export async function executeBatchCommand(serverIds: string[], command: string):
     body: JSON.stringify({ serverIds, command })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Batch command execution failed');
+  if (!res.ok) throw new Error(serverError(data, 'Batch command execution failed'));
   return data.data;
 }

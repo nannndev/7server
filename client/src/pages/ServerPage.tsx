@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Terminal as TermIcon, Settings, RefreshCw, Check, Copy, FolderOpen, Pencil, X, KeyRound } from 'lucide-react';
 import type { ServerItem, ServerMetrics } from '@/features/servers/types';
 import { fetchServerMetrics, updateServer, type HistoryPoint } from '@/features/servers/api';
-import { apiFetch } from '@/shared/api/client';
+import { apiFetch, serverError } from '@/shared/api/client';
 import type { Thresholds } from '@/features/monitoring/api';
 import { Button } from '@/shared/ui/button';
 import { toast } from '@/shared/ui/toast';
@@ -143,7 +143,7 @@ export default function ServerPage({ server, tab, onTabChange, history = [], thr
         body: JSON.stringify({ command: cmd, sudo: opts?.sudo })
       });
       const data = await res.json();
-      setQuickActionOutput(data.data?.stdout || data.data?.stderr || data.error || t('server.commandDone'));
+      setQuickActionOutput(data.data?.stdout || data.data?.stderr || serverError(data, t('server.commandDone')));
       setTimeout(refreshMetrics, 1200);
     } catch (err: any) {
       setQuickActionOutput(`Error: ${err.message}`);

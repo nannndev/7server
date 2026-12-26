@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { need } from '../../http/auth.js';
+import { refuse, sendError } from '../../http/errors.js';
+import { escHtml } from '../monitoring/statusPage.js';
 import {
   listIntegrations,
   getRawIntegration,
@@ -75,9 +77,9 @@ gitPublicRoutes.get('/auth/github/redirect', (req: Request, res: Response) => {
     res.redirect(authUrl);
   } catch (err: any) {
     if (req.headers.accept?.includes('application/json')) {
-      return res.status(400).json({ success: false, error: err.message });
+      return sendError(res, err, 400);
     }
-    res.status(400).send(`<h3>Error initiating GitHub OAuth</h3><p>${err.message}</p>`);
+    res.status(400).send(`<h3>Error initiating GitHub OAuth</h3><p>${escHtml(err.message)}</p>`);
   }
 });
 
@@ -88,12 +90,12 @@ gitPublicRoutes.get('/auth/github/callback', async (req: Request, res: Response)
   const callbackUrl = resolveCallbackUrl(req);
 
   const renderResultHtml = (success: boolean, message: string, integration?: any) => {
-    const payload = JSON.stringify({ type: '7server-git-connected', provider: 'github', success, message, integration });
+    const payload = JSON.stringify({ type: '7server-git-connected', provider: 'github', success, message, integration }).replace(/</g, '\\u003c');
     return `<!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>${success ? 'GitHub Terhubung' : 'Gagal Menghubungkan GitHub'} - 7Server</title>
+  <title>${success ? 'GitHub connected' : 'GitHub was not connected'} - 7Server</title>
   <style>
     body {
       font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -143,10 +145,10 @@ gitPublicRoutes.get('/auth/github/callback', async (req: Request, res: Response)
 </head>
 <body>
   <div class="card">
-    <div class="badge">${success ? 'Berhasil' : 'Error'}</div>
-    <h2>${success ? 'GitHub Berhasil Terhubung!' : 'Gagal Menghubungkan GitHub'}</h2>
-    <p>${message}</p>
-    <button class="close-btn" onclick="done()">Tutup Jendela</button>
+    <div class="badge">${success ? 'Done' : 'Error'}</div>
+    <h2>${success ? 'GitHub is connected' : 'GitHub was not connected'}</h2>
+    <p>${escHtml(message)}</p>
+    <button class="close-btn" onclick="done()">Close this window</button>
   </div>
   <script>
     function done() {
@@ -168,11 +170,11 @@ gitPublicRoutes.get('/auth/github/callback', async (req: Request, res: Response)
   };
 
   if (!code) {
-    return res.status(400).send(renderResultHtml(false, 'Parameter code tidak ditemukan dari GitHub callback.'));
+    return res.status(400).send(renderResultHtml(false, 'GitHub sent no code. Try again.'));
   }
 
   if (!validateAndConsumeState(state)) {
-    return res.status(403).send(renderResultHtml(false, 'Validasi state CSRF gagal atau sesi telah kedaluwarsa.'));
+    return res.status(403).send(renderResultHtml(false, 'This sign-in was not started here, or it took too long. Try again.'));
   }
 
   try {
@@ -193,9 +195,9 @@ gitPublicRoutes.get('/auth/github/callback', async (req: Request, res: Response)
       access_token: tokenData.access_token
     });
 
-    res.send(renderResultHtml(true, `Akun @${saved.username} berhasil diintegrasikan ke 7Server.`, saved));
+    res.send(renderResultHtml(true, `The account @${saved.username} is connected to 7Server.`, saved));
   } catch (err: any) {
-    res.status(500).send(renderResultHtml(false, err.message || 'Terjadi kesalahan saat memproses token GitHub.'));
+    res.status(500).send(renderResultHtml(false, err.message || 'GitHub sent an answer 7Server could not read.'));
   }
 });
 
@@ -223,14 +225,14 @@ gitManagementRoutes.post('/git/oauth-config', need('server.manage'), (req: Reque
     githubClientId: typeof githubClientId === 'string' ? githubClientId.trim() : undefined,
     githubClientSecret: typeof githubClientSecret === 'string' ? githubClientSecret.trim() : undefined
   });
-  res.json({ success: true, message: 'Konfigurasi GitHub OAuth berhasil disimpan.' });
+  res.json({ success: true, message: 'GitHub OAuth settings saved' });
 });
 
 // POST /api/git/token (Connect via Personal Access Token - PAT)
 gitManagementRoutes.post('/git/token', need('server.manage'), async (req: Request, res: Response) => {
   const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
   if (!token) {
-    return res.status(400).json({ success: false, error: 'Personal Access Token wajib diisi.' });
+    return refuse(res, 'GITHUB_TOKEN_REQUIRED');
   }
 
   try {
@@ -248,13 +250,10 @@ gitManagementRoutes.post('/git/token', need('server.manage'), async (req: Reques
     res.json({
       success: true,
       data: saved,
-      message: `Akun @${saved.username} berhasil dihubungkan via Personal Access Token.`
+      message: `The account @${saved.username} is connected`
     });
   } catch (err: any) {
-    res.status(400).json({
-      success: false,
-      error: err.message || 'Token GitHub tidak valid atau tidak memiliki akses yang diperlukan.'
-    });
+    sendError(res, err, 400);
   }
 });
 
@@ -269,9 +268,9 @@ gitManagementRoutes.delete('/git/integrations/:id', need('server.manage'), (req:
   const id = req.params.id as string;
   const ok = deleteIntegration(id);
   if (!ok) {
-    return res.status(404).json({ success: false, error: 'Integrasi Git tidak ditemukan.' });
+    return refuse(res, 'GIT_ACCOUNT_NOT_FOUND');
   }
-  res.json({ success: true, message: 'Integrasi Git berhasil dihapus.' });
+  res.json({ success: true, message: 'Git account disconnected' });
 });
 
 // GET /api/git/github/repos
@@ -281,19 +280,13 @@ gitManagementRoutes.get('/git/github/repos', need('server.read'), async (req: Re
     const integration = getActiveIntegration('github', integrationId);
 
     if (!integration) {
-      return res.status(400).json({
-        success: false,
-        error: 'Belum ada akun GitHub yang terhubung. Silakan hubungkan akun GitHub di Pengaturan / Integrasi terlebih dahulu.'
-      });
+      return refuse(res, 'GITHUB_NOT_CONNECTED');
     }
 
     const token = getDecryptedAccessToken(integration);
     if (!token) {
       // Not 401: the dashboard would take that for its own session and sign the user out.
-      return res.status(400).json({
-        success: false,
-        error: 'Token akses GitHub tidak valid atau tidak dapat didekripsi.'
-      });
+      return refuse(res, 'GITHUB_TOKEN_UNREADABLE');
     }
 
     const page = req.query.page ? parseInt(String(req.query.page), 10) : 1;
@@ -315,7 +308,7 @@ gitManagementRoutes.get('/git/github/repos', need('server.read'), async (req: Re
       data: repos
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message || 'Gagal mengambil repositori GitHub.' });
+    sendError(res, err);
   }
 });
 
@@ -328,10 +321,7 @@ gitManagementRoutes.get('/api/git/github/repos/:owner/:repo/branches', need('ser
     const integration = getActiveIntegration('github', integrationId);
 
     if (!integration) {
-      return res.status(400).json({
-        success: false,
-        error: 'Belum ada akun GitHub yang terhubung.'
-      });
+      return refuse(res, 'GITHUB_NOT_CONNECTED');
     }
 
     const token = getDecryptedAccessToken(integration);
@@ -342,7 +332,7 @@ gitManagementRoutes.get('/api/git/github/repos/:owner/:repo/branches', need('ser
       branches
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message || 'Gagal mengambil branch repositori.' });
+    sendError(res, err);
   }
 });
 
@@ -355,10 +345,7 @@ gitManagementRoutes.get('/git/github/repos/:owner/:repo/branches', need('server.
     const integration = getActiveIntegration('github', integrationId);
 
     if (!integration) {
-      return res.status(400).json({
-        success: false,
-        error: 'Belum ada akun GitHub yang terhubung.'
-      });
+      return refuse(res, 'GITHUB_NOT_CONNECTED');
     }
 
     const token = getDecryptedAccessToken(integration);
@@ -369,7 +356,7 @@ gitManagementRoutes.get('/git/github/repos/:owner/:repo/branches', need('server.
       branches
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message || 'Gagal mengambil branch repositori.' });
+    sendError(res, err);
   }
 });
 
@@ -378,18 +365,12 @@ gitManagementRoutes.post('/git/github/inspect', need('server.read'), async (req:
   try {
     const { owner, repo, branch, subDir, integrationId } = req.body || {};
     if (!owner || !repo || !branch) {
-      return res.status(400).json({
-        success: false,
-        error: 'Parameter owner, repo, dan branch wajib diisi.'
-      });
+      return refuse(res, 'GITHUB_REPO_REQUIRED');
     }
 
     const integration = getActiveIntegration('github', integrationId);
     if (!integration) {
-      return res.status(400).json({
-        success: false,
-        error: 'Belum ada akun GitHub yang terhubung.'
-      });
+      return refuse(res, 'GITHUB_NOT_CONNECTED');
     }
 
     const token = getDecryptedAccessToken(integration);
@@ -400,6 +381,6 @@ gitManagementRoutes.post('/git/github/inspect', need('server.read'), async (req:
       data: result
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message || 'Gagal menginspeksi proyek di GitHub.' });
+    sendError(res, err);
   }
 });

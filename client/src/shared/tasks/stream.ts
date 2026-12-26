@@ -1,5 +1,6 @@
 // Reads a task's server-sent events to the end. Deploys and backups are jobs on the server ("job" event): when their connection
 // breaks, reading continues where it stopped instead of failing the task.
+import { serverError } from '@/shared/api/client';
 
 export interface StreamEnd {
   ok: boolean;
@@ -67,7 +68,7 @@ export async function readTaskStream(src: StreamSource): Promise<StreamEnd> {
     }
     if (res && !res.ok) {
       const retry = jobId && (res.status >= 500 || res.status === 429);
-      if (!retry) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}: Failed to execute task`);
+      if (!retry) throw new Error(serverError(await res.json().catch(() => ({})), `HTTP ${res.status}: Failed to execute task`));
       res = undefined;
     }
     if (res) {

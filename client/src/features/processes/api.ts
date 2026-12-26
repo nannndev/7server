@@ -1,10 +1,10 @@
-import { API_BASE, apiFetch, jsonPost, unwrap } from '@/shared/api/client';
+import { API_BASE, apiFetch, jsonPost, unwrap, serverError } from '@/shared/api/client';
 import type { ProcessInfo, ServicesResponse, Pm2ProcessInfo, SupervisorProcessInfo } from '@/features/processes/types';
 
 export async function fetchProcesses(id: string): Promise<ProcessInfo[]> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/processes`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch processes');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch processes'));
   return data.data;
 }
 
@@ -15,14 +15,14 @@ export async function killProcess(id: string, pid: number | string, action = 'ki
     body: JSON.stringify({ pid, action })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to kill process');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to kill process'));
   return data;
 }
 
 export async function fetchServices(id: string): Promise<ServicesResponse> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/services`);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to fetch services');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to fetch services'));
   return data.data;
 }
 
@@ -33,7 +33,7 @@ export async function controlService(id: string, serviceName: string, action: st
     body: JSON.stringify({ serviceName, action })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to control service');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to control service'));
   return data;
 }
 

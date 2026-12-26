@@ -4,6 +4,15 @@ import type {
   RuntimeVersionInfo,
   StackLanguage
 } from './types.js';
+import { messageText, type MessageCode, type VarsFor } from '../../http/messages.js';
+
+type FindingCode = Extract<MessageCode, `COMPAT_${string}`> extends infer C ? (C extends `${string}_TITLE` | `${string}_FIX` ? never : C) : never;
+
+/** Title, explanation and fix of a finding: in English here, translated by the client through the code. */
+function finding<C extends FindingCode>(code: C, ...vars: VarsFor<C>): Pick<CompatibilityIssue, 'code' | 'vars' | 'title' | 'message' | 'suggested_fix'> {
+  const text = messageText as (code: MessageCode, vars?: Record<string, string | number>) => string;
+  return { code, vars: vars[0], title: text(`${code}_TITLE`), message: text(code, vars[0]), suggested_fix: text(`${code}_FIX`, vars[0]) };
+}
 
 interface AnalyzeParams {
   directFiles: string[];
@@ -181,9 +190,7 @@ function inspectPhpCompatibility(
       issues.push({
         severity: 'error',
         category: 'runtime_mismatch',
-        title: 'PHP Version Incompatibility',
-        message: `composer.json / dependensi kamu membutuhkan PHP >= ${minPhpMajorMinor}, tetapi Dockerfile mengunci base image pada PHP ${providedPhp}. Composer install akan gagal validasi platform requirements!`,
-        suggested_fix: `Ubah baris base image Dockerfile menjadi: FROM php:${minPhpMajorMinor}-fpm-alpine`,
+        ...finding('COMPAT_PHP', { required: minPhpMajorMinor, provided: providedPhp }),
         auto_fixable: true,
         file: 'Dockerfile'
       });
@@ -196,16 +203,14 @@ function inspectPhpCompatibility(
       issues.push({
         severity: 'info',
         category: 'build_configuration',
-        title: 'Platform Requirement Tolerance',
-        message: 'Project kamu memiliki paket dev modern (Pest/PHPUnit 12). Gunakan flag --ignore-platform-req=php+ pada composer install agar dependensi dev tidak menggagalkan build production.',
-        suggested_fix: 'Tambahkan flag: composer install --no-dev --ignore-platform-req=php+ --optimize-autoloader',
+        ...finding('COMPAT_PHP_DEV'),
         auto_fixable: false,
         file: 'Dockerfile'
       });
     }
   }
 
-  recommendations.push(`Rekomendasi PHP Runtime: Gunakan PHP ${minPhpMajorMinor} dengan ekstensi pdo_mysql, bcmath, mbstring, dan opcache.`);
+  recommendations.push(`Use PHP ${minPhpMajorMinor} with the extensions pdo_mysql, bcmath, mbstring and opcache.`);
   return { issues, recommendations, runtime };
 }
 
@@ -270,9 +275,7 @@ function inspectGoCompatibility(
       issues.push({
         severity: 'error',
         category: 'runtime_mismatch',
-        title: 'Go Compiler Version Mismatch',
-        message: `go.mod mendefinisikan versi Go ${requiredGo}, tetapi Dockerfile menggunakan golang:${providedGo}. Compiler Go tidak akan mengenali fitur atau toolchain repositori ini.`,
-        suggested_fix: `Ubah baris build stage Dockerfile menjadi: FROM golang:${requiredGo}-alpine`,
+        ...finding('COMPAT_GO', { required: requiredGo, provided: providedGo }),
         auto_fixable: true,
         file: 'Dockerfile'
       });
@@ -283,15 +286,13 @@ function inspectGoCompatibility(
     issues.push({
       severity: 'error',
       category: 'missing_dependency',
-      title: 'CGO Required for SQLite (mattn/go-sqlite3)',
-      message: 'go.mod menggunakan driver mattn/go-sqlite3 yang mewajibkan CGO. Namun Dockerfile menonaktifkan CGO (CGO_ENABLED=0), sehingga build biner akan gagal.',
-      suggested_fix: 'Aktifkan CGO_ENABLED=1 dan pasang build-base/gcc di Alpine, atau ganti driver ke modernc.org/sqlite (pure Go).',
+      ...finding('COMPAT_CGO'),
       auto_fixable: false,
       file: 'Dockerfile'
     });
   }
 
-  recommendations.push('Rekomendasi Go: Compile dengan -ldflags="-s -w" untuk biner super ringan dan pastikan web server listen di 0.0.0.0:$PORT.');
+  recommendations.push('Go: compile with -ldflags="-s -w" for a small binary, and listen on 0.0.0.0:$PORT.');
   return { issues, recommendations, runtime };
 }
 
@@ -371,9 +372,7 @@ function inspectNodeCompatibility(
       issues.push({
         severity: isNext15 || isNuxt4 ? 'error' : 'warning',
         category: 'runtime_mismatch',
-        title: 'Node.js Version Gap',
-        message: `Project memerlukan Node.js >= ${requiredNodeMajor}${isNext15 ? ' (Next.js 15)' : isNuxt4 ? ' (Nuxt 4)' : ''}, tetapi Dockerfile menggunakan node:${providedNode}.`,
-        suggested_fix: `Ubah base image Dockerfile menjadi: FROM node:${requiredNodeMajor}-alpine`,
+        ...finding('COMPAT_NODE', { required: requiredNodeMajor, provided: providedNode, because: isNext15 ? ' (Next.js 15)' : isNuxt4 ? ' (Nuxt 4)' : '' }),
         auto_fixable: true,
         file: 'Dockerfile'
       });
@@ -382,7 +381,7 @@ function inspectNodeCompatibility(
 
   // Next.js Dockerfile checks
   if (isNext15 && dockerfile && !hasStandaloneNext && !/standalone/i.test(dockerfile)) {
-    recommendations.push('Rekomendasi Next.js Docker: Pastikan next.config.js menyertakan output: "standalone" untuk optimasi ukuran image.');
+    recommendations.push('Next.js in Docker: set output: "standalone" in next.config.js for a smaller image.');
   }
 
   return { issues, recommendations, runtime };
@@ -429,9 +428,7 @@ function inspectPythonCompatibility(
       issues.push({
         severity: 'error',
         category: 'network_binding',
-        title: 'Localhost Binding in Container',
-        message: 'Aplikasi Python dikonfigurasi untuk listen di 127.0.0.1 / localhost. Container tidak akan bisa menerima traffic dari Nginx/Proxy luar!',
-        suggested_fix: 'Ubah parameter host menjadi: --host 0.0.0.0 --port $PORT',
+        ...finding('COMPAT_LOCALHOST'),
         auto_fixable: true,
         file: 'Dockerfile'
       });
@@ -453,16 +450,14 @@ function inspectPythonCompatibility(
       issues.push({
         severity: 'error',
         category: 'runtime_mismatch',
-        title: 'Python Version Incompatibility',
-        message: `Project memerlukan Python >= ${requiredPy}, tetapi Dockerfile menggunakan python:${providedPy}.`,
-        suggested_fix: `Ubah base image Dockerfile menjadi: FROM python:${requiredPy}-slim`,
+        ...finding('COMPAT_PYTHON', { required: requiredPy, provided: providedPy }),
         auto_fixable: true,
         file: 'Dockerfile'
       });
     }
   }
 
-  recommendations.push('Rekomendasi Python: Jalankan server ASGI (Uvicorn / Gunicorn) dengan binding 0.0.0.0:$PORT.');
+  recommendations.push('Python: run the ASGI server (Uvicorn or Gunicorn) on 0.0.0.0:$PORT.');
   return { issues, recommendations, runtime };
 }
 
@@ -513,9 +508,7 @@ function inspectJavaCompatibility(
     issues.push({
       severity: 'error',
       category: 'runtime_mismatch',
-      title: 'Java JDK Version Gap',
-      message: `Project di-compile untuk Java ${requiredJava}, tetapi Dockerfile menggunakan JDK ${providedJava}.`,
-      suggested_fix: `Ubah base image Dockerfile menjadi: FROM eclipse-temurin:${requiredJava}-jdk-alpine`,
+      ...finding('COMPAT_JAVA', { required: requiredJava, provided: providedJava }),
       auto_fixable: true,
       file: 'Dockerfile'
     });
@@ -575,9 +568,7 @@ function inspectGeneralDocker(dockerfile: string): { issues: CompatibilityIssue[
     issues.push({
       severity: 'info',
       category: 'build_configuration',
-      title: 'No EXPOSE Port Declared',
-      message: 'Dockerfile tidak mendeklarasikan port via EXPOSE. Pastikan kamu mengatur Internal Port yang sesuai di 7Server.',
-      suggested_fix: 'Tambahkan instruksi: EXPOSE 8080 (atau port aplikasi kamu)',
+      ...finding('COMPAT_NO_EXPOSE'),
       auto_fixable: false,
       file: 'Dockerfile'
     });
@@ -597,9 +588,7 @@ function inspectGeneralDocker(dockerfile: string): { issues: CompatibilityIssue[
     issues.push({
       severity: 'warning',
       category: 'volume_shadowing',
-      title: 'Environment-Only Dockerfile (No Source Code COPY)',
-      message: 'Dockerfile ini tidak menyalin file kode aplikasi ke dalam container (tidak ada instruksi "COPY . /var/www/html"). 7Server akan otomatis me-mount source code host ke WORKDIR agar artisan dan kode aplikasi tersedia.',
-      suggested_fix: 'Tambahkan "COPY . /var/www/html" ke Dockerfile agar container bersifat self-contained.',
+      ...finding('COMPAT_NO_COPY'),
       auto_fixable: false,
       file: 'Dockerfile'
     });

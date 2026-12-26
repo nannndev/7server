@@ -10,7 +10,7 @@ import { loginHandler, loginTotpHandler, requireAuth } from './http/auth.js';
 import { needsSetup, setupNeedsCode, completeSetup } from './modules/users/setup.js';
 import { auditMiddleware } from './http/audit.js';
 import { serverScope } from './http/handlers.js';
-import { errorHandler } from './http/errors.js';
+import { errorHandler, sendError } from './http/errors.js';
 import { monitoringRoutes, statusPagePublicRoutes } from './modules/monitoring/routes.js';
 import { transferRoutes } from './modules/servers/transferRoutes.js';
 import { serversRoutes } from './modules/servers/routes.js';
@@ -70,7 +70,7 @@ export function createApp() {
       req.body = { username: String(req.body?.username || '').trim().toLowerCase(), password: req.body?.password };
       return loginHandler(req, res);
     } catch (e: any) {
-      res.status(e.status || 400).json({ success: false, error: e.message });
+      sendError(res, e, 400);
     }
   });
   // Everything under /api below this line requires the token; keep routers after requireAuth.

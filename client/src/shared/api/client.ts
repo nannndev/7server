@@ -1,5 +1,6 @@
 // HTTP client shared by every feature: auth token, fetch wrapper, JSON helpers, authenticated downloads.
 import { cacheClear } from '@/shared/lib/cache';
+import { currentLang, serverText, translate } from '@/shared/i18n';
 
 export const API_BASE = '/api';
 const TOKEN_KEY = 'vps_hub_token';
@@ -41,16 +42,22 @@ export const jsonPost = (body: unknown): RequestInit => ({
   body: JSON.stringify(body)
 });
 
-export async function unwrap<T>(res: Response, fallback: string): Promise<T> {
+/** What to tell the user when a request failed. `fallback`: a text, or the HTTP status when the server gave no reason. */
+export function serverError(data: any, fallback: string | number): string {
+  if (typeof data?.error === 'string' && data.error) return serverText(data.error, data.code, data.vars);
+  return typeof fallback === 'string' ? fallback : translate(currentLang(), 'common.httpError', { status: fallback });
+}
+
+export async function unwrap<T>(res: Response, fallback: string | number = res.status): Promise<T> {
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || fallback);
+  if (!res.ok) throw new Error(serverError(data, fallback));
   return data.data;
 }
 
 // Downloads go through fetch (not a plain link) so the auth header is sent.
 export async function downloadBlob(url: string, filename: string) {
   const res = await apiFetch(url);
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Download failed');
+  if (!res.ok) throw new Error(serverError(await res.json().catch(() => ({})), 'Download failed'));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(await res.blob());
   a.download = filename;

@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, getToken, jsonPost, unwrap } from '@/shared/api/client';
+import { API_BASE, apiFetch, getToken, jsonPost, serverError, unwrap } from '@/shared/api/client';
 import type { ChatMessage, CopilotContext } from './types';
 
 /**
@@ -75,7 +75,7 @@ export async function streamCopilotChat(
     let msg = 'Failed to communicate with AI Copilot';
     try {
       const parsed = JSON.parse(errText);
-      msg = parsed.error || msg;
+      msg = serverError(parsed, msg);
     } catch {
       msg = errText || msg;
     }

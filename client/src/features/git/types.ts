@@ -51,6 +51,9 @@ export type StackLanguage = 'php' | 'node' | 'go' | 'python' | 'java' | 'rust' |
 export interface CompatibilityIssue {
   severity: 'error' | 'warning' | 'info';
   category: 'runtime_mismatch' | 'missing_dependency' | 'network_binding' | 'build_configuration' | 'volume_shadowing';
+  /** For the translation: error.<code>, error.<code>_TITLE and error.<code>_FIX. */
+  code: string;
+  vars?: Record<string, string | number>;
   title: string;
   message: string;
   suggested_fix?: string;

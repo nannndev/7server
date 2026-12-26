@@ -4,6 +4,7 @@ import { executeCommand } from '../../infra/ssh.js';
 import { sq } from '../../databases/shell.js';
 import { getAllServers, getServerById } from '../servers/store.js';
 import { need } from '../../http/auth.js';
+import { refuse } from '../../http/errors.js';
 import { isServerAllowed } from '../../http/handlers.js';
 
 export const execRoutes = Router();
@@ -16,7 +17,7 @@ export const withoutSudo = (cmd: string) => cmd.replace(/(^|[\s;&|(])sudo\s+(-[A
 execRoutes.post('/servers/:id/exec', need('terminal.open'), async (req: Request, res: Response) => {
   const serverId = req.params.id as string;
   if (req.user && !isServerAllowed(req.user.servers, serverId)) {
-    return res.status(403).json({ success: false, error: 'Forbidden: Akses ke server ini dibatasi untuk akun Anda' });
+    return refuse(res, 'SERVER_NOT_ALLOWED');
   }
 
   const { command, sudo } = req.body;
@@ -54,7 +55,7 @@ execRoutes.post('/servers/batch-exec', need('terminal.open'), async (req: Reques
     : serverIds;
 
   if (permittedIds.length === 0) {
-    return res.status(403).json({ success: false, error: 'Forbidden: Anda tidak memiliki akses ke server yang dipilih' });
+    return refuse(res, 'SERVER_NOT_ALLOWED');
   }
 
   const allServers = getAllServers(true);

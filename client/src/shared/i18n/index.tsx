@@ -24,6 +24,10 @@ const detect = (): Lang => {
   return typeof navigator !== 'undefined' && /^id\b|^in\b/i.test(navigator.language) ? 'id' : 'en';
 };
 
+let current = detect();
+/** The chosen language, for code outside React such as the API client. */
+export const currentLang = () => current;
+
 export type Vars = Record<string, string | number>;
 
 export function format(template: string, vars?: Vars): string {
@@ -33,6 +37,15 @@ export function format(template: string, vars?: Vars): string {
 
 export function translate(lang: Lang, key: MessageKey, vars?: Vars): string {
   return format(CATALOGS[lang][key] ?? CATALOGS.en[key] ?? key, vars);
+}
+
+/**
+ * A text from the server in the user's language. The server sends a code (server/src/http/messages.ts)
+ * next to its English text; without a known code, that text is shown as it is.
+ */
+export function serverText(text: string, code?: unknown, vars?: Vars, lang = current): string {
+  const key = `error.${String(code)}`;
+  return key in en ? translate(lang, key as MessageKey, vars).trim() : text;
 }
 
 interface I18nCtx {
@@ -46,8 +59,9 @@ interface I18nCtx {
 const Ctx = createContext<I18nCtx | null>(null);
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(detect);
+  const [lang, setLangState] = useState<Lang>(current);
   const setLang = useCallback((l: Lang) => {
+    current = l;
     setLangState(l);
     try { localStorage.setItem(KEY, l); } catch { /* private mode */ }
   }, []);

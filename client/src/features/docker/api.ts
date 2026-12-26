@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, jsonPost, unwrap } from '@/shared/api/client';
+import { API_BASE, apiFetch, jsonPost, unwrap, serverError } from '@/shared/api/client';
 
 export async function controlDocker(id: string, containerId: string, action: string): Promise<any> {
   const res = await apiFetch(`${API_BASE}/servers/${id}/docker/control`, {
@@ -7,7 +7,7 @@ export async function controlDocker(id: string, containerId: string, action: str
     body: JSON.stringify({ containerId, action })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to control docker container');
+  if (!res.ok) throw new Error(serverError(data, 'Failed to control docker container'));
   return data;
 }
 

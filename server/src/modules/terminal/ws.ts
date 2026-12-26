@@ -10,6 +10,7 @@ import { AUTH_TOKEN, safeEqual } from '../../http/auth.js';
 import { getSessionByToken, getUserById, touchSession } from '../users/store.js';
 import { ROLE_PERMISSIONS, AuthContextUser } from '../users/types.js';
 import { isServerAllowed } from '../../http/handlers.js';
+import { messageText } from '../../http/messages.js';
 import { consumeWsTicket } from './ticket.js';
 import { config } from '../../config.js';
 
@@ -76,7 +77,7 @@ export function attachTerminalWs(server: Server) {
     }
 
     if (!isServerAllowed(user?.servers, serverId)) {
-      ws.send(JSON.stringify({ type: 'error', data: 'Forbidden: Akses terminal ke server ini dibatasi untuk akun Anda\r\n' }));
+      ws.send(JSON.stringify({ type: 'error', data: `${messageText('SERVER_NOT_ALLOWED')}\r\n` }));
       ws.close();
       return;
     }

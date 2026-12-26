@@ -27,6 +27,7 @@ import {
   clearSessionCookie, 
   parseCookies 
 } from './cookies.js';
+import { HttpError, problem, refuse, sendError } from './errors.js';
 
 declare global {
   namespace Express {
@@ -85,11 +86,7 @@ export async function loginHandler(req: Request, res: Response) {
   const lockSec = Math.max(lockedUserSec, lockedIpSec);
 
   if (lockSec > 0) {
-    return res.status(429).json({
-      success: false,
-      code: 'RATE_LIMITED',
-      error: `Terlalu banyak percobaan login, silakan tunggu ${lockSec} detik`
-    });
+    return refuse(res, 'RATE_LIMITED', { seconds: lockSec });
   }
 
   try {
@@ -126,13 +123,7 @@ export async function loginHandler(req: Request, res: Response) {
     recordFailure(userKey);
     recordFailure(ipKey);
 
-    const isAccountDisabled = err.code === 'ACCOUNT_DISABLED' || err.message?.includes('dinonaktifkan');
-    const status = isAccountDisabled ? 403 : 401;
-    res.status(status).json({
-      success: false,
-      code: isAccountDisabled ? 'ACCOUNT_DISABLED' : 'INVALID_CREDENTIALS',
-      error: err.message || 'Login gagal'
-    });
+    sendError(res, err instanceof HttpError ? err : problem('INVALID_CREDENTIALS'));
   }
 }
 
@@ -146,11 +137,7 @@ export async function loginTotpHandler(req: Request, res: Response) {
 
   const lockedSec = checkRateLimit(mfaKey);
   if (lockedSec > 0) {
-    return res.status(429).json({
-      success: false,
-      code: 'RATE_LIMITED',
-      error: `Terlalu banyak percobaan 2FA, silakan tunggu ${lockedSec} detik`
-    });
+    return refuse(res, 'RATE_LIMITED', { seconds: lockedSec });
   }
 
   try {
@@ -175,11 +162,7 @@ export async function loginTotpHandler(req: Request, res: Response) {
     });
   } catch (err: any) {
     recordFailure(mfaKey);
-    res.status(401).json({
-      success: false,
-      code: 'INVALID_2FA',
-      error: err.message || 'Verifikasi 2FA gagal'
-    });
+    sendError(res, err instanceof HttpError ? err : problem('INVALID_2FA'));
   }
 }
 
@@ -194,7 +177,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   }
 
   if (!token) {
-    return res.status(401).json({ success: false, error: 'Unauthorized: Token diperlukan' });
+    return refuse(res, 'AUTH_REQUIRED');
   }
 
   // 1. Session-based token check (Primary RBAC)
@@ -202,10 +185,10 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (session) {
     const user = getUserById(session.userId);
     if (!user) {
-      return res.status(401).json({ success: false, error: 'Unauthorized: User tidak ditemukan' });
+      return refuse(res, 'SESSION_EXPIRED');
     }
     if (user.disabled) {
-      return res.status(403).json({ success: false, error: 'Forbidden: Akun dinonaktifkan' });
+      return refuse(res, 'ACCOUNT_DISABLED');
     }
 
     req.user = {
@@ -235,7 +218,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     return next();
   }
 
-  return res.status(401).json({ success: false, error: 'Unauthorized: Token tidak valid atau kedaluwarsa' });
+  return refuse(res, 'SESSION_EXPIRED');
 }
 
 /** True when the signed-in user holds the permission. For handlers that adapt their answer instead of rejecting. */
@@ -249,16 +232,13 @@ export const can = (req: Request, permission: Permission): boolean =>
 export function need(permission: Permission) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.user) {
-      return res.status(401).json({ success: false, error: 'Unauthorized' });
+      return refuse(res, 'AUTH_REQUIRED');
     }
 
     if (can(req, permission)) {
       return next();
     }
 
-    return res.status(403).json({
-      success: false,
-      error: `Forbidden: Memerlukan izin '${permission}'`
-    });
+    return refuse(res, 'PERMISSION_DENIED', { permission });
   };
 }
