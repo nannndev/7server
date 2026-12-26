@@ -4,6 +4,31 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 
 ---
 
+## v0.11.0 — Perubahan Firewall yang Batal Sendiri, Node.js per Aplikasi & Dashboard Lebih Ringan
+
+### Sebelum memperbarui
+- **Skrip yang memakai API:** teks `error` dari login, pengguna, Git, firewall, dan monitoring berubah dan kini selalu berbahasa Inggris. Pakai kolom baru `code` sebagai gantinya. Beberapa jawaban punya status lain: pengguna atau sesi yang tidak dikenal menjadi 404, mengakhiri sesi orang lain menjadi 403, dan error dari GitHub menjadi 400. Langkah dua faktor yang terlalu lama dijawab dengan `MFA_EXPIRED`.
+- **Beberapa perubahan firewall butuh beberapa detik lebih lama**, karena 7Server masuk lagi sebelum mempertahankannya.
+- **Wizard deploy tidak lagi meng-upgrade Node.js milik server** untuk aplikasi yang punya versi sendiri.
+- **Kembali ke v0.10.0** mempertahankan semuanya. Aplikasi dengan versi Node.js sendiri memakai versi server mulai deploy berikutnya.
+
+### Firewall
+- **Perubahan yang memutus SSH batal sendiri.** Saat kamu menghapus aturan, menambah aturan `DENY`, atau mengaktifkan UFW, 7Server masuk lagi lewat koneksi baru. Kalau gagal, server mengembalikan aturan lama setelah 40 detik, juga saat 7Server offline. Ini tidak berlaku untuk perintah `ufw` di terminal atau dari Copilot, dan untuk server yang restart selama 40 detik itu.
+- Perubahan pada satu server dijalankan bergantian.
+
+### Deploy
+- **Versi Node.js untuk tiap aplikasi**, misalnya `22` atau `22.11.0`, di wizard dan di Pengaturan Aplikasi. Versi itu dipakai untuk build, aplikasi, worker, dan tugas terjadwalnya, dan diisi otomatis dari `.nvmrc`, `.node-version`, atau `package.json`. Aplikasi tanpa versi sendiri memakai Node.js milik server, seperti sebelumnya.
+- 7Server memberi peringatan jika versinya tidak cocok dengan proyek atau tidak lagi mendapat perbaikan keamanan.
+- PM2 selalu berjalan dengan Node.js milik server, jadi satu aplikasi tidak bisa memengaruhi yang lain.
+
+### Dashboard
+- **Lebih cepat terbuka.** Layar login kini mengunduh 186 kB, sebelumnya 641 kB. Halaman lain menyusul di latar belakang.
+- **Pesan error dalam bahasamu** untuk login, pengguna, Git, firewall, dan monitoring, serta untuk temuan wizard di repositori.
+- Error dari GitHub dan notifikasi percobaan yang gagal kini menyebutkan masalahnya.
+- Saat langkah dua faktor terlalu lama, layar login menjelaskannya, bukan menyebut kodenya salah.
+
+---
+
 ## v0.10.0 — Metrik Setahun, SSH Lebih Cepat & Layar Login Baru
 
 ### Sebelum memperbarui
