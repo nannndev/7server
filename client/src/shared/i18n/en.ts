@@ -1952,6 +1952,8 @@ export const en = {
   'firewall.toggleDisabled': "Firewall disabled",
   'firewall.toggleEnabled': "Firewall enabled",
   'firewall.toggleFailed': "Could not change the firewall state",
+  'firewall.checking': "Checking that 7Server can still log in. If not, the server undoes the change by itself, which takes up to a minute…",
+  'firewall.autoRevert': "If a change cuts off SSH anyway, the server undoes it by itself after 40 seconds.",
   // first-run setup
   'setup.title': 'Create the admin account',
   'setup.subtitle': 'This is the first start, so there is no account yet. You can add more people later on the Users page.',
@@ -2428,6 +2430,8 @@ export const en = {
   'error.FIREWALL_RULE_NOT_FOUND': 'Rule #{rule} does not exist.',
   'error.FIREWALL_LAST_SSH_RULE': 'Rule #{rule} is the only one that allows SSH on port {port}. Add another allow rule for that port first.',
   'error.FIREWALL_RULE_BLOCKS_SSH': 'Remove this rule first, it blocks SSH port {port}: {rule}',
+  'error.FIREWALL_REVERTED': 'The change was undone: with it, 7Server could no longer log in to this server over SSH. The previous rules are back.',
+  'error.FIREWALL_NOT_REVERTED': 'With this change, 7Server can no longer log in to this server over SSH, and it could not check that the change was undone. Look at the server through the console of your provider.',
   'error.WEBHOOK_URL_INVALID': 'The webhook URL must be a full http:// or https:// address.',
   'error.DISCORD_URL_INVALID': 'Not a Discord webhook URL. It starts with https://discord.com/api/webhooks/',
   'error.DISCORD_NOT_SET': 'Save a Discord webhook first.',

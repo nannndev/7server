@@ -1945,6 +1945,8 @@ export const id: Record<keyof typeof en, string> = {
   'firewall.toggleDisabled': "Firewall dimatikan",
   'firewall.toggleEnabled': "Firewall diaktifkan",
   'firewall.toggleFailed': "Gagal mengubah status firewall",
+  'firewall.checking': "Memastikan 7Server masih bisa masuk. Kalau tidak, server membatalkan perubahannya sendiri, paling lama satu menit…",
+  'firewall.autoRevert': "Kalau perubahan tetap memutus SSH, server membatalkannya sendiri setelah 40 detik.",
   // first-run setup
   'setup.title': 'Buat akun admin',
   'setup.subtitle': 'Ini pertama kali 7Server dijalankan, jadi belum ada akun. Orang lain bisa ditambahkan nanti di halaman Users.',
@@ -2421,6 +2423,8 @@ export const id: Record<keyof typeof en, string> = {
   'error.FIREWALL_RULE_NOT_FOUND': 'Aturan #{rule} tidak ada.',
   'error.FIREWALL_LAST_SSH_RULE': 'Aturan #{rule} adalah satu-satunya yang mengizinkan SSH di port {port}. Tambahkan dulu aturan allow lain untuk port itu.',
   'error.FIREWALL_RULE_BLOCKS_SSH': 'Hapus dulu aturan ini, karena memblokir port SSH {port}: {rule}',
+  'error.FIREWALL_REVERTED': 'Perubahan dibatalkan: dengan perubahan itu, 7Server tidak bisa lagi masuk ke server ini lewat SSH. Aturan sebelumnya sudah dikembalikan.',
+  'error.FIREWALL_NOT_REVERTED': 'Dengan perubahan ini, 7Server tidak bisa lagi masuk ke server ini lewat SSH, dan belum bisa dipastikan perubahannya sudah dibatalkan. Periksa server lewat konsol penyedia VPS-mu.',
   'error.WEBHOOK_URL_INVALID': 'URL webhook harus alamat http:// atau https:// yang lengkap.',
   'error.DISCORD_URL_INVALID': 'Ini bukan URL webhook Discord. Awalannya https://discord.com/api/webhooks/',
   'error.DISCORD_NOT_SET': 'Simpan dulu webhook Discord.',

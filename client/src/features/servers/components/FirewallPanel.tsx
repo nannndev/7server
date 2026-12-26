@@ -46,6 +46,20 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [toggling, setToggling] = useState(false);
+  // A change that could lock 7Server out: the answer takes a while, because it logs in again first.
+  const [checking, setChecking] = useState(false);
+
+  const checked = async (change: Promise<FirewallStatus>) => {
+    setChecking(true);
+    try {
+      setData(await change);
+    } catch (err) {
+      void loadFirewall(); // the change may have been undone
+      throw err;
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const loadFirewall = async () => {
     setLoading(true);
@@ -86,8 +100,8 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
 
     setToggling(true);
     try {
-      const res = await toggleFirewall(serverId, willEnable);
-      setData(res);
+      if (willEnable) await checked(toggleFirewall(serverId, true));
+      else setData(await toggleFirewall(serverId, false));
       toast.success(willEnable ? t('firewall.toggleEnabled') : t('firewall.toggleDisabled'));
     } catch (err: any) {
       toast.error(err.message || t('firewall.toggleFailed'));
@@ -102,14 +116,15 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
 
     setSubmitting(true);
     try {
-      const res = await addFirewallRule(serverId, {
+      const change = addFirewallRule(serverId, {
         port: port.trim(),
         protocol,
         action,
         fromIp: fromIp.trim() || undefined,
         comment: comment.trim() || undefined
       });
-      setData(res);
+      if (action === 'deny') await checked(change);
+      else setData(await change);
       toast.success(t('firewall.ruleAdded').replace('{port}', port));
       setShowAddForm(false);
       setPort('');
@@ -148,8 +163,7 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
     }
 
     try {
-      const res = await deleteFirewallRule(serverId, rule.number);
-      setData(res);
+      await checked(deleteFirewallRule(serverId, rule.number));
       toast.success(t('firewall.ruleDeleted').replace('{number}', String(rule.number)));
     } catch (err: any) {
       toast.error(err.message || t('firewall.deleteFailed'));
@@ -203,7 +217,7 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
                 variant={data.enabled ? 'outline' : 'default'}
                 size="sm"
                 onClick={handleToggle}
-                disabled={toggling}
+                disabled={toggling || checking}
                 className={`h-8 text-xs font-semibold ${
                   data.enabled ? 'text-amber-500 hover:text-amber-600 border-amber-500/30' : ''
                 }`}
@@ -224,6 +238,13 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
         </div>
       </div>
 
+      {checking && (
+        <div role="status" className="p-3 rounded-lg bg-[var(--muted)]/40 border border-[var(--border)] flex items-start gap-3 text-xs">
+          <RefreshCw className="w-4 h-4 shrink-0 mt-0.5 animate-spin" />
+          <p className="leading-relaxed">{t('firewall.checking')}</p>
+        </div>
+      )}
+
       {/* SSH Safeguard Banner */}
       {data && (
         <div className="p-3 rounded-lg bg-emerald-500/5 border border-emerald-500/20 flex items-start gap-3 text-xs">
@@ -238,7 +259,7 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
               </span>
             </div>
             <p className="text-[11px] text-[var(--muted-foreground)] leading-relaxed">
-              {t('firewall.sshSafeguardDesc').replace('{port}', String(data.sshPort))}
+              {t('firewall.sshSafeguardDesc').replace('{port}', String(data.sshPort))} {t('firewall.autoRevert')}
               {!data.sshSafe && (
                 <span className="text-amber-500 font-semibold block mt-0.5">
                   ⚠️ {t('firewall.sshSafeguardWarning').replace('{port}', String(data.sshPort))}
@@ -327,7 +348,7 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
             <Button type="button" variant="ghost" size="sm" onClick={() => setShowAddForm(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={submitting || !port}>
+            <Button type="submit" size="sm" disabled={submitting || checking || !port}>
               {submitting ? t('common.loading') : t('firewall.applyRule')}
             </Button>
           </div>
@@ -399,6 +420,7 @@ export default function FirewallPanel({ serverId, serverName }: FirewallPanelPro
                           variant="ghost"
                           size="icon"
                           onClick={() => handleDeleteRule(r)}
+                          disabled={checking}
                           className="h-7 w-7 text-[var(--muted-foreground)] hover:text-red-500"
                           title={t('firewall.deleteTitle')}
                         >
