@@ -6,9 +6,9 @@ import { isPython, pythonRunnerEnv } from './python.js';
 
 /** Bash: installs PM2 when it is missing, and the functions for the end of a deploy. */
 export const pm2Setup = `${pm2BootFunctions}
-if ! command -v pm2 >/dev/null 2>&1; then
-  command -v npm >/dev/null 2>&1 || { echo "pm2/npm not found: install Node.js from Software first"; exit 1; }
-  npm install -g pm2
+if ! PATH=$PM2_PATH command -v pm2 >/dev/null 2>&1; then
+  PATH=$PM2_PATH command -v npm >/dev/null 2>&1 || { echo "pm2/npm not found: install Node.js from Software first"; exit 1; }
+  env "PATH=$PM2_PATH" npm install -g pm2
 fi
 ${envLoaderFile}`;
 
@@ -69,7 +69,7 @@ if [ -d .next ] && echo ${sq(normalizedStartCmd)} | grep -qE '^(npm|pnpm|yarn|bu
   echo "exec next start -p ${s.port} -H 0.0.0.0" >> .7server-start.sh
 elif echo ${sq(normalizedStartCmd)} | grep -qE 'vite\\s+preview|astro\\s+preview'; then
   echo "exec ${normalizedStartCmd} --host 0.0.0.0 --port ${s.port}" >> .7server-start.sh
-elif [ -f dist/index.html ] && [ -f package.json ] && ! node -e 'process.exit(require("./package.json").scripts?.start ? 0 : 1)' 2>/dev/null; then
+elif [ -f dist/index.html ] && [ -f package.json ] && ! node -e 'process.exit((require("./package.json").scripts || {}).start ? 0 : 1)' 2>/dev/null; then
   echo "exec npx --yes serve -s dist -l tcp://0.0.0.0:${s.port}" >> .7server-start.sh
 else
   echo "exec ${normalizedStartCmd}" >> .7server-start.sh

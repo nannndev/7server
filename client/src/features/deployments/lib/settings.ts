@@ -13,6 +13,7 @@ export interface AppSettingsForm extends RunExtras, WebSettings {
   installCmd: string;
   buildCmd: string;
   startCmd: string;
+  nodeVersion: string;
   outputDir: string;
   postDeployCmd: string;
   port: string;
@@ -33,6 +34,7 @@ export const toForm = (s: Spec): AppSettingsForm => ({
   installCmd: s.installCmd,
   buildCmd: s.buildCmd,
   startCmd: s.startCmd,
+  nodeVersion: s.nodeVersion || '',
   outputDir: s.outputDir || '',
   postDeployCmd: s.postDeployCmd || '',
   port: String(s.port),
@@ -79,6 +81,7 @@ export const FIELD_LABELS = {
   installCmd: 'gitApp.installCmd',
   buildCmd: 'gitApp.buildCmd',
   startCmd: 'gitApp.startCmd',
+  nodeVersion: 'nodeVersion.label',
   outputDir: 'appSettings.outputDir',
   preDeployCmd: 'processes.release',
   postDeployCmd: 'appSettings.postDeployCmd',

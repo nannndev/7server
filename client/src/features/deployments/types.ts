@@ -73,6 +73,7 @@ export interface SavedDeployConfig {
     assetCaching?: boolean;
     exposure?: 'public' | 'tunnel' | 'none';
     engine: string;
+    nodeVersion?: string;
     env: Array<{ key: string; value: string }>;
     healthCheckPath?: string;
     healthCheckStatus?: string;

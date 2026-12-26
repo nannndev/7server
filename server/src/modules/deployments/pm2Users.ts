@@ -6,12 +6,14 @@
 export const pm2Functions = `# Whose PM2 runs the apps: the user behind sudo, or "self", the user running this script.
 PM2_USER=self
 if [ "$(id -u)" = 0 ] && [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != root ]; then PM2_USER=$SUDO_USER; fi
+# PM2 is shared by all apps, so it never runs on the Node.js version of one of them.
+PM2_PATH=$PATH
 user_home() { getent passwd "$1" | cut -d: -f6; }
 pm2_as() {
   local u=$1; shift
-  if [ "$PM2_USER" = self ]; then pm2 "$@"
-  elif [ "$u" = self ]; then env -u PM2_HOME "HOME=$(user_home root)" pm2 "$@"
-  else sudo -u "$u" -H env -u PM2_HOME "PATH=$PATH" pm2 "$@"; fi
+  if [ "$PM2_USER" = self ]; then env "PATH=$PM2_PATH" pm2 "$@"
+  elif [ "$u" = self ]; then env -u PM2_HOME "PATH=$PM2_PATH" "HOME=$(user_home root)" pm2 "$@"
+  else sudo -u "$u" -H env -u PM2_HOME "PATH=$PM2_PATH" pm2 "$@"; fi
 }
 # Older versions could also start an app in root's PM2. Asking would start root's daemon, so only when it runs.
 pm2_users() {
@@ -67,7 +69,7 @@ pm2_boot() {
   fi
   if ! pm2_boot_ready "$user" "$home"; then
     if [ "$(id -u)" = 0 ]; then
-      out=$(env -u PM2_HOME "HOME=$(user_home root)" pm2 startup systemd -u "$user" --hp "$home" 2>&1) || true
+      out=$(env -u PM2_HOME "PATH=$PM2_PATH" "HOME=$(user_home root)" pm2 startup systemd -u "$user" --hp "$home" 2>&1) || true
     fi
     if ! pm2_boot_ready "$user" "$home"; then
       [ -z "$out" ] || tail -n 5 <<< "$out"

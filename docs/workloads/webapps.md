@@ -74,11 +74,24 @@ When you select a repository (or a sub-folder of it), 7Server reads its manifest
 | **Go** | `go.mod` | PM2 (`./app`) | 8080 |
 | **Static** | none of the above | Static files | 3000 |
 
-For Node.js projects the package manager follows the lockfile (npm, pnpm, Yarn or Bun). See [Lockfiles](#lockfiles). The wizard also reads the Node version the repo asks for (`engines.node`, `.nvmrc` or `.node-version`).
+For Node.js projects the package manager follows the lockfile (npm, pnpm, Yarn or Bun). See [Lockfiles](#lockfiles). The Node.js version can be set per app. See [Node.js version](#node-js-version).
 
 Every Python app gets its own virtualenv in `.venv`, so apps on one server can use different package versions. Install, build, start and post-deploy commands all run inside it: `python` and `pip` are the ones of the app. The install command follows the lockfile (`uv.lock`, `poetry.lock` or `Pipfile`, otherwise `requirements.txt`), and Uvicorn or Gunicorn is added when the project does not list it. If the start command cannot be detected, the wizard asks for it.
 
 A compose file that only runs supporting services (a database or cache, no build) next to a Node.js or PHP app is treated as a **sidecar**: the app is deployed normally and `docker compose up -d` starts those services first.
+
+### Node.js version
+
+Every app can have a Node.js version of its own, in the wizard or later in **App Settings**. It is used for install, build, start, workers and scheduled jobs. Other apps, and the Node.js of the server, stay as they are.
+
+- **What to enter:** `22` or `22.11` for the newest release of it, looked up at every deploy, or `22.11.0` for exactly that one. Empty means the version of the server.
+- **Filled in for you:** the wizard takes the version from `.nvmrc` or `.node-version`. Without those it picks one that fits `engines.node` in `package.json`: the major version of the server if possible, otherwise the newest long-term release.
+- **Warnings:** the wizard and the deploy log say when the version does not fit `engines.node`. The form also says when a version no longer gets security fixes.
+- **Changing it** takes effect with the next deploy. If that deploy fails, the app goes back to the version it had.
+
+7Server downloads each version from nodejs.org, checks it against the published checksum and keeps it in `/opt/7server/node` (about 200 MB each). A successful deploy of any app deletes the versions that no app has used for a day. PM2 is shared by all apps and always runs on the Node.js of the server, so that one is still needed.
+
+Docker and Nixpacks apps get their Node.js version from the image instead.
 
 ### Lockfiles
 
@@ -169,7 +182,7 @@ Under **Configure & Build** you choose how the app is reached:
 
 The live view shows these pipeline stages with the streamed log:
 
-0. **Install Server Software** (only when something is missing): git, Node.js, PM2, Docker/Compose, Nginx, Certbot, PHP/Composer, Python or Go, depending on the app. Node.js is upgraded when it is older than the major version the repo asks for. On a non-root user, 7Server asks for the sudo password once (and can save it).
+0. **Install Server Software** (only when something is missing): git, Node.js, PM2, Docker/Compose, Nginx, Certbot, PHP/Composer, Python or Go, depending on the app. The Node.js of the server is only upgraded for an app without a [version of its own](#node-js-version) that asks for a newer one. On a non-root user, 7Server asks for the sudo password once (and can save it).
 1. **Clone Git Repository**: shallow clone into `/var/www/<app>`. A redeploy fetches the branch and resets to it. An existing folder that is not a git checkout is never overwritten.
 2. **Inject Environment (.env)**: writes `.env` as described above.
 3. **Install Dependencies**

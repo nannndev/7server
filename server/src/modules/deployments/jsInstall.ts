@@ -1,10 +1,8 @@
 // Installs Node.js dependencies exactly as the lockfile says, with the package manager version the project asks for.
 import { sq } from '../../databases/shell.js';
 import { commandsOf } from './processes.js';
+import { NODE_TOOLS_DIR as TOOLS_DIR, putOnAppPath } from './nodeVersion.js';
 import type { DeploySpec } from './types.js';
-
-/** Package manager versions, shared by the apps of a server. */
-const TOOLS_DIR = '/opt/7server/node';
 
 export const usesJsTools = (s: DeploySpec) =>
   s.engine !== 'docker' && s.engine !== 'nixpacks' && /\b(npm|npx|pnpm|pnpx|yarn|bun|bunx)\b/.test(commandsOf(s));
@@ -31,7 +29,7 @@ const LOCK_FLAGS = /--(no-)?(frozen-lockfile|immutable|prefer-frozen-lockfile)(=
 
 /**
  * Bash that finds the package manager (JS_PM), its lockfile (JS_LOCK, empty without one) and puts the right version first
- * on PATH, for this deploy and in .7server-path.sh for the start script. Runs in the app's folder.
+ * on PATH of the app. Runs in the app's folder.
  */
 export function jsToolsSetup(s: DeploySpec, appDir: string): string {
   const parsed = parseJsInstall(s.installCmd);
@@ -86,10 +84,13 @@ elif [ -n "$JS_LOCK" ]; then
 fi
 if [ "$JS_PM" = yarn ] && command -v yarn >/dev/null 2>&1 && grep -qs '^yarnPath:' "$PWD/.yarnrc.yml" "$JS_ROOT/.yarnrc.yml"; then
   JS_VERSION= # the repository brings its own Yarn, which any installed one runs
-elif [ -z "$JS_VERSION" ] && ! command -v "$JS_PM" >/dev/null 2>&1; then
+elif [ -z "$JS_VERSION" ] && ! (cd / && "$JS_PM" --version) >/dev/null 2>&1; then
+  # Not installed, or too new for the Node.js version of this app.
   JS_VERSION=latest
+  if [ "$JS_PM" = pnpm ]; then
+    case "$(node -v 2>/dev/null || true)" in v16.*|v17.*) JS_VERSION=8 ;; v14.*|v15.*) JS_VERSION=7 ;; esac
+  fi
 fi
-rm -f .7server-path.sh
 if [ -n "$JS_VERSION" ]; then
   JS_TOOL=${TOOLS_DIR}/$JS_PM-$JS_VERSION
   if [ ! -d "$JS_TOOL" ]; then
@@ -103,8 +104,7 @@ if [ -n "$JS_VERSION" ]; then
 npm_config_cache=${TOOLS_DIR}/.cache npm install --prefix "$new" --no-audit --no-fund --loglevel=error "$JS_PACKAGE@$JS_VERSION" || { rm -rf "$new"; echo "Could not install $JS_PACKAGE $JS_VERSION, the version this project uses."; exit 1; }
 if [ -d "$JS_TOOL" ]; then rm -rf "$new"; else mv -T "$new" "$JS_TOOL" 2>/dev/null || rm -rf "$new"; fi'
   fi
-  echo "export PATH=$JS_TOOL/node_modules/.bin:\\$PATH" > .7server-path.sh
-  . ./.7server-path.sh
+  ${putOnAppPath('$JS_TOOL/node_modules/.bin')}
 fi`;
 }
 

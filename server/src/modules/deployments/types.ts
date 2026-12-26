@@ -1,5 +1,6 @@
 import { badRequest } from '../../http/errors.js';
 import { parseStatusRanges } from './health.js';
+import { parseNodeVersion } from './nodeVersion.js';
 import { parseWatchPaths } from './pushFilter.js';
 import { parseCommand, parseJobs, parseProcesses } from './processes.js';
 
@@ -67,7 +68,8 @@ export interface DeploySpec {
   tunnelName?: string;
   engine: DeployEngine;
   env: Array<{ key: string; value: string }>;
-  nodeMajor?: number;
+  nodeMajor?: number; // the lowest one the repository asked for when the app was created
+  nodeVersion?: string; // "22", "22.11" or "22.11.0", for this app only; the server's when empty
   composeSidecar?: boolean;
   healthCheckPath?: string;
   healthCheckStatus?: string; // e.g. "2xx,404"; default depends on the path
@@ -137,6 +139,7 @@ export function parseDeploySpec(body: any): DeploySpec {
   const exposure: ExposureType = body?.exposure === 'tunnel' ? 'tunnel' : body?.exposure === 'none' ? 'none' : 'public';
   const tunnelName = str(body?.tunnelName);
   const nodeMajor = Number.isInteger(body?.nodeMajor) && body.nodeMajor >= 4 && body.nodeMajor < 100 ? body.nodeMajor : undefined;
+  const nodeVersion = parseNodeVersion(body?.nodeVersion);
   let healthCheckPath = str(body?.healthCheckPath);
   if (healthCheckPath) {
     if (!healthCheckPath.startsWith('/')) healthCheckPath = `/${healthCheckPath}`;
@@ -172,6 +175,7 @@ export function parseDeploySpec(body: any): DeploySpec {
     tunnelName,
     engine,
     env,
+    ...(nodeVersion ? { nodeVersion } : {}),
     ...(aliases.length ? { aliases } : {}),
     ...(maxUploadMb ? { maxUploadMb } : {}),
     ...(requestTimeout ? { requestTimeout } : {}),

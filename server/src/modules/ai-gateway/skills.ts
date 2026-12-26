@@ -26,7 +26,7 @@ Workers are named <app>.<worker>-<n> in PM2, 7server-<app>.<worker>-<n> as conta
 Nginx site is /etc/nginx/sites-available/7server-<app> (symlinked into sites-enabled), certificates via certbot --nginx.
 Diagnose in this order: git -C /var/www/<app> log --oneline -3; pm2 jlist / pm2 logs <app> --lines 50 --nostream (or docker logs --tail 50 7server-<app>);
 ss -ltnp | grep :<port>; curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:<port>/; nginx -t; tail -n 50 /var/log/nginx/error.log.
-Common causes: Node older than package.json "engines" (EBADENGINE, then build failures), missing build step before start, app listening on a different port than the Nginx proxy_pass, PORT not read from env, DNS not pointing at the server (certbot fails).
+Common causes: Node older than package.json "engines" (EBADENGINE, then build failures; each app can have its own version in its settings, so do not upgrade the server's for one app), missing build step before start, app listening on a different port than the Nginx proxy_pass, PORT not read from env, DNS not pointing at the server (certbot fails).
 Redeploy = fetch + reset to the branch, install, build, pm2 restart <app>. Never print .env contents.`
   },
   {
