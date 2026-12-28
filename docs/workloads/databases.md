@@ -9,11 +9,17 @@ Interact directly with your server databases—including database engines runnin
 
 ## Supported Engines
 
-- **PostgreSQL**: Query editor, table inspector, schema diagrams, and index performance.
+- **PostgreSQL**: Query editor, table and index inspector, and schema diagrams.
 - **MySQL / MariaDB**: Database browser, table records view, and SQL console.
 - **MongoDB**: Collection browser, document viewer, and JSON query runner.
-- **Redis**: Key-value inspector, TTL watcher, memory statistics, and Redis CLI.
+- **Redis**: Keys with their type, value and TTL, and a console for Redis commands.
 - **SQLite**: Local file inspection, schema analyzer, and lightweight queries.
+
+---
+
+## Read-Only Until You Allow Changes
+
+A new connection can only read. Queries that change data (`INSERT`, `UPDATE`, `DELETE` and schema changes) work after you allow them in the settings of the connection. Users with the **Viewer** role can always only read. See [Roles & Scopes](../security/rbac.md).
 
 ---
 

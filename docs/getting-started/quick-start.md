@@ -3,7 +3,7 @@
 Get 7Server up and running on your local machine or dedicated management node in less than two minutes.
 
 ::: tip Prerequisites
-- **Node.js 20+** or **22+**
+- **Node.js 22.13** or newer
 - **npm** or **pnpm**
 - SSH access (`user`, `host`, and password or private key) to at least one Linux VPS.
 :::
@@ -44,25 +44,19 @@ The process launches:
 
 ---
 
-## 3. Initial Login & Password
+## 3. Create the Admin Account
 
-When running for the first time, 7Server automatically provisions the SQLite database (`server/data/7server.db`) and generates a secure initial administrator password:
+There is no default password. Open [http://localhost:3000](http://localhost:3000) and choose a username and a password of at least 8 characters for the first admin.
 
-```bash
-# View your auto-generated admin password:
-cat server/data/dashboard.password
-```
+When you open the dashboard from another machine, it also asks for a 6-digit setup code. 7Server prints it in its terminal, so a stranger can't claim a dashboard that has just been started.
 
-Open your browser to [http://localhost:3000](http://localhost:3000):
-- **Username**: `admin`
-- **Password**: *(The string found in `server/data/dashboard.password`)*
-
-::: info Customizing Initial Password
-You can override the initial administrator password by exporting `DASHBOARD_PASSWORD` in your environment before startup:
+::: info Without the browser step
+Start 7Server with `DASHBOARD_PASSWORD` to create the user `admin` with that password:
 ```bash
 export DASHBOARD_PASSWORD="YourStrongCustomPasswordHere"
 npm run dev
 ```
+It only counts while there is no user yet.
 :::
 
 ---

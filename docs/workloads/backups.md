@@ -10,9 +10,8 @@ Protecting server data is an essential operation. 7Server provides an automated 
 ## Backup Types
 
 1. **Database Dumps**:
-   - Automated `pg_dump` for PostgreSQL
-   - Automated `mysqldump` for MySQL / MariaDB
-   - Compressed archive generation (`.sql.gz`)
+   - MySQL and MariaDB (`mysqldump`), PostgreSQL (`pg_dump`) and MongoDB (`mongodump`), compressed
+   - Redis (`dump.rdb`) and SQLite files
 2. **Directory & Configuration Archives**:
    - Compress application folders, `/etc/nginx/`, or Docker volume directories into `.tar.gz`.
 
@@ -48,5 +47,5 @@ A scheduled profile runs from 7Server itself, so nothing is added to the crontab
 
 - **Retention Limits**: Configure retention windows (e.g. keep last 7 daily backups, prune older archives automatically to save disk space).
 - **One-Click Download**: Download backups directly to your local computer over SFTP.
-- **One-Click Restore**: Restore databases or archives back into the target server with safety verification checks.
+- **One-Click Restore**: Restore databases or archives back into the target server, after you confirm that the data there is overwritten.
 

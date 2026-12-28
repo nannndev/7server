@@ -9,7 +9,7 @@ Cloudflare Worker gratis (100.000 requests/hari) untuk memantau jumlah instance 
 ### Opsi A: Lewat Dashboard Cloudflare (Paling Cepat / Tanpa CLI)
 1. Buka [dash.cloudflare.com](https://dash.cloudflare.com) &rarr; **Workers & Pages** &rarr; **Create application** &rarr; **Create Worker**.
 2. Beri nama: `sevenserver-telemetry` &rarr; Klik **Deploy**.
-3. Klik **Edit code**, lalu copy-paste seluruh isi file [worker.js](file:///Users/yubidev/Documents/7server/telemetry-worker/worker.js) ke dalam editor Cloudflare &rarr; Klik **Deploy**.
+3. Klik **Edit code**, lalu copy-paste seluruh isi file [worker.js](worker.js) ke dalam editor Cloudflare &rarr; Klik **Deploy**.
 4. (Opsional untuk simpan data permanen):
    - Di menu sebelah kiri: **KV** &rarr; **Create namespace** beri nama `STATS_KV`.
    - Kembali ke Worker `sevenserver-telemetry` &rarr; **Settings** &rarr; **Variables** &rarr; **KV Namespace Bindings** &rarr; **Add binding**:

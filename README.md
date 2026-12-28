@@ -28,6 +28,8 @@
 - **AI copilot and gateway.** Ask about a server with selectable agent personalities, let the agent run commands (read-only directly, changes wait for your OK), or test models in the live Playground. Use your own API keys or Claude, ChatGPT, Copilot, Gemini subscriptions with fallback combos, per-key rate/budget/expiry policies, cost analytics, and OpenAI/Anthropic-compatible endpoints (`/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages`).
 - **Users and roles.** Admin, operator and viewer roles, per-server access, sessions and an audit log.
 
+Guides for all of this, in English and Indonesian: [nannndev.github.io/7server](https://nannndev.github.io/7server/).
+
 ## Screenshots
 
 Every page comes in dark and light; GitHub shows the one matching your theme.
@@ -114,29 +116,29 @@ irm https://raw.githubusercontent.com/nannndev/7server/main/install.ps1 | iex
 ### Docker
 
 ```bash
-cp .env.docker.example .env  # optional settings
 docker compose up -d
 ```
 
-Or use the published image: `ghcr.io/nannndev/7server:latest` (also `:0.1`, `:0.1.1`, …), for `linux/amd64` and `linux/arm64`.
+This uses the published image `ghcr.io/nannndev/7server:latest` (also `:0.1`, `:0.1.1`, …), for `linux/amd64` and `linux/arm64`.
 
-- Data (`7server.db` and `secret.key`) lives in the `7server-data` volume. Updating the image never touches it.
-- The port is published on `127.0.0.1` only. To reach it from elsewhere, put nginx or Caddy with HTTPS in front and set `TRUST_PROXY` in `.env` (`172.16.0.0/12` for nginx on the same host).
+- Settings go under `environment:` in `docker-compose.yml`. [`.env.docker.example`](.env.docker.example) explains them.
+- Data (`7server.db` and `secret.key`) lives in the `sevenserver_data` volume. Updating the image never touches it.
+- The port is published on all interfaces, and Docker's own firewall rules can bypass UFW. On a public server, change it to `127.0.0.1:5001:5001`, put nginx or Caddy with HTTPS in front, and set `TRUST_PROXY` (`172.16.0.0/12` for nginx on the same host).
 - AI gateway: inside the container, Docker bridge addresses are not trusted as local callers, since a published port can make internet traffic look like it comes from the bridge. Set `AI_GATEWAY_TRUST_DOCKER_BRIDGE=1` only if everything on the bridge is trusted.
-- Locked out: `docker compose exec 7server node --import tsx src/resetPassword.ts admin`.
-- Update: `git pull && docker compose up -d --build`, or pull a newer image.
+- Locked out: `docker exec -it 7server node --import tsx src/resetPassword.ts admin`.
+- Update: `docker compose pull && docker compose up -d`.
 - The image holds no data or secrets, runs as a non-root user and has a healthcheck.
 
 ### First run
 
-There is no default password. Open the dashboard and create the admin account. From another machine you are also asked for a 6-digit setup code, printed in the terminal (or `docker compose logs 7server`). To skip the browser step, start with `DASHBOARD_PASSWORD=…` and the `admin` user is created with that password.
+There is no default password. Open the dashboard and create the admin account. From another machine you are also asked for a 6-digit setup code, printed in the terminal (or `docker logs 7server`). To skip the browser step, start with `DASHBOARD_PASSWORD=…` and the `admin` user is created with that password.
 
 ### Backups
 
 Back up `7server.db` **and** `secret.key` together. Without the key the SSH credentials in the database can't be decrypted.
 
 ```bash
-docker run --rm -v 7server-data:/data -v "$PWD":/backup alpine tar czf /backup/7server-backup.tgz -C /data .
+docker run --rm --volumes-from 7server -v "$PWD":/backup alpine tar czf /backup/7server-backup.tgz -C /data .
 ```
 
 ## Development
@@ -146,6 +148,7 @@ npm run dev       # API on :5001, dashboard on :3000 (with hot reload)
 npm run dev:all   # also the landing page on :3001
 npm test          # every *.test.ts in server/ and client/
 npm install && npm run lint   # ESLint, as in CI
+npm run check:links           # dead links in the README and docs, as in CI
 ```
 
 ```
@@ -161,7 +164,7 @@ landing/       the project website
 packages/npm/  the @nannndev/7server npm package (bundled server + built dashboard)
 ```
 
-Architecture notes: [backend](docs/backend-architecture.md), [frontend](docs/frontend-architecture.md), [roles and access](docs/rbac-and-access.md).
+Architecture notes (in Indonesian): [backend](docs/internals/backend-architecture.md), [frontend](docs/internals/frontend-architecture.md), [roles and access](docs/internals/rbac-and-access.md).
 
 ## Releases
 

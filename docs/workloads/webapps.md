@@ -153,7 +153,7 @@ They used to run on the server and now run in the app's container. A command tha
 3. **Written with 0600 permissions**: on deploy, the variables are written to `.env` in the app folder, readable only by its owner. Keys from the repo's `.env.example` that you did not fill in keep their example value; your values win.
 4. **Values arrive unchanged**: characters such as `&`, `$`, `;`, quotes and line breaks (private keys) reach the app exactly as entered, with PM2, Docker and Compose. `.env` is read, never executed. Two things have a meaning, as in any `.env` file: quotes around a whole value are not part of it, and `${NAME}` is replaced when `NAME` is another variable of the app.
 5. **Unreadable files stop the deploy**: a quote that is never closed is reported with its line number instead of starting the app with half its variables.
-4. **Port and host defaults**: `PORT` and `HOST=0.0.0.0` (plus the Nuxt/Nitro equivalents) are added unless you set them yourself.
+6. **Port and host defaults**: `PORT` and `HOST=0.0.0.0` (plus the Nuxt/Nitro equivalents) are added unless you set them yourself.
 
 ---
 
@@ -168,7 +168,7 @@ They used to run on the server and now run in the app's container. A command tha
 
 Under **Configure & Build** you choose how the app is reached:
 
-- **Public domain**: Nginx serves the domain and Certbot requests a certificate. While you type the domain, a [DNS pre-flight check](/workloads/cloudflare-tunnel#dns-pre-flight-check) shows whether it already points at the server.
+- **Public domain**: Nginx serves the domain and Certbot requests a certificate. While you type the domain, a [DNS pre-flight check](/workloads/cloudflare-tunnel#dns-pre-flight-validation) shows whether it already points at the server.
 - **Cloudflare Tunnel**: the hostname is added to the server's `cloudflared` ingress config and routed in Cloudflare DNS. See [Cloudflare Tunnel](/workloads/cloudflare-tunnel). This mode is preselected when `cloudflared` is running and the server's address is private or a Tailscale IP.
 - **Other domains**: next to the main domain, an app can have up to 20 other domains. The wizard suggests the `www` version (or the one without it) with one click. With **Redirect to the main domain**, visitors are sent there and keep the path; without it, the domain shows the app itself. This works for a public domain and for a tunnel.
 - **None**: no domain. The app is served directly on its port (it is started with `HOST=0.0.0.0`), and static sites get an Nginx server block on that port.

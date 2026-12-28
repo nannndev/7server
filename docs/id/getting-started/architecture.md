@@ -18,5 +18,5 @@ Tidak seperti panel konvensional yang mewajibkan instalasi binary dengan hak aks
 Semua data sensitif dienkripsi sebelum ditulis ke penyimpanan:
 
 - **Password & Private Key SSH**: Dienkripsi menggunakan **AES-256-GCM** dengan tag otentikasi untuk mencegah manipulasi data.
-- **Kunci Master**: Disimpan pada file `server/data/.secret_key` dengan izin ketat (`chmod 600`).
+- **Kunci Master**: Disimpan pada file `server/data/secret.key` dengan izin ketat (`chmod 600`).
 

@@ -6,7 +6,7 @@ export default defineConfig({
   description: 'Self-hosted, agentless multi-server control plane & AI SRE copilot documentation',
   cleanUrls: true,
   lastUpdated: true,
-  ignoreDeadLinks: true,
+  ignoreDeadLinks: 'localhostLinks',
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/7server/favicon.svg' }],
     ['link', { rel: 'alternate icon', type: 'image/png', href: '/7server/favicon.png' }],
@@ -111,6 +111,7 @@ export default defineConfig({
         nav: [
           { text: 'Panduan', link: '/id/getting-started/introduction' },
           { text: 'Manajemen Server', link: '/id/servers/overview' },
+          { text: 'Aplikasi & Layanan', link: '/id/workloads/docker' },
           { text: 'AI Gateway', link: '/id/ai/gateway' },
           { text: 'Keamanan & RBAC', link: '/id/security/rbac' },
           { text: 'Changelog', link: '/id/changelog' }
@@ -134,6 +135,18 @@ export default defineConfig({
               { text: 'Telemetri Real-time', link: '/id/servers/telemetry' },
               { text: 'Web Terminal', link: '/id/servers/terminal' },
               { text: 'Firewall Terpusat (UFW)', link: '/id/servers/firewall' },
+            ]
+          },
+          {
+            text: 'Aplikasi & Layanan',
+            collapsed: false,
+            items: [
+              { text: 'Docker & Compose Stack', link: '/id/workloads/docker' },
+              { text: 'Aplikasi Web, Nginx & SSL', link: '/id/workloads/webapps' },
+              { text: 'Cloudflare Tunnel', link: '/id/workloads/cloudflare-tunnel' },
+              { text: 'Database Workbench', link: '/id/workloads/databases' },
+              { text: 'Backup & Jadwal Retensi', link: '/id/workloads/backups' },
+              { text: 'Systemd, PM2 & Cron', link: '/id/workloads/processes-cron' },
             ]
           },
           {

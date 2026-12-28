@@ -189,6 +189,52 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 
 ---
 
+## v0.5.0 — Two-Factor Login, Cancelling Deploys & a Windows Installer
+
+### Security
+- **Two-factor login (TOTP)** with an authenticator app and recovery codes. `7server reset-2fa` turns it off for a user who is locked out.
+- The browser session is an `HttpOnly` cookie, with protection against requests from other sites (CSRF).
+- Repeated failed logins are blocked for longer and longer.
+- Strict security headers, and terminal connections that need a ticket that works once.
+
+### Deploy
+- **Cancel a deploy or a background task** while it runs. The processes on the server are stopped too.
+- **Auto-deploy webhooks** can be registered on GitHub from the dashboard.
+- **Nixpacks** builds apps that have no Dockerfile.
+- Compose services behind a profile, such as developer tools, stay off unless you enable them. MinIO images that are no longer published are replaced.
+
+### Installing
+- **Windows installer**: `install.ps1` in PowerShell, without Docker.
+- **`7server update`** updates an installation on every platform.
+- The npm package is now `@nannndev/7server`.
+
+---
+
+## v0.4.0 — Redeploy & Rollback, More Alert Channels & Cloudflare for Copilot
+
+### Deploy
+- **Saved deploy settings** with encrypted env variables, **Redeploy**, a deploy history and **rollback** to an earlier commit.
+- **Auto-deploy** on every push to GitHub, a health check path of your own, and a command that runs after the deploy.
+- Live app logs and an editor for `.env`.
+- The **Apps** tab shows whether each app is running.
+- Fixed: redeploying a Compose stack no longer deletes its volumes, and the cleanup no longer removes containers of other apps.
+
+### Monitoring
+- **Telegram** and **custom webhooks** next to Discord, with a choice per kind of alert.
+- **Alert history** in which alerts can be acknowledged.
+- A notice in the dashboard when a new version is out.
+
+### AI
+- **Cloudflare for Copilot**: with an API token, Copilot can read and change DNS records, tunnels, SSL settings and the cache. Changes wait for your approval.
+- **AI Gateway**: turn single accounts and keys on or off, add your own model IDs, try models in the Playground, and see usage and cost. DeepInfra and SambaNova are new providers.
+
+### Security and installing
+- A **deploy user** without root rights that owns `/var/www`, created with one click in the **Security** tab.
+- Fixed: the login stayed locked after the 60 seconds were over.
+- **Linux installer** (`install.sh`) and a **Homebrew** tap.
+
+---
+
 ## v0.3.1 — Universal AI Gateway 2.0, Multi-Account Rotation, Custom `SKILL.md` & `/compact`
 
 ### Universal AI Gateway (27 Built-In Providers)

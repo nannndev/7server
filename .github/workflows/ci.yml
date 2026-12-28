@@ -56,9 +56,11 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: docs/package-lock.json
+      - name: Links in the README and docs
+        run: npm run check:links
       - run: npm ci --no-audit --no-fund
         working-directory: docs
-      - run: npm run build # also fails on a dead link between pages
+      - run: npm run build
         working-directory: docs
 
   landing:

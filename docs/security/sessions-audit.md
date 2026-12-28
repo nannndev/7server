@@ -18,10 +18,10 @@ The **Active Sessions** panel (`#/users?tab=sessions`) displays all currently au
 
 ## Per-User Audit Logs
 
-Every critical change across 7Server is permanently logged into the SQLite database:
-- User identity (`user.username` or `system`)
-- Action type (`server.create`, `docker.restart`, `firewall.add_rule`, `user.login`)
-- Target server and client IP
+Every action that changes something, every login (failed ones too), and every terminal session is logged into the SQLite database. The newest 50,000 entries are kept:
+- User and role
+- The API call (such as `POST /api/servers/…/docker/container`) and what it did
+- Client IP
 - Timestamp and HTTP status code
 
 ### Exporting to CSV
