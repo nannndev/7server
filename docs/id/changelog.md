@@ -27,6 +27,9 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 - Error dari GitHub dan notifikasi percobaan yang gagal kini menyebutkan masalahnya.
 - Saat langkah dua faktor terlalu lama, layar login menjelaskannya, bukan menyebut kodenya salah.
 
+### Update di Linux
+- **`7server update` kini me-restart service serta mempertahankan port, host, dan perubahanmu sendiri di dalamnya.** Sebelumnya versi lama tetap berjalan sampai restart berikutnya, dan service dikembalikan ke port 5001 di semua alamat.
+
 ---
 
 ## v0.10.0 — Metrik Setahun, SSH Lebih Cepat & Layar Login Baru
