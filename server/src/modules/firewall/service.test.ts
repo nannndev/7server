@@ -29,6 +29,16 @@ assert.equal(rules[0].comment, 'web');
 assert.deepEqual(sshRules(rules, { host: '203.0.113.5', port: 22 }).map((r) => r.number), [2]);
 assert.deepEqual(sshRules(rules, { host: '2001:db8::1', port: 22 }).map((r) => r.number), [10]);
 
+// Outgoing rules, forwarded traffic and rules for an IPv6 address do not let IPv4 connections in.
+const others = parseUfwRules(`[ 1] 22/tcp                     ALLOW OUT   Anywhere                   (out)
+[ 2] 22                         ALLOW FWD   Anywhere
+[ 3] 22/tcp                     ALLOW IN    2001:db8::1
+[ 4] 22/tcp                     ALLOW IN    10.0.0.0/8`, 22);
+assert.deepEqual(others.map((r) => [r.action, r.from, r.isV6, r.isSsh]), [
+  ['ALLOW OUT', 'Anywhere', false, false], ['ALLOW FWD', 'Anywhere', false, false], ['ALLOW IN', '2001:db8::1', true, true], ['ALLOW IN', '10.0.0.0/8', false, true]
+]);
+assert.deepEqual(sshRules(others, { host: '203.0.113.5', port: 22 }).map((r) => r.number), [4]);
+
 // Input ends up in a root shell.
 assert.equal(buildRuleCommand('allow', '8080', 'tcp', '10.0.0.0/8', "it's; $(id)"), "ufw allow proto tcp from 10.0.0.0/8 to any port 8080 comment 'its; $(id)'");
 assert.equal(buildRuleCommand('deny', 53, 'any'), 'ufw deny 53');

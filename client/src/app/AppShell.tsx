@@ -35,6 +35,7 @@ const FileManagerModal = lazyPart(() => import('@/features/files/components/File
 const ProcessServiceModal = lazyPart(() => import('@/features/processes/components/ProcessServiceModal'));
 const BatchCommandModal = lazyPart(() => import('@/features/terminal/components/BatchCommandModal'));
 const MonitoringPage = lazyPart(() => import('@/features/monitoring/components/MonitoringPage'));
+const FirewallPage = lazyPart(() => import('@/pages/FirewallPage'));
 const AiGatewayPage = lazyPart(() => import('@/pages/AiGatewayPage'));
 const UsersPage = lazyPart(() => import('@/pages/UsersPage'));
 const IntegrationsPage = lazyPart(() => import('@/pages/IntegrationsPage'));
@@ -218,6 +219,8 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
                 onTabChange={(t) => navigate({ page: 'users', tab: t })}
                 servers={servers}
               />
+            ) : route.page === 'firewall' ? (
+              <FirewallPage servers={servers} loadingServers={loading} onOpenServer={(s) => openManageServer(s, 'security')} />
             ) : route.page === 'integrations' ? (
               <IntegrationsPage />
             ) : route.page === 'server' ? (

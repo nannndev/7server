@@ -434,6 +434,7 @@ export interface UfwRule {
 }
 
 export interface FirewallStatus {
+  installed: boolean;
   enabled: boolean;
   defaultIncoming: string;
   defaultOutgoing: string;
@@ -450,6 +451,25 @@ export const addFirewallRule = async (
   rule: { port: number | string; protocol?: 'tcp' | 'udp' | 'any'; action?: 'allow' | 'deny'; fromIp?: string; comment?: string }
 ): Promise<FirewallStatus> =>
   unwrap<FirewallStatus>(await apiFetch(`${API_BASE}/servers/${serverId}/firewall/rules`, jsonPost(rule)), 'Failed to add firewall rule');
+
+export interface RuleInput {
+  action: 'allow' | 'deny';
+  port: string;
+  protocol: 'tcp' | 'udp' | 'any';
+  fromIp?: string;
+}
+
+/** What a set of rules changes on one server. `rule`: the rule that is replaced, or the older one that decides first. */
+export interface RuleSetPlan {
+  enabled: boolean;
+  changes: { command: string; state: 'new' | 'same' | 'replaces' | 'useless'; rule?: string }[];
+}
+
+export const planRuleSet = async (serverId: string, rules: RuleInput[]) =>
+  unwrap<RuleSetPlan>(await apiFetch(`${API_BASE}/servers/${serverId}/firewall/rule-set/preview`, jsonPost({ rules })));
+
+export const applyRuleSet = async (serverId: string, rules: RuleInput[]) =>
+  unwrap<RuleSetPlan>(await apiFetch(`${API_BASE}/servers/${serverId}/firewall/rule-set`, jsonPost({ rules })));
 
 export const deleteFirewallRule = async (serverId: string, ruleNumber: number): Promise<FirewallStatus> =>
   unwrap<FirewallStatus>(await apiFetch(`${API_BASE}/servers/${serverId}/firewall/rules/${ruleNumber}`, { method: 'DELETE' }), 'Failed to delete firewall rule');

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard, LayoutGrid, Box, Network, Activity, Server, Plus, Bell, Globe, ScrollText,
   PanelLeftClose, PanelLeftOpen, Sun, Moon, Search, X, Bot, ShieldCheck,
-  ArrowUpDown, ChevronUp, ChevronDown, Pencil, FolderGit2, Shuffle, CircleDot, Rows3
+  ArrowUpDown, ChevronUp, ChevronDown, Pencil, FolderGit2, Shuffle, CircleDot, Rows3, Shield
 } from 'lucide-react';
 import type { ThemeTransitionPattern } from '@/shared/hooks/useTheme';
 import { ServerItem } from '@/features/servers/types';
@@ -289,6 +289,8 @@ export default function Sidebar(p: SidebarProps) {
               ))}
             </div>
           )}
+
+          <Item rail={rail} tip={tipProps} active={p.route.page === 'firewall'} onClick={() => go({ page: 'firewall' })} icon={Shield} label={t('nav.firewall')} />
 
           <Section rail={rail}
             title={t('nav.servers', { n: p.servers.length })}

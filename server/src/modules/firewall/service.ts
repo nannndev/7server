@@ -5,7 +5,8 @@ import { sq } from '../../databases/shell.js';
 import { badRequest, problem } from '../../http/errors.js';
 import { messageText } from '../../http/messages.js';
 import { onTrial, oneAtATime } from './autoRevert.js';
-import { FirewallRule, FirewallStatus, RulePreview } from './types.js';
+import { ruleChanges } from './ruleSet.js';
+import { FirewallRule, FirewallStatus, RuleInput, RulePreview, RuleSetPlan } from './types.js';
 
 type RuleAction = 'allow' | 'deny';
 type Proto = 'tcp' | 'udp' | 'any';
@@ -24,7 +25,8 @@ export function ruleCoversPort(to: string, port: number): boolean {
   });
 }
 
-const letsIn = (r: Pick<FirewallRule, 'action'>) => /^(ALLOW|LIMIT)/i.test(r.action);
+// Not ALLOW OUT or ALLOW FWD: those say nothing about connections to the server.
+const letsIn = (r: Pick<FirewallRule, 'action'>) => /^(ALLOW|LIMIT)( IN)?$/i.test(r.action);
 
 /** Rules 7Server's own SSH connection depends on. IPv4 and IPv6 rules are separate: a v6 rule doesn't let IPv4 in. */
 export function sshRules(rules: FirewallRule[], server: Pick<ServerCredentials, 'host' | 'port'>): FirewallRule[] {
@@ -36,32 +38,34 @@ export function sshRules(rules: FirewallRule[], server: Pick<ServerCredentials, 
 export function parseUfwRules(raw: string, sshPort: number): FirewallRule[] {
   const rules: FirewallRule[] = [];
   for (const line of raw.split('\n')) {
-    const m = line.match(/^\s*\[\s*(\d+)\]\s+(.*?)\s+((?:ALLOW|DENY|REJECT|LIMIT)(?: (?:IN|FWD))?)\s+(.*?)(?:\s+#\s*(.*))?$/i);
+    const m = line.match(/^\s*\[\s*(\d+)\]\s+(.*?)\s+((?:ALLOW|DENY|REJECT|LIMIT)(?: (?:IN|OUT|FWD))?)\s+(.*?)(?:\s+#\s*(.*))?$/i);
     if (!m) continue;
     const to = m[2].trim();
-    const from = m[4].trim();
+    const from = m[4].replace(/\s+\(out\)/, '').trim();
+    const action = m[3].trim().toUpperCase();
     rules.push({
       number: parseInt(m[1], 10),
       to,
-      action: m[3].trim().toUpperCase(),
+      action,
       from,
       comment: m[5]?.trim(),
-      isV6: to.includes('(v6)') || from.includes('(v6)'),
-      isSsh: ruleCoversPort(to, sshPort)
+      // "(v6)" is only written behind Anywhere and ports, not behind an IPv6 address.
+      isV6: [to, from].some((s) => s.includes('(v6)') || s.split(' ').some((word) => isIP(word.split('/')[0]) === 6)),
+      isSsh: !/ (OUT|FWD)$/.test(action) && ruleCoversPort(to, sshPort)
     });
   }
   return rules;
 }
 
 /** Runs a ufw command as root with the saved sudo password. Throws when it fails, so an error is never shown as success. */
-async function ufw(server: ServerCredentials, script: string): Promise<string> {
+async function ufw(server: ServerCredentials, script: string, timeoutMs = 25000): Promise<string> {
   const pass = server.sudoPassword || (server.authType === 'password' ? server.password : undefined);
   // PATH: /usr/sbin is missing from it for non-root SSH users. LC_ALL: the output is parsed.
   const body = sq(`export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin"; ${script}`);
   const cmd = `PATH="$PATH:/usr/sbin:/sbin"
 command -v ufw >/dev/null 2>&1 || { echo UFW_NOT_INSTALLED; exit 0; }
 if [ "$(id -u)" -eq 0 ]; then sh -c ${body}; else sudo ${pass ? "-k -S -p ''" : '-n'} sh -c ${body}; fi`;
-  const r = await executeCommand(server, cmd, 25000, pass ? { stdin: `${pass}\n` } : {});
+  const r = await executeCommand(server, cmd, timeoutMs, pass ? { stdin: `${pass}\n` } : {});
   if (r.code !== 0) {
     const msg = `${r.stderr}\n${r.stdout}`.trim();
     if (/password is required|terminal is required|incorrect password|try again/i.test(msg)) {
@@ -77,8 +81,12 @@ const assertInstalled = (out: string) => {
   return out;
 };
 
-const changeOnTrial = (server: ServerCredentials, change: string) => onTrial(change, {
-  run: async (script) => assertInstalled(await ufw(server, script)),
+/** Ten rules take about 5 seconds, and longer on a small server. */
+const MAX_RULES = 10;
+const RULE_SET_MS = 35000; // less than the countdown of a trial
+
+const changeOnTrial = (server: ServerCredentials, change: string, timeoutMs?: number) => onTrial(change, {
+  run: async (script) => assertInstalled(await ufw(server, script, timeoutMs)),
   login: async () => (await testConnection(server)).success
 });
 
@@ -160,6 +168,32 @@ export async function addFirewallRule(
     return getFirewallStatus(server);
   });
 }
+
+/** What a set of rules would change on this server. Throws when it cannot be applied there. */
+export async function planRuleSet(server: ServerCredentials, rules: unknown): Promise<RuleSetPlan> {
+  if (!Array.isArray(rules) || !rules.length || rules.length > MAX_RULES) throw problem('FIREWALL_RULE_COUNT', { max: MAX_RULES });
+  const wanted = (rules as RuleInput[]).map((rule) => {
+    const { action, port, protocol = 'tcp', fromIp, comment } = rule ?? {};
+    const command = buildRuleCommand(action, port, protocol, fromIp, comment);
+    if (!previewRuleChange(server, action, port, protocol, fromIp).allowed) throw problem('FIREWALL_BLOCKS_SSH', { port: server.port || 22 });
+    return { action, port, protocol, fromIp, command };
+  });
+  // The dry run finds what ufw refuses, such as an IPv6 address while IPv6 is off, before any rule of the set is added.
+  const dryRuns = wanted.map((r) => `${r.command.replace(/^ufw /, 'ufw --dry-run ')} >/dev/null`).join(' && ');
+  const out = assertInstalled(await ufw(server, `${dryRuns} && ufw status | head -n 1 && ufw show added`, RULE_SET_MS));
+  return { enabled: /status: active/i.test(out), changes: ruleChanges(wanted, out) };
+}
+
+/** Adds the rules that are not there yet. A set with a deny rule is made on trial as a whole. */
+export const applyRuleSet = (server: ServerCredentials, rules: unknown): Promise<RuleSetPlan> => oneAtATime(server.id, async () => {
+  const plan = await planRuleSet(server, rules);
+  const commands = plan.changes.filter((c) => c.state !== 'same').map((c) => c.command);
+  if (!commands.length) return plan;
+  const script = commands.join(' && ');
+  if (plan.enabled && commands.some((c) => c.startsWith('ufw deny'))) await changeOnTrial(server, script, RULE_SET_MS);
+  else assertInstalled(await ufw(server, script, RULE_SET_MS));
+  return plan;
+});
 
 export const deleteFirewallRule = (server: ServerCredentials, ruleNumber: number) => oneAtATime(server.id, () => deleteRule(server, ruleNumber));
 
