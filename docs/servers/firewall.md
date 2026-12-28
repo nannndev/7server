@@ -32,6 +32,29 @@ The countdown covers changes made on this page, not `ufw` commands in the termin
 
 ---
 
+## All servers at once
+
+The **Firewall** page in the sidebar shows the firewall of every server you may see:
+
+- whether UFW is on, off or not installed, and whether SSH is still allowed
+- one list of all rules. The same rule on several servers is one entry, with the servers that have it. Search by port, source or server, for example `3306` to see where MySQL is open.
+
+UFW lists no rules while it is off, so those servers show none.
+
+### Add rules to several servers
+
+This needs the permission `firewall.manage` (Admin or Operator).
+
+1. Click **Add rules to servers**, fill in up to 10 rules and choose the servers.
+2. Click **Show what changes**. For each server you see whether a rule is new, is already there, replaces another one, or has no effect because an older rule comes first. UFW uses the first rule that fits. Servers where the rules cannot be used are left out, with the reason: UFW is missing, the server is offline, or the rule blocks its SSH port.
+3. Confirm. The result appears for each server.
+
+Rules that are already there are skipped, so you can run the same set again. The set only adds rules. Delete rules on the page of the server itself.
+
+A set with a `DENY` rule is made on trial as described above. The first server goes alone, and the others follow four at a time. If one fails, no further server is changed.
+
+---
+
 ## Quick Presets
 
 Easily open standard service ports with one click:
@@ -46,7 +69,7 @@ Easily open standard service ports with one click:
 
 ## Adding Custom Rules
 
-- **Port / Service**: Port number or range (e.g., `8080`, `3000:3005`).
+- **Port / Service**: One port number (e.g., `8080`). For a range, use `ufw` in the terminal.
 - **Protocol**: `TCP`, `UDP`, or `Any`.
 - **Action**: `ALLOW` (allow incoming traffic) or `DENY` (drop packets).
 - **Source IP Filter**: Restrict traffic to a specific management IP (e.g., `203.0.113.50`) or leave blank for anywhere (`0.0.0.0/0`).

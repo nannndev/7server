@@ -74,7 +74,7 @@ const PERMISSIONS_MATRIX: {
   { id: 'copilot.chat', category: 'ai-copilot', admin: true, operator: true, viewer: true },
   { id: 'copilot.execute', category: 'ai-copilot', admin: true, operator: true, viewer: false },
   { id: 'gateway.manage', category: 'admin', admin: true, operator: false, viewer: false },
-  { id: 'firewall.manage', category: 'security', admin: true, operator: false, viewer: false },
+  { id: 'firewall.manage', category: 'security', admin: true, operator: true, viewer: false },
   { id: 'users.manage', category: 'security', admin: true, operator: false, viewer: false },
 ];
 

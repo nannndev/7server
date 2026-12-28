@@ -58,6 +58,7 @@ export const MESSAGES = {
   FIREWALL_PORT: 'The port must be a number from 1 to 65535.',
   FIREWALL_PROTOCOL: 'The protocol must be tcp, udp or any.',
   FIREWALL_SOURCE: 'The source must be an IP address or a CIDR range.',
+  FIREWALL_RULE_COUNT: 'Give 1 to {max} rules at a time.',
   FIREWALL_BLOCKS_SSH: 'Port {port} is the SSH port 7Server uses. Blocking it would cut the dashboard off from this server.',
   FIREWALL_RULE_NOT_FOUND: 'Rule #{rule} does not exist.',
   FIREWALL_LAST_SSH_RULE: 'Rule #{rule} is the only one that allows SSH on port {port}. Add another allow rule for that port first.',

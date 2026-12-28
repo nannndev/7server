@@ -1,7 +1,7 @@
 // Cmd/Ctrl+K quick jump. Owns its own open/query state and the global shortcut.
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Server, Terminal, Globe, Zap, FolderOpen, X, Command, ShieldCheck, Activity, Sun, Moon, Languages, Bot, Users } from 'lucide-react';
+import { Server, Terminal, Globe, Zap, FolderOpen, X, Command, ShieldCheck, Activity, Sun, Moon, Languages, Bot, Users, Shield } from 'lucide-react';
 import { useI18n, LANGS } from '@/shared/i18n';
 import type { ServerItem } from '@/features/servers/types';
 import type { Route, ServerTab } from '@/app/router';
@@ -150,6 +150,7 @@ export default function CommandPalette({ servers, navigate, openManageServer, se
               {t('palette.global')}
             </div>
             {([
+              [t('nav.firewall'), Shield, () => navigate({ page: 'firewall' })],
               [t('palette.monAlerts'), ShieldCheck, () => navigate({ page: 'monitoring', tab: 'alerts' })],
               [t('palette.monUptime'), Globe, () => navigate({ page: 'monitoring', tab: 'uptime' })],
               [t('palette.monAudit'), Activity, () => navigate({ page: 'monitoring', tab: 'audit' })],

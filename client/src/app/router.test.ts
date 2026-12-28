@@ -23,6 +23,7 @@ const cases: [string, Route][] = [
   ['#/users', { page: 'users', tab: 'users' }],
   ['#/users/roles', { page: 'users', tab: 'roles' }],
   ['#/users/sessions', { page: 'users', tab: 'sessions' }],
+  ['#/firewall', { page: 'firewall' }],
   ['#/settings/integrations', { page: 'integrations' }]
 ];
 for (const [hash, route] of cases) {

@@ -134,6 +134,8 @@ export default function TopBar({
                 ? t('nav.aiGateway')
                 : route.page === 'users'
                 ? t('nav.users')
+                : route.page === 'firewall'
+                ? t('nav.firewall')
                 : t('nav.fleet')}
             </button>
           </li>

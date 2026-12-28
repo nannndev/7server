@@ -49,7 +49,8 @@ export function serverError(data: any, fallback: string | number): string {
 }
 
 export async function unwrap<T>(res: Response, fallback: string | number = res.status): Promise<T> {
-  const data = await res.json();
+  // A proxy that gives up answers with a page of its own, not with JSON.
+  const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(serverError(data, fallback));
   return data.data;
 }

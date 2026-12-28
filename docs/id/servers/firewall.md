@@ -24,3 +24,26 @@ Ada penguncian yang tidak terlihat sebelumnya. Misalnya, aturan SSH yang tersisa
 Perubahan pada satu server dijalankan bergantian. Perubahan yang kamu buat selama hitung mundur akan menunggu.
 
 Hitung mundur ini berlaku untuk perubahan di halaman ini, bukan untuk perintah `ufw` di terminal atau dari Copilot. Yang diperiksa adalah apakah 7Server bisa masuk, bukan komputermu sendiri.
+
+---
+
+## Semua server sekaligus
+
+Halaman **Firewall** di sidebar menampilkan firewall semua server yang boleh kamu lihat:
+
+- apakah UFW aktif, mati, atau belum terpasang, dan apakah SSH masih diizinkan
+- satu daftar berisi semua aturan. Aturan yang sama di beberapa server menjadi satu baris, lengkap dengan servernya. Cari berdasarkan port, sumber, atau server, misalnya `3306` untuk melihat di mana MySQL terbuka.
+
+Saat mati, UFW tidak menampilkan aturannya, jadi server itu terlihat kosong.
+
+### Menambah aturan ke beberapa server
+
+Ini butuh izin `firewall.manage` (Admin atau Operator).
+
+1. Klik **Tambah aturan ke beberapa server**, isi paling banyak 10 aturan, lalu pilih servernya.
+2. Klik **Lihat perubahannya**. Untuk tiap server terlihat apakah aturannya baru, sudah ada, menggantikan aturan lain, atau tidak berpengaruh karena ada aturan lama yang lebih dulu. UFW memakai aturan pertama yang cocok. Server yang tidak bisa memakai aturan itu dilewati beserta alasannya: UFW belum ada, server offline, atau aturannya memblokir port SSH server itu.
+3. Konfirmasi. Hasilnya muncul untuk tiap server.
+
+Aturan yang sudah ada dilewati, jadi kumpulan yang sama boleh dijalankan lagi. Cara ini hanya menambah aturan. Untuk menghapus, buka halaman server itu sendiri.
+
+Kumpulan yang berisi aturan `DENY` dicoba dulu seperti dijelaskan di atas. Server pertama dikerjakan sendiri, lalu yang lain menyusul empat sekaligus. Kalau satu gagal, server berikutnya tidak diubah.

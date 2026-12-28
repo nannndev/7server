@@ -2,12 +2,15 @@ import { Router } from 'express';
 import { need } from '../../http/auth.js';
 import { withServer } from '../../http/handlers.js';
 import { problem } from '../../http/errors.js';
+import { auditDetail } from '../../http/audit.js';
 import { 
   getFirewallStatus, 
   previewRuleChange, 
   addFirewallRule, 
   deleteFirewallRule, 
-  toggleFirewallState 
+  toggleFirewallState,
+  planRuleSet,
+  applyRuleSet
 } from './service.js';
 
 export const firewallRoutes = Router();
@@ -27,6 +30,16 @@ firewallRoutes.post('/servers/:id/firewall/preview', need('firewall.manage'), wi
 firewallRoutes.post('/servers/:id/firewall/rules', need('firewall.manage'), withServer(async (target, req) => {
   const { action, port, protocol, fromIp, comment } = req.body || {};
   return await addFirewallRule(target, action, port, protocol, fromIp, comment);
+}));
+
+// A set of rules. The dashboard calls these once per server, so every server has its own answer, access check and audit line.
+firewallRoutes.post('/servers/:id/firewall/rule-set/preview', need('firewall.manage'), withServer((target, req) => planRuleSet(target, req.body?.rules)));
+
+firewallRoutes.post('/servers/:id/firewall/rule-set', need('firewall.manage'), withServer(async (target, req, res) => {
+  const rules = req.body?.rules;
+  // Before the change, so that a refused or undone one is logged with its rules too.
+  if (Array.isArray(rules)) auditDetail(res, rules.map((r) => [r?.action, r?.port, r?.protocol, r?.fromIp].filter(Boolean).join(' ')).join('; ').slice(0, 500));
+  return applyRuleSet(target, rules);
 }));
 
 // Delete firewall rule

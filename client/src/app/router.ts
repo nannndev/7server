@@ -39,6 +39,7 @@ export type Route =
   | { page: 'monitoring'; tab: MonitorTab }
   | { page: 'ai-gateway'; tab?: AiGatewayTab }
   | { page: 'users'; tab?: UsersTab }
+  | { page: 'firewall' }
   | { page: 'integrations' };
 
 const pick = <T extends string>(list: readonly T[], v: string | undefined, fallback: T): T =>
@@ -51,6 +52,7 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === 'ai-gateway') return { page: 'ai-gateway', tab: pick(AI_GATEWAY_TABS, parts[1], 'providers') };
   if (parts[0] === 'integrations' || (parts[0] === 'settings' && parts[1] === 'integrations')) return { page: 'integrations' };
   if (parts[0] === 'users') return { page: 'users', tab: pick(USERS_TABS, parts[1], 'users') };
+  if (parts[0] === 'firewall') return { page: 'firewall' };
   if (parts[0] === 'fleet' && FLEET_VIEWS.includes(parts[1] as FleetView)) return { page: 'fleet', view: parts[1] as FleetView };
   return { page: 'fleet' };
 }
@@ -60,6 +62,7 @@ export function routeToHash(r: Route): string {
   if (r.page === 'monitoring') return `#/monitoring${r.tab === 'alerts' ? '' : `/${r.tab}`}`;
   if (r.page === 'ai-gateway') return `#/ai-gateway${!r.tab || r.tab === 'providers' ? '' : `/${r.tab}`}`;
   if (r.page === 'users') return `#/users${!r.tab || r.tab === 'users' ? '' : `/${r.tab}`}`;
+  if (r.page === 'firewall') return '#/firewall';
   if (r.page === 'integrations') return '#/settings/integrations';
   return r.view ? `#/fleet/${r.view}` : '#/';
 }
