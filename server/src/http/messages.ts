@@ -69,9 +69,19 @@ export const MESSAGES = {
   // Monitoring
   WEBHOOK_URL_INVALID: 'The webhook URL must be a full http:// or https:// address.',
   DISCORD_URL_INVALID: 'Not a Discord webhook URL. It starts with https://discord.com/api/webhooks/',
-  DISCORD_NOT_SET: 'Save a Discord webhook first.',
-  TELEGRAM_NOT_SET: 'Save the Telegram bot token and chat ID first.',
-  WEBHOOK_NOT_SET: 'Save a webhook URL first.',
+  TELEGRAM_FIELDS: 'Enter the bot token and the chat ID.',
+  EMAIL_HOST: 'Enter the host name of the mail server, such as smtp.example.com.',
+  EMAIL_PORT: 'The port must be a number between 1 and 65535.',
+  EMAIL_ADDRESS: 'This is not a valid email address: {address}',
+  EMAIL_TO: 'Enter 1 to {max} recipients.',
+  EMAIL_PASSWORD: 'Enter the password for this username.',
+  EMAIL_PASSWORD_AGAIN: 'The mail server changed. Enter its password again.',
+  EMAIL_LOGIN: 'The mail server did not accept the username or password: {detail}',
+  EMAIL_REFUSED: 'The mail server did not accept the message: {detail}',
+  EMAIL_UNREACHABLE: 'The mail server could not be reached: {detail}',
+  CHANNEL_NOT_FOUND: 'This channel no longer exists.',
+  CHANNEL_LIMIT: 'You can have at most {max} channels.',
+  CHANNEL_SERVERS: 'Pick at least one server.',
   NOTIFY_REFUSED: '{channel} did not accept the message: {detail}',
   NOTIFY_UNREACHABLE: '{channel} could not be reached: {detail}',
   MONITOR_EXISTS: 'This address is already monitored.',
@@ -135,6 +145,6 @@ export const messageText = <C extends MessageCode>(code: C, ...[vars]: VarsFor<C
 export const STATUS: Partial<Record<MessageCode, number>> = {
   AUTH_REQUIRED: 401, SESSION_EXPIRED: 401, INVALID_CREDENTIALS: 401, INVALID_2FA: 401, MFA_EXPIRED: 401, MFA_BROKEN: 401,
   ACCOUNT_DISABLED: 403, PERMISSION_DENIED: 403, SERVER_NOT_ALLOWED: 403, CSRF_BLOCKED: 403, SETUP_CODE_WRONG: 403, SESSION_NOT_YOURS: 403,
-  SERVER_NOT_FOUND: 404, CONNECTION_NOT_FOUND: 404, USER_NOT_FOUND: 404, SESSION_NOT_FOUND: 404, GIT_ACCOUNT_NOT_FOUND: 404, MONITOR_NOT_FOUND: 404,
+  SERVER_NOT_FOUND: 404, CONNECTION_NOT_FOUND: 404, USER_NOT_FOUND: 404, SESSION_NOT_FOUND: 404, GIT_ACCOUNT_NOT_FOUND: 404, MONITOR_NOT_FOUND: 404, CHANNEL_NOT_FOUND: 404,
   SETUP_DONE: 409, MONITOR_EXISTS: 409, FIREWALL_REVERTED: 409, FIREWALL_NOT_REVERTED: 409, RATE_LIMITED: 429
 };

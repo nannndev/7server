@@ -334,7 +334,7 @@ Paths start at the repository root, also when the app has another root directory
 
 Both are set per app under **Actions → Auto-Deploy Webhook** and also apply to deploys you start yourself.
 
-**Deploy alerts** go to the channels from [Monitoring](../servers/telemetry.md) (Discord, Telegram, custom webhook):
+**Deploy alerts** go to the channels from [Monitoring](../servers/telemetry.md) (Discord, Telegram, email, webhook) that are for this server:
 
 | Setting | Sends |
 | :--- | :--- |

@@ -334,7 +334,7 @@ Path dihitung dari root repositori, juga kalau aplikasinya punya direktori root 
 
 Keduanya diatur per aplikasi di **Webhook Auto-Deploy** dan juga berlaku untuk deploy yang Anda mulai sendiri.
 
-**Notifikasi deploy** dikirim ke kanal dari [Monitoring](../servers/telemetry.md) (Discord, Telegram, webhook):
+**Notifikasi deploy** dikirim ke kanal dari [Monitoring](../servers/telemetry.md) (Discord, Telegram, email, webhook) yang berlaku untuk server ini:
 
 | Pilihan | Yang dikirim |
 | :--- | :--- |

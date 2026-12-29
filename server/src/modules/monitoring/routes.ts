@@ -11,11 +11,9 @@ import {
   runMetricsPollNow,
   runUptimeChecks,
   runUpdateChecks,
-  sendCustomWebhook,
-  sendDiscord,
-  sendTelegram,
   updateSettings as updateMonitorSettings
 } from './monitor.js';
+import { addChannel, listChannels, removeChannel, testChannel, updateChannel } from './channels.js';
 import { readAudit } from '../../infra/audit.js';
 import { metricHistory, uptimeHistory } from '../../infra/db.js';
 import { withServer } from '../../http/handlers.js';
@@ -77,31 +75,25 @@ monitoringRoutes.post('/monitor/run', need('service.control'), async (_req: Requ
   res.json({ success: true, data: { settings: getMonitorSettings(), status: getMonitorStatus(), history: getAlertHistory(60) } });
 });
 
-monitoringRoutes.post('/monitor/discord-test', need('server.manage'), async (_req: Request, res: Response) => {
-  try {
-    await sendDiscord('✅ **7Server**: Discord notifications work.', 'ok');
-    res.json({ success: true });
-  } catch (err: any) {
-    sendError(res, err, 400);
-  }
+// Admins only, reading too: they name addresses, chats and servers a user may not know about.
+monitoringRoutes.get('/monitor/channels', need('server.manage'), (_req: Request, res: Response) => {
+  res.json({ success: true, data: listChannels() });
 });
 
-monitoringRoutes.post('/monitor/telegram-test', need('server.manage'), async (_req: Request, res: Response) => {
-  try {
-    await sendTelegram('✅ 7Server: Telegram notifications work.');
-    res.json({ success: true });
-  } catch (err: any) {
-    sendError(res, err, 400);
-  }
+monitoringRoutes.post('/monitor/channels', need('server.manage'), (req: Request, res: Response) => {
+  res.json({ success: true, data: addChannel(req.body) });
 });
 
-monitoringRoutes.post('/monitor/webhook-test', need('server.manage'), async (_req: Request, res: Response) => {
-  try {
-    await sendCustomWebhook('✅ 7Server: webhook notifications work.', 'ok');
-    res.json({ success: true });
-  } catch (err: any) {
-    sendError(res, err, 400);
-  }
+monitoringRoutes.put('/monitor/channels/:id', need('server.manage'), (req: Request, res: Response) => {
+  res.json({ success: true, data: updateChannel(String(req.params.id), req.body) });
+});
+
+monitoringRoutes.delete('/monitor/channels/:id', need('server.manage'), (req: Request, res: Response) => {
+  res.json({ success: true, data: removeChannel(String(req.params.id)) });
+});
+
+monitoringRoutes.post('/monitor/channels/:id/test', need('server.manage'), async (req: Request, res: Response) => {
+  res.json({ success: true, data: await testChannel(String(req.params.id)) });
 });
 
 monitoringRoutes.post('/monitor/alerts/:key/ack', need('service.control'), (req: Request, res: Response) => {

@@ -1,5 +1,5 @@
 // Background monitor: polls every server on the backend (no browser needed), keeps history on disk,
-// checks nginx domains for HTTP/SSL health, and sends Discord alerts on state changes.
+// checks nginx domains for HTTP/SSL health, and sends alerts on state changes.
 import { addMetrics, addUptimeChecks, deleteUptimeChecks, getKv, setKv, uptimeSummary } from '../../infra/db.js';
 import { getAllServers, updateServer } from '../servers/store.js';
 import { fetchServerMetrics } from '../metrics/service.js';
@@ -8,7 +8,7 @@ import { checkPendingUpdates } from '../software/service.js';
 import { investigate, shouldInvestigate } from './investigate.js';
 import { dropAlerts, dropPending, getActiveAlerts, isActive, isPending, track, type Reading, type Rule } from './alerts.js';
 import { checkHttp, checkTcp, parseMonitor, sslExpiry, type UptimeMonitor } from './uptimeCheck.js';
-import { encrypt, decrypt } from '../../infra/crypto.js';
+import { esc, notify, oldChannelFields, plainText, type Severity } from './channels.js';
 import { problem } from '../../http/errors.js';
 
 export { acknowledgeAlert, getActiveAlerts } from './alerts.js';
@@ -39,10 +39,8 @@ export interface MonitorSettings {
   alertAfterMin: number;
   thresholds: Thresholds;
   notifyEvents: NotifyEvents;
-  discordWebhook: string; // stored encrypted
-  telegramBotToken: string; // stored encrypted
-  telegramChatId: string;
-  customWebhookUrl: string; // stored encrypted
+  /** Limits of single servers, by id; what is missing there is the general limit. */
+  serverThresholds: Record<string, Partial<Thresholds>>;
   /** Off by default: each investigation spends AI tokens and runs read-only commands over SSH. */
   aiInvestigate: boolean;
 }
@@ -58,10 +56,7 @@ const DEFAULTS: MonitorSettings = {
   alertAfterMin: 5,
   thresholds: { cpu: 90, mem: 90, disk: 90 },
   notifyEvents: { ...DEFAULT_EVENTS },
-  discordWebhook: '',
-  telegramBotToken: '',
-  telegramChatId: '',
-  customWebhookUrl: '',
+  serverThresholds: {},
   aiInvestigate: false
 };
 
@@ -74,30 +69,27 @@ let settings: MonitorSettings = { ...DEFAULTS, ...readJSON(SETTINGS_FILE, {}) };
 settings.thresholds = { ...DEFAULTS.thresholds, ...settings.thresholds };
 settings.notifyEvents = { ...DEFAULT_EVENTS, ...(settings.notifyEvents || {}) };
 
-// Public view never includes secrets (webhook URLs / bot token).
-export function getSettings() {
-  const { discordWebhook, telegramBotToken, customWebhookUrl, ...rest } = settings;
-  return {
-    ...rest,
-    hasDiscordWebhook: !!discordWebhook,
-    hasTelegramBotToken: !!telegramBotToken,
-    hasCustomWebhook: !!customWebhookUrl
-  };
-}
+// The channels of v0.12.0 are stored next to the settings (see channels.ts). They hold secrets.
+for (const key of Object.keys(oldChannelFields())) delete (settings as any)[key];
+
+export const getSettings = () => settings;
+
+export const thresholdsOf = (serverId: string): Thresholds => ({ ...settings.thresholds, ...settings.serverThresholds[serverId] });
 
 const clamp = (v: unknown, min: number, max: number, def: number) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def;
 };
 
-export function validateCustomWebhook(raw: unknown): string {
-  const url = String(raw || '').trim();
-  let parsed: URL;
-  try { parsed = new URL(url); } catch { throw problem('WEBHOOK_URL_INVALID'); }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw problem('WEBHOOK_URL_INVALID');
+/** Only what differs from the general limits, and only for servers that exist. */
+function readServerThresholds(input: unknown): MonitorSettings['serverThresholds'] {
+  const all = input && typeof input === 'object' ? (input as Record<string, any>) : {};
+  const out: MonitorSettings['serverThresholds'] = {};
+  for (const { id } of getAllServers()) {
+    const own = (['cpu', 'mem', 'disk'] as const).filter((k) => Number(all[id]?.[k]) > 0).map((k) => [k, clamp(all[id][k], 1, 100, 90)]);
+    if (own.length) out[id] = Object.fromEntries(own);
   }
-  return parsed.toString();
+  return out;
 }
 
 export function updateSettings(input: any) {
@@ -126,129 +118,13 @@ export function updateSettings(input: any) {
       http: ev.http !== undefined ? !!ev.http : settings.notifyEvents.http,
       updates: ev.updates !== undefined ? !!ev.updates : settings.notifyEvents.updates
     },
-    // Empty/undefined = keep; explicit null = clear.
-    discordWebhook:
-      input?.discordWebhook === null ? '' : input?.discordWebhook ? encrypt(validateWebhook(input.discordWebhook)) : settings.discordWebhook,
-    telegramBotToken:
-      input?.telegramBotToken === null ? '' : input?.telegramBotToken ? encrypt(String(input.telegramBotToken).trim()) : settings.telegramBotToken,
-    telegramChatId:
-      input?.telegramChatId === null ? '' : input?.telegramChatId !== undefined ? String(input.telegramChatId).trim() : settings.telegramChatId,
-    customWebhookUrl:
-      input?.customWebhookUrl === null ? '' : input?.customWebhookUrl ? encrypt(validateCustomWebhook(input.customWebhookUrl)) : settings.customWebhookUrl
+    serverThresholds: input?.serverThresholds !== undefined ? readServerThresholds(input.serverThresholds) : settings.serverThresholds
   };
-  writeJSON(SETTINGS_FILE, settings);
+  writeJSON(SETTINGS_FILE, { ...settings, ...oldChannelFields() });
   if (!settings.enabled) dropAlerts(() => true); // nothing checks them any more, so they could never end
   restart();
   return getSettings();
 }
-
-// ----------------- DISCORD ----------------- //
-
-// Only real Discord webhook URLs: the server POSTs here, so an arbitrary URL would let callers make it hit any host.
-export function validateWebhook(raw: unknown): string {
-  const url = String(raw || '').trim();
-  if (!/^https:\/\/(?:ptb\.|canary\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(url)) {
-    throw problem('DISCORD_URL_INVALID');
-  }
-  return url;
-}
-
-export type AlertLevel = 'alert' | 'ok' | 'info';
-const COLORS: Record<AlertLevel, number> = { alert: 0xef4444, ok: 0x22c55e, info: 0x3b82f6 };
-
-// fetch only says "fetch failed"; the reason (no such host, refused, timeout) is one level deeper.
-async function post(channel: string, url: string, init: RequestInit): Promise<Response> {
-  try {
-    return await fetch(url, init);
-  } catch (err: any) {
-    throw problem('NOTIFY_UNREACHABLE', { channel, detail: err?.cause?.code || err?.cause?.message || err?.message || String(err) });
-  }
-}
-
-export async function sendDiscord(text: string, level: AlertLevel = 'info'): Promise<void> {
-  if (!settings.discordWebhook) throw problem('DISCORD_NOT_SET');
-  const res = await post('Discord', decrypt(settings.discordWebhook), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username: '7Server',
-      allowed_mentions: { parse: [] }, // a server/domain name must never ping @everyone
-      embeds: [{ description: text.slice(0, 4000), color: COLORS[level], timestamp: new Date().toISOString() }]
-    }),
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!res.ok) throw problem('NOTIFY_REFUSED', { channel: 'Discord', detail: (await res.json().catch(() => ({}))).message || res.status });
-}
-
-export async function sendTelegram(text: string): Promise<void> {
-  if (!settings.telegramBotToken || !settings.telegramChatId) throw problem('TELEGRAM_NOT_SET');
-  const token = decrypt(settings.telegramBotToken);
-  const plain = text.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
-  const res = await post('Telegram', `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: settings.telegramChatId,
-      text: plain.slice(0, 4000),
-      disable_web_page_preview: true
-    }),
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!res.ok) throw problem('NOTIFY_REFUSED', { channel: 'Telegram', detail: (await res.json().catch(() => ({}))).description || res.status });
-}
-
-// shortcut: ntfy is recognised by hostname (ntfy.sh or ntfy.*), a self-hosted ntfy on another name gets JSON; add an explicit channel type if users ask.
-export const isNtfyUrl = (url: string) => {
-  try { const h = new URL(url).hostname; return h === 'ntfy.sh' || h.startsWith('ntfy.'); } catch { return false; }
-};
-
-export async function sendCustomWebhook(text: string, level: AlertLevel = 'info'): Promise<void> {
-  if (!settings.customWebhookUrl) throw problem('WEBHOOK_NOT_SET');
-  const plain = text.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
-  const url = decrypt(settings.customWebhookUrl);
-  // ntfy shows a JSON body verbatim, so it gets plain text plus its title/priority headers.
-  // Slack ({text}) and Gotify ({message}) already read the JSON payload below.
-  if (isNtfyUrl(url)) {
-    const res = await post('ntfy', url, {
-      method: 'POST',
-      headers: { Title: '7Server', Priority: level === 'alert' ? 'high' : 'default', Tags: level === 'alert' ? 'rotating_light' : level === 'ok' ? 'white_check_mark' : 'information_source' },
-      body: plain,
-      signal: AbortSignal.timeout(10000)
-    });
-    if (!res.ok) throw problem('NOTIFY_REFUSED', { channel: 'ntfy', detail: `HTTP ${res.status}` });
-    return;
-  }
-  const res = await post('Webhook', url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      service: '7Server',
-      level,
-      text: plain,
-      message: plain,
-      timestamp: new Date().toISOString()
-    }),
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!res.ok) throw problem('NOTIFY_REFUSED', { channel: 'Webhook', detail: `HTTP ${res.status}` });
-}
-
-export const notify = (text: string, level: AlertLevel) => {
-  if (settings.discordWebhook) {
-    sendDiscord(text, level).catch((e) => console.warn('[monitor] discord failed:', e.message));
-  }
-  if (settings.telegramBotToken && settings.telegramChatId) {
-    sendTelegram(text).catch((e) => console.warn('[monitor] telegram failed:', e.message));
-  }
-  if (settings.customWebhookUrl) {
-    sendCustomWebhook(text, level).catch((e) => console.warn('[monitor] custom webhook failed:', e.message));
-  }
-};
-
-export const hasAlertChannel = () => !!(settings.discordWebhook || (settings.telegramBotToken && settings.telegramChatId) || settings.customWebhookUrl);
-
-// Escape Discord markdown so names like "my_app" or "*prod*" render literally.
-export const esc = (s: string) => s.replace(/[\\*_~`|>]/g, (c) => `\\${c}`);
 
 // ----------------- HISTORY ----------------- //
 
@@ -283,7 +159,7 @@ function pushAlertHistory(key: string, type: 'triggered' | 'recovered', message:
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     key,
     type,
-    message: message.replace(/\*\*/g, '').replace(/\\(.)/g, '$1'),
+    message: plainText(message),
     ts: Date.now()
   });
   if (alertHistory.length > ALERT_HISTORY_MAX) alertHistory.length = ALERT_HISTORY_MAX;
@@ -302,16 +178,23 @@ function shouldNotifyKey(key: string): boolean {
   return true;
 }
 
+/** Something is down, or a limit was passed that may become a problem. */
+const severityOf = (key: string): Severity => (key.endsWith(':down') ? 'critical' : 'warning');
+
 // Keys: "srv:<id>:cpu", "srv:<id>:down", "url:<domain>:down", ... Only transitions notify.
-function setAlert(key: string, serverId: string, reading: Reading, message: string, recoverMessage: string, rule?: Rule, now?: number) {
+// Of several servers (a domain in more than one nginx config) the first one owns the alert.
+function setAlert(key: string, servers: string | string[], reading: Reading, message: string, recoverMessage: string, rule?: Rule, now?: number) {
+  const serverIds = [servers].flat();
+  const serverId = serverIds[0];
+  const route = { serverIds, severity: severityOf(key) };
   const change = track(key, reading, message, serverId || undefined, rule, now);
   if (change === 'triggered') {
     pushAlertHistory(key, 'triggered', message);
-    if (shouldNotifyKey(key)) notify(`🔴 ${message}`, 'alert');
-    maybeInvestigate(key, serverId, message);
+    if (shouldNotifyKey(key)) notify(`🔴 ${message}`, 'alert', route);
+    maybeInvestigate(key, serverId, message, route.severity);
   } else if (change === 'recovered') {
     pushAlertHistory(key, 'recovered', recoverMessage);
-    if (shouldNotifyKey(key)) notify(`✅ ${recoverMessage}`, 'ok');
+    if (shouldNotifyKey(key)) notify(`✅ ${recoverMessage}`, 'ok', route);
   }
 }
 
@@ -321,11 +204,10 @@ export function dropAlertsOfDeletedServers() {
   dropAlerts((_key, serverId) => !!serverId && !ids.has(serverId));
 }
 
-function maybeInvestigate(key: string, serverId: string, message: string) {
+function maybeInvestigate(key: string, serverId: string, message: string, severity: Severity) {
   if (!serverId || !settings.aiInvestigate || !shouldNotifyKey(key) || !shouldInvestigate(key)) return;
-  const plain = message.replace(/\*\*/g, '').replace(/\\(.)/g, '$1');
-  investigate(key, serverId, plain)
-    .then((summary) => { if (summary) notify(`🤖 **AI check** · ${message}\n${esc(summary)}`, 'info'); })
+  investigate(key, serverId, plainText(message))
+    .then((summary) => { if (summary) notify(`🤖 **AI check** · ${message}\n${esc(summary)}`, 'info', { serverIds: [serverId], severity }); })
     .catch((e) => console.warn('[monitor] AI investigation failed:', e.message));
 }
 
@@ -366,7 +248,7 @@ async function pollServers() {
         if (!updateServer(s.id, { status: 'online', lastChecked: new Date().toISOString(), metrics: m })) return; // deleted meanwhile
         recordHistory(s.id, m);
         setAlert(`srv:${s.id}:down`, s.id, false, '', `**${esc(s.name)}** (${s.host}) is back online`);
-        evaluateMetrics(s.name, s.id, m, settings.thresholds, now);
+        evaluateMetrics(s.name, s.id, m, thresholdsOf(s.id), now);
       } catch (e: any) {
         if (!updateServer(s.id, { status: 'offline', lastChecked: new Date().toISOString() })) return;
         const down = `srv:${s.id}:down`;
@@ -531,17 +413,18 @@ export function applyUptimeAlerts(results: UptimeResult[]) {
       dropAlerts((key) => urlOfKey(key) === r.domain);
       continue;
     }
+    const servers = results.filter((x) => x.domain === r.domain).map((x) => x.serverId);
     const where = r.serverName ? ` on ${esc(r.serverName)}` : '';
     const label = esc(r.monitor?.name ? `${r.monitor.name} (${r.domain})` : r.domain);
     const why = [r.status, r.error && esc(r.error)].filter(Boolean).join(', ') || 'no response';
-    setAlert(`url:${r.domain}:down`, r.serverId, !isUp(r), `${label} DOWN (${why})${where}`, `${label} is back up (${r.status ?? `${r.ms} ms`})`,
+    setAlert(`url:${r.domain}:down`, servers, !isUp(r), `${label} DOWN (${why})${where}`, `${label} is back up (${r.status ?? `${r.ms} ms`})`,
       { failures: settings.alertAfterFailures });
     if (r.sslDaysLeft === null || r.sslDaysLeft === undefined) {
       // Not read this time, so nothing is known about it, unless the site now works without HTTPS.
       if (isUp(r) && r.url.startsWith('http:')) dropAlerts((key) => key === `url:${r.domain}:ssl`);
       continue;
     }
-    setAlert(`url:${r.domain}:ssl`, r.serverId, r.sslDaysLeft < settings.sslWarnDays, `SSL ${esc(r.domain)} expires in ${r.sslDaysLeft} days`, `SSL ${esc(r.domain)} renewed (${r.sslDaysLeft} days left)`);
+    setAlert(`url:${r.domain}:ssl`, servers, r.sslDaysLeft < settings.sslWarnDays, `SSL ${esc(r.domain)} expires in ${r.sslDaysLeft} days`, `SSL ${esc(r.domain)} renewed (${r.sslDaysLeft} days left)`);
   }
 }
 

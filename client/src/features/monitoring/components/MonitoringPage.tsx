@@ -1,14 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { X, RefreshCw, Bell, Globe, ScrollText, Send, ShieldAlert, ExternalLink, Download, User, Check, CheckCircle2, Trash2, Activity, Webhook, MessageSquare, ChevronRight, Pencil, Plus } from 'lucide-react';
+import { X, RefreshCw, Bell, Globe, ScrollText, ShieldAlert, ExternalLink, Download, User, Check, CheckCircle2, Trash2, Activity, ChevronRight, Pencil, Plus } from 'lucide-react';
 import {
   acknowledgeAlertApi,
   clearAlertHistoryApi,
   fetchMonitor,
   runMonitorPoll,
   saveMonitor,
-  testCustomWebhook,
-  testDiscord,
-  testTelegram,
   fetchUptime,
   runUptime,
   removeUptimeMonitor,
@@ -25,7 +22,10 @@ import {
   UptimeResult,
   AuditEntry
 } from '@/features/monitoring/api';
+import type { ServerItem } from '@/features/servers';
+import AlertChannels from '@/features/monitoring/components/AlertChannels';
 import ResponseChart from '@/features/monitoring/components/ResponseChart';
+import ServerThresholds from '@/features/monitoring/components/ServerThresholds';
 import UptimeMonitorForm from '@/features/monitoring/components/UptimeMonitorForm';
 import { plainAlert } from '@/features/monitoring/lib/alerts';
 import { Button } from '@/shared/ui/button';
@@ -48,10 +48,11 @@ const ALL_EVENTS_ON: NotifyEvents = { cpu: true, mem: true, disk: true, down: tr
 const pct = (v?: number | null) => (v == null ? '–' : `${v}%`);
 
 // A routed page (#/monitoring/<tab>); the tab lives in the URL so it survives refresh and back/forward.
-export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, onAlertsChanged }: {
+export default function MonitoringPage({ tab, servers, onTabChange, onSettingsSaved, onAlertsChanged }: {
     tab: Tab;
+    servers: ServerItem[];
     onTabChange: (t: Tab) => void;
-    onThresholdsSaved: (t: MonitorSettings['thresholds']) => void;
+    onSettingsSaved: (s: MonitorSettings) => void;
     onAlertsChanged?: (count: number) => void;
 }) {
     const t = useT();
@@ -62,10 +63,6 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
     const [settings, setSettings] = useState<MonitorSettings | null>(null);
     const [status, setStatus] = useState<MonitorStatus | null>(null);
     const [alertHistory, setAlertHistory] = useState<AlertHistoryEntry[]>([]);
-    const [tokenInput, setTokenInput] = useState('');
-    const [telegramTokenInput, setTelegramTokenInput] = useState('');
-    const [telegramChatInput, setTelegramChatInput] = useState('');
-    const [customWebhookInput, setCustomWebhookInput] = useState('');
     const [pollingNow, setPollingNow] = useState(false);
     const [saving, setSaving] = useState(false);
 
@@ -94,7 +91,6 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
         setSettings(d.settings);
         setStatus(d.status);
         setAlertHistory(d.history || []);
-        setTelegramChatInput(d.settings.telegramChatId || '');
         onAlertsChanged?.(d.status.activeAlerts.filter((a) => !a.acknowledged).length);
     });
 
@@ -135,32 +131,13 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
         if (!settings) return;
         setSaving(true);
         await guard(async () => {
-            const next = await saveMonitor({
-                ...settings,
-                discordWebhook: tokenInput || undefined,
-                telegramBotToken: telegramTokenInput || undefined,
-                telegramChatId: telegramChatInput,
-                customWebhookUrl: customWebhookInput || undefined
-            });
+            const next = await saveMonitor(settings);
             setSettings(next);
-            setTokenInput('');
-            setTelegramTokenInput('');
-            setCustomWebhookInput('');
-            onThresholdsSaved(next.thresholds);
+            onSettingsSaved(next);
             setNotice(t('mon.saved'));
             setTimeout(() => setNotice(null), 2500);
         });
         setSaving(false);
-    };
-
-    const clearChannel = async (patch: { discordWebhook?: null; telegramBotToken?: null; telegramChatId?: null; customWebhookUrl?: null }) => {
-        await guard(async () => {
-            const next = await saveMonitor(patch);
-            setSettings(next);
-            if ('telegramChatId' in patch) setTelegramChatInput('');
-            setNotice(t('mon.saved'));
-            setTimeout(() => setNotice(null), 2500);
-        });
     };
 
     const toggleEvent = (key: keyof NotifyEvents) => {
@@ -307,6 +284,8 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                                 );
                                             })}
                                         </div>
+
+                                        <ServerThresholds servers={servers} settings={settings} onChange={(serverThresholds) => setSettings({ ...settings, serverThresholds })} />
 
                                         <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 pt-2 border-t border-[var(--border)]/70">
                                             <label className="space-y-1">
@@ -458,123 +437,7 @@ export default function MonitoringPage({ tab, onTabChange, onThresholdsSaved, on
                                 </div>
 
                                 {/* Right Column: Notification Channels */}
-                                <div className="space-y-4">
-                                    {/* Discord Channel */}
-                                    <section className="rounded-xl border border-[var(--border)] bg-[var(--background)]/30 p-4 space-y-3">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <div className="flex items-center gap-2">
-                                                <MessageSquare className="w-4 h-4 text-indigo-400" />
-                                                <h3 className="font-semibold text-sm">{t('alerts.channelDiscord')}</h3>
-                                            </div>
-                                            {settings.hasDiscordWebhook && (
-                                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 text-[10px] font-medium">
-                                                    {t('alerts.configured')}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <p className="text-[11px] text-[var(--muted-foreground)]">{t('monitoring.discordDesc')}</p>
-                                        <Input
-                                            type="password" autoComplete="off" value={tokenInput}
-                                            placeholder={settings.hasDiscordWebhook ? t('mon.webhookKeep') : t('monitoring.webhookPlaceholder')}
-                                            onChange={(e) => setTokenInput(e.target.value)} className="h-8 text-xs font-mono"
-                                        />
-                                        <div className="flex items-center gap-2">
-                                            <Button
-                                                variant="outline" size="sm" className="gap-1 h-7 text-[11px]"
-                                                disabled={!settings.hasDiscordWebhook}
-                                                onClick={() => guard(async () => { await testDiscord(); setNotice(t('mon.pingSent')); setTimeout(() => setNotice(null), 3000); })}
-                                            >
-                                                <Send className="w-3 h-3" /> {t('alerts.test')}
-                                            </Button>
-                                            {settings.hasDiscordWebhook && (
-                                                <Button variant="ghost" size="sm" className="h-7 text-[11px] text-red-500 hover:text-red-500" onClick={() => clearChannel({ discordWebhook: null })}>
-                                                    <Trash2 className="w-3 h-3 mr-1" /> {t('alerts.clear')}
-                                                </Button>
-                                            )}
-                                        </div>
-                                    </section>
-
-                                    {/* Telegram Bot Channel */}
-                                    <section className="rounded-xl border border-[var(--border)] bg-[var(--background)]/30 p-4 space-y-3">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <div className="flex items-center gap-2">
-                                                <Send className="w-4 h-4 text-sky-400" />
-                                                <h3 className="font-semibold text-sm">{t('alerts.channelTelegram')}</h3>
-                                            </div>
-                                            {settings.hasTelegramBotToken && settings.telegramChatId && (
-                                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 text-[10px] font-medium">
-                                                    {t('alerts.configured')}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <div className="grid sm:grid-cols-2 gap-2">
-                                            <label className="space-y-1">
-                                                <span className="text-[10.5px] text-[var(--muted-foreground)]">{t('alerts.telegramToken')}</span>
-                                                <Input
-                                                    type="password" autoComplete="off" value={telegramTokenInput}
-                                                    placeholder={settings.hasTelegramBotToken ? '•••••••• (saved)' : '123456:ABC-DEF...'}
-                                                    onChange={(e) => setTelegramTokenInput(e.target.value)} className="h-8 text-xs font-mono"
-                                                />
-                                            </label>
-                                            <label className="space-y-1">
-                                                <span className="text-[10.5px] text-[var(--muted-foreground)]">{t('alerts.telegramChatId')}</span>
-                                                <Input
-                                                    value={telegramChatInput}
-                                                    placeholder="-1001234567890"
-                                                    onChange={(e) => setTelegramChatInput(e.target.value)} className="h-8 text-xs font-mono"
-                                                />
-                                            </label>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <Button
-                                                variant="outline" size="sm" className="gap-1 h-7 text-[11px]"
-                                                disabled={!settings.hasTelegramBotToken || !settings.telegramChatId}
-                                                onClick={() => guard(async () => { await testTelegram(); setNotice(t('mon.pingSent')); setTimeout(() => setNotice(null), 3000); })}
-                                            >
-                                                <Send className="w-3 h-3" /> {t('alerts.test')}
-                                            </Button>
-                                            {(settings.hasTelegramBotToken || settings.telegramChatId) && (
-                                                <Button variant="ghost" size="sm" className="h-7 text-[11px] text-red-500 hover:text-red-500" onClick={() => clearChannel({ telegramBotToken: null, telegramChatId: null })}>
-                                                    <Trash2 className="w-3 h-3 mr-1" /> {t('alerts.clear')}
-                                                </Button>
-                                            )}
-                                        </div>
-                                    </section>
-
-                                    {/* Custom JSON Webhook Channel */}
-                                    <section className="rounded-xl border border-[var(--border)] bg-[var(--background)]/30 p-4 space-y-3">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <div className="flex items-center gap-2">
-                                                <Webhook className="w-4 h-4 text-emerald-400" />
-                                                <h3 className="font-semibold text-sm">{t('alerts.channelWebhook')}</h3>
-                                            </div>
-                                            {settings.hasCustomWebhook && (
-                                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 text-[10px] font-medium">
-                                                    {t('alerts.configured')}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <Input
-                                            type="password" autoComplete="off" value={customWebhookInput}
-                                            placeholder={settings.hasCustomWebhook ? t('mon.webhookKeep') : 'https://hooks.slack.com/services/... or https://ntfy.sh/topic'}
-                                            onChange={(e) => setCustomWebhookInput(e.target.value)} className="h-8 text-xs font-mono"
-                                        />
-                                        <div className="flex items-center gap-2">
-                                            <Button
-                                                variant="outline" size="sm" className="gap-1 h-7 text-[11px]"
-                                                disabled={!settings.hasCustomWebhook}
-                                                onClick={() => guard(async () => { await testCustomWebhook(); setNotice(t('mon.pingSent')); setTimeout(() => setNotice(null), 3000); })}
-                                            >
-                                                <Send className="w-3 h-3" /> {t('alerts.test')}
-                                            </Button>
-                                            {settings.hasCustomWebhook && (
-                                                <Button variant="ghost" size="sm" className="h-7 text-[11px] text-red-500 hover:text-red-500" onClick={() => clearChannel({ customWebhookUrl: null })}>
-                                                    <Trash2 className="w-3 h-3 mr-1" /> {t('alerts.clear')}
-                                                </Button>
-                                            )}
-                                        </div>
-                                    </section>
-                                </div>
+                                {canManage && <div><AlertChannels servers={servers} ago={(ts) => ago(t, ts)} /></div>}
                             </div>
                         </div>
                     )}

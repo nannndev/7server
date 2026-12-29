@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerItem, ServerMetrics } from '@/features/servers';
-import { acknowledgeAlertApi, fetchMonitor, type ActiveAlert, type AlertHistoryEntry, type Thresholds } from '@/features/monitoring/api';
+import { acknowledgeAlertApi, fetchMonitor, type ActiveAlert, type AlertHistoryEntry, type MonitorSettings, type Thresholds } from '@/features/monitoring/api';
 import { newMetricAlerts, plainAlert } from '@/features/monitoring/lib/alerts';
 
 export const DEFAULT_THRESHOLDS: Thresholds = { cpu: 90, mem: 90, disk: 90 };
@@ -19,7 +19,7 @@ export function getAlerts(m: ServerMetrics | null | undefined, t: Thresholds): s
  * notification once per CPU, RAM or disk alert.
  */
 export function useMonitorSettings() {
-  const [thresholds, setThresholds] = useState<Thresholds>(DEFAULT_THRESHOLDS);
+  const [limits, setLimits] = useState<Pick<MonitorSettings, 'thresholds' | 'serverThresholds'>>({ thresholds: DEFAULT_THRESHOLDS, serverThresholds: {} });
   const [activeAlertCount, setActiveAlertCount] = useState(0);
   const [activeAlerts, setActiveAlerts] = useState<ActiveAlert[]>([]);
   const [alertHistory, setAlertHistory] = useState<AlertHistoryEntry[]>([]);
@@ -29,7 +29,7 @@ export function useMonitorSettings() {
   const sync = useCallback(() => {
     fetchMonitor()
       .then((d) => {
-        setThresholds(d.settings.thresholds);
+        setLimits(d.settings);
         setActiveAlerts(d.status.activeAlerts || []);
         const { fresh, seen } = newMetricAlerts(d.status.activeAlerts || [], notified.current);
         notified.current = seen;
@@ -58,15 +58,17 @@ export function useMonitorSettings() {
     }
   }, []);
 
+  const thresholdsFor = (id: string): Thresholds => ({ ...limits.thresholds, ...limits.serverThresholds[id] });
+
   return {
-    thresholds,
-    setThresholds,
+    thresholdsFor,
+    setLimits,
     activeAlertCount,
     setActiveAlertCount,
     activeAlerts,
     alertHistory,
     ackAlert,
     syncMonitor: sync,
-    alertsFor: (s: ServerItem) => getAlerts(s.metrics, thresholds)
+    alertsFor: (s: ServerItem) => getAlerts(s.metrics, thresholdsFor(s.id))
   };
 }

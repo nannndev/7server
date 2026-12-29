@@ -55,6 +55,7 @@ const { gitAuth, parseDeploySpec } = await import('./deploy.js');
 const { getDeployJob, listDeployJobs } = await import('./jobs.js');
 const { handleDeployWebhook } = await import('./runner.js');
 const { saveIntegration } = await import('../git/store.js');
+const { addChannel } = await import('../monitoring/channels.js');
 const { updateSettings } = await import('../monitoring/monitor.js');
 const srv = addServer({ name: 'one', host: '127.0.0.1', port: (sshd.address() as AddressInfo).port, username: 'x', password: 'x' } as any);
 
@@ -176,7 +177,8 @@ globalThis.fetch = (async (input: any, init: any) => {
   statuses.push(`${url.split('/').at(-1)!.slice(0, 3)} ${state}: ${description}`);
   return new Response('{}', { status: 201 });
 }) as typeof fetch;
-updateSettings({ enabled: false, discordWebhook: 'https://discord.com/api/webhooks/1/abc' });
+addChannel({ type: 'discord', url: 'https://discord.com/api/webhooks/1/abc' });
+updateSettings({ enabled: false });
 saveIntegration({ provider: 'github', account_id: '1', username: 'me', display_name: 'me', avatar_url: '', scopes: [], access_token: 'gh-token' });
 assert.equal((await call('PATCH', '/shop/config', { notify: 'sometimes' })).status, 400);
 assert.equal((await call('PATCH', '/shop/config', { notify: 'off' }, viewer)).status, 403);

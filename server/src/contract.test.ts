@@ -65,7 +65,8 @@ async function main() {
   const CID = '11111111-1111-1111-1111-111111111111';
   const routes: [string, string, unknown?][] = [
     ['GET', '/api/audit'], ['GET', `/api/servers/${ID}/history`], ['GET', '/api/monitor'], ['PUT', '/api/monitor', {}],
-    ['PUT', '/api/monitor', { discordWebhook: 'https://evil.example/x' }], ['POST', '/api/monitor/discord-test'],
+    ['GET', '/api/monitor/channels'], ['POST', '/api/monitor/channels', { type: 'discord', url: 'https://evil.example/x' }],
+    ['PUT', `/api/monitor/channels/${ID}`, {}], ['DELETE', `/api/monitor/channels/${ID}`], ['POST', `/api/monitor/channels/${ID}/test`],
     ['GET', '/api/uptime'], ['GET', '/api/uptime/history?target=x'], ['POST', '/api/uptime/monitors', {}], ['PUT', '/api/uptime/monitors', { target: 'https://x.example' }], ['DELETE', '/api/uptime/monitors', {}], ['GET', '/api/export'], ['POST', '/api/import', {}], ['POST', '/api/import', []],
     ['GET', '/api/servers'], ['GET', `/api/servers/${ID}`], ['POST', '/api/servers', {}], ['PUT', `/api/servers/${ID}`, {}],
     ['DELETE', `/api/servers/${ID}`], ['POST', '/api/servers/test', { host: '127.0.0.1', port: 1, username: 'x', password: 'x' }],

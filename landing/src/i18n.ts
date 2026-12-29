@@ -409,7 +409,7 @@ export const COPY = {
               title: 'Automated Threshold Polling & Discord Webhook Alerts',
               caption: 'Configure polling intervals for CPU, RAM, disk, and SSL expiry days, and receive instant alert notifications in Discord when a node crosses thresholds.',
               image: '/screenshots/monitoring.png',
-              route: 'Monitoring › Alerts & Discord',
+              route: 'Monitoring › Alerts & channels',
               highlights: ['CPU, RAM & Disk Thresholds', 'SSL Expiry Warnings', 'Discord Webhook Integration'],
             },
             {
@@ -806,7 +806,7 @@ export const COPY = {
               title: 'Pemantauan Ambang Batas Otomatis & Notifikasi Discord',
               caption: 'Atur interval pengecekan CPU, RAM, disk, serta masa berlaku SSL, dan terima peringatan otomatis di Discord saat server melewati batas aman.',
               image: '/screenshots/monitoring.png',
-              route: 'Monitoring › Alerts & Discord',
+              route: 'Monitoring › Alerts & channels',
               highlights: ['Ambang Batas CPU, RAM & Disk', 'Peringatan Kedaluwarsa SSL', 'Integrasi Webhook Discord'],
             },
             {

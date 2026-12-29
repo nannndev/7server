@@ -10,6 +10,7 @@ const { lastStage, logExcerpt, maskSecrets, notifyDeploy, reportCommit, reportIn
 const { createDeployRecord, deleteDeployConfig, failInterruptedDeploys, getDeployConfig, publicDeployConfig, saveDeployConfig, updateDeployMeta } = await import('./store.js');
 const { parseDeploySpec } = await import('./types.js');
 const { saveIntegration } = await import('../git/store.js');
+const { addChannel } = await import('../monitoring/channels.js');
 const { updateSettings } = await import('../monitoring/monitor.js');
 
 // ---- the log
@@ -37,7 +38,8 @@ globalThis.fetch = (async (input: any, init: any) => {
   statuses.push(body);
   return new Response(JSON.stringify({ message: 'nope' }), { status: githubStatus });
 }) as typeof fetch;
-updateSettings({ enabled: false, discordWebhook: 'https://discord.com/api/webhooks/1/abc' });
+addChannel({ type: 'discord', url: 'https://discord.com/api/webhooks/1/abc' });
+updateSettings({ enabled: false });
 
 const sid = 'srv';
 const sha = 'a'.repeat(40);
@@ -46,23 +48,23 @@ const rec = { ...createDeployRecord({ serverId: sid, appName: 'my_api', branch: 
 saveDeployConfig(sid, spec);
 const fail = () => notifyDeploy('prod', rec, { ok: false, log: '@@STAGE build\nkey=hunter22 broke', secrets: ['hunter22'] });
 const ok = () => notifyDeploy('prod', rec, { ok: true, log: '', secrets: [] });
-const sent = (fn: () => void) => { alerts = []; fn(); return alerts; };
+const sent = async (fn: () => void) => { alerts = []; fn(); await new Promise((r) => setTimeout(r, 5)); return alerts; };
 
-assert.deepEqual(sent(ok), [], 'a success alone is no news');
-const [failure] = sent(fail);
+assert.deepEqual(await sent(ok), [], 'a success alone is no news');
+const [failure] = await sent(fail);
 for (const part of ['my\\_api', 'prod', 'Stage: Build', 'Branch: main', 'Commit: aaaaaaa', 'Trigger: push by octo', 'broke']) assert.ok(failure.includes(part), part);
 assert.ok(!failure.includes('hunter22'));
-assert.equal(sent(fail).length, 1, 'every failure is sent');
-assert.match(sent(ok)[0], /works again/);
-assert.deepEqual(sent(ok), []);
+assert.equal((await sent(fail)).length, 1, 'every failure is sent');
+assert.match((await sent(ok))[0], /works again/);
+assert.deepEqual(await sent(ok), []);
 updateDeployMeta(sid, 'my_api', { notify: 'all' });
-assert.match(sent(ok)[0], /was deployed/);
-sent(fail);
+assert.match((await sent(ok))[0], /was deployed/);
+await sent(fail);
 updateDeployMeta(sid, 'my_api', { notify: 'off' });
-assert.deepEqual(sent(fail), []);
-assert.deepEqual(sent(ok), []);
+assert.deepEqual(await sent(fail), []);
+assert.deepEqual(await sent(ok), []);
 updateDeployMeta(sid, 'my_api', { notify: 'failures' });
-assert.deepEqual(sent(ok), [], 'the recovery happened while alerts were off');
+assert.deepEqual(await sent(ok), [], 'the recovery happened while alerts were off');
 saveDeployConfig(sid, spec);
 assert.equal(getDeployConfig(sid, 'my_api')!.notify, 'failures', 'a deploy keeps the setting');
 
