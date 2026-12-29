@@ -4,6 +4,37 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 
 ---
 
+## v0.12.0 — Satu Halaman Firewall untuk Semua Server & Port Docker yang Tertutup
+
+### Sebelum memperbarui
+- **Docker: perbarui juga `docker-compose.yml`.** File dari v0.4.0 sampai v0.11.0 membuka port 5001 ke semua jaringan, juga melewati UFW. File yang baru hanya membukanya untuk komputer itu sendiri. Image baru saja tidak menutup port itu. Di folder tempat file itu berada:
+  ```bash
+  git pull && docker compose pull && docker compose up -d
+  ```
+  Tanpa Git, ganti file itu dengan [yang baru](https://github.com/nannndev/7server/blob/main/docker-compose.yml). Datamu tetap ada.
+- **Setelah itu `http://IP-SERVER:5001` tidak bisa dibuka lagi**, baik untuk dashboard maupun untuk aplikasi di komputer lain yang memakai AI gateway. Pakai Nginx atau Caddy dengan HTTPS, atau SSH tunnel. Proxy di container lain harus berada di jaringan Docker yang sama dengan 7Server, lalu menghubunginya di `http://7server:5001`.
+- **Docker membaca `.env` lagi.** Sejak v0.4.0 file itu diabaikan, jadi periksa isinya. Pindahkan baris buatanmu di bawah `environment:` ke sana. Ini membutuhkan Docker Compose 2.24 atau lebih baru.
+- **Memasang Docker sebelum v0.4.0 dan tidak pernah mengubah filenya?** Biarkan saja. Port-nya sudah tertutup, dan datanya ada di volume lain (`7server-data`) yang tidak dipakai file baru.
+- **Kembali ke v0.11.0** mempertahankan semuanya.
+
+### Firewall
+- **Halaman Firewall untuk semua server.** Halaman ini menampilkan di mana UFW aktif, mati, atau belum terpasang, dan memberi peringatan jika tidak ada aturan yang mengizinkan SSH. Semua aturan ada dalam satu daftar yang bisa dicari menurut port, sumber, atau server.
+- **Tambahkan aturan ke beberapa server sekaligus**, sampai 10 aturan sekali jalan. Pratinjau menunjukkan untuk tiap server mana yang baru, mana yang sudah ada, dan aturan mana yang tidak berpengaruh karena ada aturan lama di depannya.
+- Aturan dengan `DENY` dikirim ke satu server dulu. Kalau ada yang gagal, server sisanya tidak diubah, dan perubahan yang memutus SSH batal sendiri, seperti di v0.11.0. Menghapus aturan tetap dilakukan di halaman masing-masing server.
+- Aturan keluar, aturan forward, dan aturan IPv6 tidak lagi dihitung sebagai aturan yang menjaga SSH tetap terbuka. Sebelumnya 7Server bisa membiarkanmu menghapus aturan terakhir yang sebenarnya.
+
+### Docker
+- Perintah di layar setup dan layar login berfungsi lagi. Sebelumnya perintah itu menyebut service yang sudah tidak ada.
+
+### Dashboard
+- Saat proxy di depan 7Server menjawab dengan halaman error, pesannya kini menyebutkan status HTTP.
+- Tabel peran di halaman Pengguna kini menyebutkan bahwa operator bisa mengelola firewall. Sejak dulu memang bisa.
+
+### Dokumentasi
+- Halaman tentang aplikasi, Docker, database, backup, proses, dan Cloudflare Tunnel kini juga ada dalam bahasa Indonesia. Tautan mati dan langkah instalasi yang usang sudah diperbaiki.
+
+---
+
 ## v0.11.0 — Perubahan Firewall yang Batal Sendiri, Node.js per Aplikasi & Dashboard Lebih Ringan
 
 ### Sebelum memperbarui
