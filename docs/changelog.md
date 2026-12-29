@@ -4,6 +4,37 @@ All notable changes to **7Server** (`@nannndev/7server` on npm and `ghcr.io/nann
 
 ---
 
+## v0.12.0 — One Firewall Page for All Servers & a Closed Port on Docker
+
+### Before you update
+- **Docker: update `docker-compose.yml` too.** The files from v0.4.0 to v0.11.0 opened port 5001 on every network, also past UFW. The new file opens it on the machine itself only. A new image alone does not close the port. In the folder with the file:
+  ```bash
+  git pull && docker compose pull && docker compose up -d
+  ```
+  Without Git, replace the file with the [new one](https://github.com/nannndev/7server/blob/main/docker-compose.yml). Your data stays.
+- **After that, `http://SERVER-IP:5001` no longer opens**, neither for the dashboard nor for apps on other machines that use the AI gateway. Use Nginx or Caddy with HTTPS, or an SSH tunnel. A proxy in another container needs a Docker network it shares with 7Server, and then reaches it at `http://7server:5001`.
+- **Docker reads `.env` again.** It was ignored since v0.4.0, so check what is in it. Move your own lines under `environment:` there. This needs Docker Compose 2.24 or newer.
+- **Installed Docker before v0.4.0 and never changed the file?** Keep it. Its port is already closed, and its data is in another volume (`7server-data`), which the new file does not use.
+- **Going back to v0.11.0** keeps everything.
+
+### Firewall
+- **A Firewall page for all servers.** It shows where UFW is on, off or missing, and warns when no rule allows SSH. All rules are in one list you can search by port, source or server.
+- **Add rules to several servers at once**, up to 10 rules at a time. A preview shows for each server what is new, what is already there, and which rule has no effect because an older one comes first.
+- Rules with a `DENY` go to one server first. If something fails, the remaining servers are not changed, and a change that cuts off SSH undoes itself, as in v0.11.0. Deleting rules stays on the page of each server.
+- Outgoing, forwarded and IPv6 rules no longer count as the rule that keeps SSH open. Before, 7Server could let you delete the last real one.
+
+### Docker
+- The commands on the setup and sign-in screens work again. They named a service that no longer exists.
+
+### Dashboard
+- When a proxy in front of 7Server answers with an error page, the message now names the HTTP status.
+- The role table on the Users page now says that operators can manage the firewall. They always could.
+
+### Documentation
+- The pages about apps, Docker, databases, backups, processes and Cloudflare Tunnel are now in Indonesian too. Dead links and outdated install steps are fixed.
+
+---
+
 ## v0.11.0 — Firewall Changes That Undo Lockouts, Node.js per App & a Lighter Dashboard
 
 ### Before you update
