@@ -1998,7 +1998,7 @@ export const id: Record<keyof typeof en, string> = {
   'setup.subtitle': 'Ini pertama kali 7Server dijalankan, jadi belum ada akun. Orang lain bisa ditambahkan nanti di halaman Users.',
   'setup.confirm': 'Ulangi password',
   'setup.code': 'Kode setup',
-  'setup.codeHint': '6 digit yang dicetak 7Server saat mulai. Di Docker, lihat dengan docker compose logs 7server.',
+  'setup.codeHint': '6 digit yang dicetak 7Server saat mulai. Di Docker, lihat dengan docker logs 7server.',
   'setup.codeLength': 'Kode setup terdiri dari 6 digit.',
   'setup.usernameRule': 'Pakai 2 sampai 32 huruf, angka, titik, strip, atau garis bawah, diawali huruf atau angka.',
   'setup.passwordRule': 'Minimal 8 karakter',

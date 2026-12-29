@@ -116,22 +116,25 @@ irm https://raw.githubusercontent.com/nannndev/7server/main/install.ps1 | iex
 ### Docker
 
 ```bash
+git clone https://github.com/nannndev/7server.git && cd 7server
+cp .env.docker.example .env   # optional: your settings
 docker compose up -d
 ```
 
-This uses the published image `ghcr.io/nannndev/7server:latest` (also `:0.1`, `:0.1.1`, …), for `linux/amd64` and `linux/arm64`.
+Then open http://localhost:5001. This uses the published image `ghcr.io/nannndev/7server:latest` (also `:0.1`, `:0.1.1`, …), for `linux/amd64` and `linux/arm64`.
 
-- Settings go under `environment:` in `docker-compose.yml`. [`.env.docker.example`](.env.docker.example) explains them.
+- Settings go in `.env` next to `docker-compose.yml`. [`.env.docker.example`](.env.docker.example) explains them. Run `docker compose up -d` again after a change. Needs Docker Compose 2.24 or newer.
 - Data (`7server.db` and `secret.key`) lives in the `sevenserver_data` volume. Updating the image never touches it.
-- The port is published on all interfaces, and Docker's own firewall rules can bypass UFW. On a public server, change it to `127.0.0.1:5001:5001`, put nginx or Caddy with HTTPS in front, and set `TRUST_PROXY` (`172.16.0.0/12` for nginx on the same host).
-- AI gateway: inside the container, Docker bridge addresses are not trusted as local callers, since a published port can make internet traffic look like it comes from the bridge. Set `AI_GATEWAY_TRUST_DOCKER_BRIDGE=1` only if everything on the bridge is trusted.
+- The dashboard is only reachable from the machine itself. To open it from elsewhere, put nginx or Caddy with HTTPS in front and set `TRUST_PROXY` (`172.16.0.0/12` for nginx on the same host), or use an SSH tunnel: `ssh -L 5001:localhost:5001 user@server`. Changing the port to `5001:5001` opens it to every network, and Docker's own firewall rules can bypass UFW.
+- With a `docker-compose.yml` from v0.4.0 to v0.11.0 the port was open on all interfaces and `.env` was ignored. Replacing that file closes the port. Your data stays, as the volume has the same name.
+- AI gateway: inside the container, Docker bridge addresses are not trusted as local callers, since a published port can make internet traffic look like it comes from the bridge. This includes calls from the machine itself to `localhost:5001`. Set `AI_GATEWAY_TRUST_DOCKER_BRIDGE=1` only if everything on the bridge is trusted.
 - Locked out: `docker exec -it 7server node --import tsx src/resetPassword.ts admin`.
 - Update: `docker compose pull && docker compose up -d`.
 - The image holds no data or secrets, runs as a non-root user and has a healthcheck.
 
 ### First run
 
-There is no default password. Open the dashboard and create the admin account. From another machine you are also asked for a 6-digit setup code, printed in the terminal (or `docker logs 7server`). To skip the browser step, start with `DASHBOARD_PASSWORD=…` and the `admin` user is created with that password.
+There is no default password. Open the dashboard and create the admin account. From another machine, and always with Docker, you are also asked for a 6-digit setup code, printed in the terminal (or `docker logs 7server`). To skip the browser step, start with `DASHBOARD_PASSWORD=…` and the `admin` user is created with that password.
 
 ### Backups
 

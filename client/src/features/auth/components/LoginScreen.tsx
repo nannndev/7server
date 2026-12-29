@@ -147,7 +147,7 @@ export default function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) 
                         <p>{t('auth.forgotSelf')}</p>
                         <code className="block select-all overflow-x-auto whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-2.5 font-mono text-[13px] text-[var(--foreground)]">7server reset-password {resetUser}</code>
                         <p>{t('auth.forgotDocker')}</p>
-                        <code className="block select-all overflow-x-auto whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-2.5 font-mono text-[13px] text-[var(--foreground)]">docker compose exec 7server node --import tsx src/resetPassword.ts {resetUser}</code>
+                        <code className="block select-all overflow-x-auto whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-2.5 font-mono text-[13px] text-[var(--foreground)]">docker exec -it 7server node --import tsx src/resetPassword.ts {resetUser}</code>
                       </div>
                     </details>
                   )}
