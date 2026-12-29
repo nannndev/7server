@@ -205,7 +205,8 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
               <MonitoringPage
                 tab={route.tab}
                 onTabChange={(t) => navigate({ page: 'monitoring', tab: t })}
-                onThresholdsSaved={monitor.setThresholds}
+                servers={servers}
+                onSettingsSaved={monitor.setLimits}
                 onAlertsChanged={monitor.setActiveAlertCount}
               />
             ) : route.page === 'ai-gateway' ? (
@@ -231,7 +232,7 @@ export default function AppShell({ onLogout }: { onLogout: () => void }) {
                   tab={route.tab}
                   onTabChange={(t) => navigate({ page: 'server', id: managedServer.id, tab: t })}
                   history={history[managedServer.id] || []}
-                  thresholds={monitor.thresholds}
+                  thresholds={monitor.thresholdsFor(managedServer.id)}
                   onEdit={openEdit}
                   onMetricsUpdated={onMetricsUpdated}
                   onServerUpdated={reload}

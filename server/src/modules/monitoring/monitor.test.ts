@@ -11,12 +11,9 @@ import {
   runMetricsPollNow,
   updateSettings,
   pickDomains,
-  isNtfyUrl,
-  isUp,
-  validateCustomWebhook,
-  validateWebhook,
-  esc
+  isUp
 } from './monitor.js';
+import { addChannel, esc, isNtfyUrl, validateCustomWebhook, validateWebhook } from './channels.js';
 import { loadAlerts } from './alerts.js';
 import { createServer, deleteServer } from '../servers/store.js';
 import { auditSummary } from '../../infra/audit.js';
@@ -24,8 +21,9 @@ import { auditSummary } from '../../infra/audit.js';
 // Every alert channel goes through fetch: collect what would be sent.
 const sent: string[] = [];
 globalThis.fetch = (async (_url: any, init: any) => { sent.push(JSON.parse(init.body).text); return new Response('{}'); }) as typeof fetch;
-const takeSent = () => sent.splice(0);
-updateSettings({ enabled: false, customWebhookUrl: 'https://hooks.example.com/x' });
+const takeSent = async () => { await new Promise((r) => setTimeout(r, 5)); return sent.splice(0); };
+addChannel({ type: 'webhook', url: 'https://hooks.example.com/x' });
+updateSettings({ enabled: false });
 const MIN = 60000;
 const isActive = (key: string) => getActiveAlerts().some((a) => a.key === key);
 
@@ -68,15 +66,15 @@ cpu(20, 1);
 cpu(95, 2); // starts counting again
 cpu(96, 6);
 assert.equal(isActive(CPU), false);
-assert.deepEqual(takeSent(), []);
+assert.deepEqual(await takeSent(), []);
 cpu(97, 7);
 assert.equal(getActiveAlerts().find((a) => a.key === CPU)?.since, T0 + 2 * MIN); // since the problem began, not since it was reported
-assert.equal(takeSent().length, 1);
+assert.equal((await takeSent()).length, 1);
 
 // Values near the limit do not flap.
 for (const v of [89, 91, 86, 90, 85]) cpu(v, 8);
 assert.equal(isActive(CPU), true);
-assert.deepEqual(takeSent(), []);
+assert.deepEqual(await takeSent(), []);
 
 // A restart keeps the alert and its acknowledgement, and does not send it again.
 assert.equal(acknowledgeAlert(CPU), true);
@@ -84,7 +82,7 @@ loadAlerts();
 assert.equal(getActiveAlerts().find((a) => a.key === CPU)?.acknowledged, true);
 cpu(95, 9);
 cpu(95, 20);
-assert.deepEqual(takeSent(), []);
+assert.deepEqual(await takeSent(), []);
 
 // A probe without output (connection lost halfway) says nothing about the server.
 evaluateMetrics('srv-test', 'test-1', { cpuUsagePercent: 0, memory: { usedPercent: 0, totalMB: 0 }, disk: { usedPercent: 0, totalMB: 0 } }, LIMITS, T0 + 21 * MIN);
@@ -93,7 +91,7 @@ assert.equal(isActive(CPU), true);
 // A problem that is over after the restart does send its recovery.
 cpu(84, 22);
 assert.equal(isActive(CPU), false);
-assert.match(takeSent().join(), /CPU back to normal \(84%\)/);
+assert.match((await takeSent()).join(), /CPU back to normal \(84%\)/);
 assert.deepEqual(getAlertHistory().map((h) => h.type), ['recovered', 'triggered']);
 loadAlerts();
 assert.equal(isActive(CPU), false);
@@ -110,7 +108,7 @@ evaluateMetrics('low', 'test-1', { cpuUsagePercent: 3 }, { cpu: 2, mem: 90, disk
 assert.equal(isActive(CPU), true);
 evaluateMetrics('low', 'test-1', { cpuUsagePercent: 0 }, { cpu: 2, mem: 90, disk: 90 }, T0 + 51 * MIN);
 assert.equal(isActive(CPU), false);
-takeSent();
+await takeSent();
 
 // ---- Unreachable server: after 2 failed polls in a row (nothing listens on port 1).
 {
@@ -118,18 +116,18 @@ takeSent();
   const DOWN = `srv:${srv.id}:down`;
   await runMetricsPollNow();
   assert.equal(isActive(DOWN), false);
-  assert.deepEqual(takeSent(), []);
+  assert.deepEqual(await takeSent(), []);
   await runMetricsPollNow();
   assert.equal(isActive(DOWN), true);
-  assert.match(takeSent().join(), /gone.*unreachable/);
+  assert.match((await takeSent()).join(), /gone.*unreachable/);
   loadAlerts();
   await runMetricsPollNow();
-  assert.deepEqual(takeSent(), []);
+  assert.deepEqual(await takeSent(), []);
   // Deleted while in alert: gone without a "back online".
   deleteServer(srv.id);
   await runMetricsPollNow();
   assert.equal(isActive(DOWN), false);
-  assert.deepEqual(takeSent(), []);
+  assert.deepEqual(await takeSent(), []);
 }
 
 // ---- Domains and URLs
@@ -144,26 +142,26 @@ takeSent();
   assert.equal(isActive(DOWN), false);
   applyUptimeAlerts([row({ status: 502 })]);
   assert.equal(isActive(DOWN), true);
-  assert.equal(takeSent().length, 1);
+  assert.equal((await takeSent()).length, 1);
   // DNS record removed: a leftover config, not "back up (null)".
   applyUptimeAlerts([row({ status: null, error: 'ENOTFOUND', sslDaysLeft: null })]);
   assert.equal(isActive(DOWN), false);
-  assert.deepEqual(takeSent(), []);
+  assert.deepEqual(await takeSent(), []);
 
   // An expiry date is certain, so it alerts at once; a certificate that could not be read changes nothing.
   applyUptimeAlerts([row({ sslDaysLeft: 5 })]);
   assert.equal(isActive(SSL), true);
   applyUptimeAlerts([row({ status: null, error: 'ETIMEDOUT', url: 'http://a.example.com', sslDaysLeft: null })]);
   assert.equal(isActive(SSL), true);
-  assert.equal(takeSent().length, 1);
+  assert.equal((await takeSent()).length, 1);
   applyUptimeAlerts([row({ sslDaysLeft: 89 })]);
-  assert.match(takeSent().join(), /renewed \(89 days left\)/);
+  assert.match((await takeSent()).join(), /renewed \(89 days left\)/);
   // Site moved to plain http: nothing left to renew.
   applyUptimeAlerts([row({ sslDaysLeft: 5 })]);
-  takeSent();
+  await takeSent();
   applyUptimeAlerts([row({ url: 'http://a.example.com', sslDaysLeft: null })]);
   assert.equal(isActive(SSL), false);
-  assert.deepEqual(takeSent(), []);
+  assert.deepEqual(await takeSent(), []);
 }
 
 // ---- Settings: limits, and nothing stays "active" when monitoring is turned off.

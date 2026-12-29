@@ -55,7 +55,7 @@ await expect(call('DELETE', '/api/users/nope'), 404, 'USER_NOT_FOUND');
 // Firewall and monitoring: refused before anything reaches the server
 await expect(call('POST', `/api/servers/${srv.id}/firewall/rules`, { action: 'deny', port: '22' }), 400, 'FIREWALL_BLOCKS_SSH', { port: 22 });
 await expect(call('POST', `/api/servers/${srv.id}/firewall/rules`, { action: 'allow', port: 0 }), 400, 'FIREWALL_PORT');
-await expect(call('POST', '/api/monitor/discord-test'), 400, 'DISCORD_NOT_SET');
+await expect(call('POST', '/api/monitor/channels/gone/test'), 404, 'CHANNEL_NOT_FOUND');
 await expect(call('POST', '/api/uptime/monitors', { target: 'https://a.example.com', timeoutSec: 99 }), 400, 'MONITOR_TIMEOUT', { min: 1, max: 60 });
 
 // Git: what GitHub answers

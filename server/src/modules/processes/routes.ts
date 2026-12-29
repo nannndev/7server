@@ -19,7 +19,7 @@ import {
   runtimeDefaults,
   workDirOf
 } from '../deployments/deploy.js';
-import { hasAlertChannel } from '../monitoring/monitor.js';
+import { hasAlertChannel } from '../monitoring/channels.js';
 import {
   DEPLOY_NOTIFY,
   commitStatusOn,
@@ -210,7 +210,7 @@ processesRoutes.get('/servers/:id/webapps/:appName/webhook', need('service.contr
     hook: cfg.githubHook ? { repo: cfg.githubHook.repo, url: cfg.githubHook.url } : null,
     deliveries: listDeliveries(t.id, cfg.appName),
     notify: cfg.notify ?? 'failures',
-    hasAlertChannel: hasAlertChannel(),
+    hasAlertChannel: hasAlertChannel(t.id),
     commitStatus: commitStatusOn(cfg)
   };
 }));

@@ -23,11 +23,33 @@ export interface MonitorSettings {
   alertAfterMin: number;
   thresholds: Thresholds;
   notifyEvents?: NotifyEvents;
-  hasDiscordWebhook: boolean;
-  hasTelegramBotToken?: boolean;
-  telegramChatId?: string;
-  hasCustomWebhook?: boolean;
+  /** Limits of single servers, by id; what is missing there is the general limit. */
+  serverThresholds: Record<string, Partial<Thresholds>>;
   aiInvestigate?: boolean;
+}
+export type ChannelType = 'discord' | 'telegram' | 'webhook' | 'email';
+export type Severity = 'info' | 'warning' | 'critical';
+export interface AlertChannel {
+  id: string;
+  type: ChannelType;
+  name: string;
+  enabled: boolean;
+  minSeverity: Severity;
+  /** null = all. '' stands for what belongs to no server, such as a monitor added by hand. */
+  servers: string[] | null;
+  hasSecret: boolean;
+  urlHost?: string;
+  chatId?: string;
+  host?: string;
+  port?: number;
+  security?: 'tls' | 'starttls' | 'none';
+  username?: string;
+  from?: string;
+  to?: string[];
+  /** The last message, or null when none was sent yet. */
+  delivery: { at: number; ok: boolean; error?: string; code?: string; vars?: Record<string, string | number> } | null;
+  /** Messages that wait for the next try. */
+  waiting: number;
 }
 export interface ActiveAlert {
   key: string;
@@ -95,33 +117,17 @@ export const fetchMonitor = async () =>
   unwrap<{ settings: MonitorSettings; status: MonitorStatus; history?: AlertHistoryEntry[] }>(await apiFetch(`${API_BASE}/monitor`), 'Failed to load monitor');
 export const runMonitorPoll = async () =>
   unwrap<{ settings: MonitorSettings; status: MonitorStatus; history?: AlertHistoryEntry[] }>(await apiFetch(`${API_BASE}/monitor/run`, { method: 'POST' }), 'Failed to run monitor poll');
-export const saveMonitor = async (
-  patch: Omit<Partial<MonitorSettings>, 'telegramChatId'> & {
-    discordWebhook?: string | null;
-    telegramBotToken?: string | null;
-    telegramChatId?: string | null;
-    customWebhookUrl?: string | null;
-  }
-) =>
+export const saveMonitor = async (patch: Partial<MonitorSettings>) =>
   unwrap<MonitorSettings>(
     await apiFetch(`${API_BASE}/monitor`, { ...jsonPost(patch), method: 'PUT' }),
     'Failed to save monitor settings'
   );
-export async function testDiscord(): Promise<void> {
-  const res = await apiFetch(`${API_BASE}/monitor/discord-test`, { method: 'POST' });
-  const data = await res.json();
-  if (!res.ok) throw new Error(serverError(data, 'Discord test failed'));
-}
-export async function testTelegram(): Promise<void> {
-  const res = await apiFetch(`${API_BASE}/monitor/telegram-test`, { method: 'POST' });
-  const data = await res.json();
-  if (!res.ok) throw new Error(serverError(data, 'Telegram test failed'));
-}
-export async function testCustomWebhook(): Promise<void> {
-  const res = await apiFetch(`${API_BASE}/monitor/webhook-test`, { method: 'POST' });
-  const data = await res.json();
-  if (!res.ok) throw new Error(serverError(data, 'Webhook test failed'));
-}
+const CHANNELS = `${API_BASE}/monitor/channels`;
+export const fetchChannels = async () => unwrap<AlertChannel[]>(await apiFetch(CHANNELS), 'Failed to load the channels');
+export const saveChannel = async (channel: object, id?: string) =>
+  unwrap<AlertChannel[]>(await apiFetch(id ? `${CHANNELS}/${id}` : CHANNELS, { ...jsonPost(channel), method: id ? 'PUT' : 'POST' }), 'Failed to save the channel');
+export const removeChannel = async (id: string) => unwrap<AlertChannel[]>(await apiFetch(`${CHANNELS}/${id}`, { method: 'DELETE' }), 'Failed to delete the channel');
+export const testChannel = async (id: string) => unwrap<AlertChannel[]>(await apiFetch(`${CHANNELS}/${id}/test`, { method: 'POST' }), 'The test failed');
 export const acknowledgeAlertApi = async (key: string) =>
   unwrap<MonitorStatus>(await apiFetch(`${API_BASE}/monitor/alerts/${encodeURIComponent(key)}/ack`, { method: 'POST' }), 'Failed to acknowledge alert');
 export const clearAlertHistoryApi = async () =>

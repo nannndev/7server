@@ -24,7 +24,7 @@
 - **Browser terminal.** A full xterm.js shell per server: colors, resize, `htop`, `vim`, several sessions side by side.
 - **Day-to-day ops in one place.** Processes, systemd services, PM2, Docker containers and images, Nginx sites, SSL certificates, cron jobs, open ports, firewall (UFW), backups, file manager and logs.
 - **Databases.** Browse MySQL/MariaDB, PostgreSQL, SQLite, Redis and MongoDB, run queries and see an ER diagram.
-- **Monitoring and alerts.** Thresholds per server, uptime & SSL history, alert timeline, and notifications via Discord, Telegram, or custom JSON webhooks.
+- **Monitoring and alerts.** Thresholds per server, uptime & SSL history, alert timeline, and notifications via Discord, Telegram, email, or custom JSON webhooks, routed by server and severity.
 - **AI copilot and gateway.** Ask about a server with selectable agent personalities, let the agent run commands (read-only directly, changes wait for your OK), or test models in the live Playground. Use your own API keys or Claude, ChatGPT, Copilot, Gemini subscriptions with fallback combos, per-key rate/budget/expiry policies, cost analytics, and OpenAI/Anthropic-compatible endpoints (`/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages`).
 - **Users and roles.** Admin, operator and viewer roles, per-server access, sessions and an audit log.
 

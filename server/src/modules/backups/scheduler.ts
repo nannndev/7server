@@ -1,12 +1,12 @@
 // Runs saved backup profiles on their cron schedule from inside 7Server (no crontab on the VPS).
 import { nextRun, parseCron, systemTimeZone } from '../../infra/cron.js';
 import { listDocs, replaceDocs } from '../../infra/db.js';
+import type { Notify } from '../monitoring/channels.js';
 import { getServerById } from '../servers/store.js';
 import { startBackup } from './jobs.js';
 import { isManual } from './service.js';
 import type { BackupProfile } from './types.js';
 
-type Notify = (text: string, level: 'alert' | 'ok' | 'info') => void;
 const running = new Set<string>();
 
 const listProfiles = () => listDocs<BackupProfile>('backup_profiles');
@@ -47,7 +47,7 @@ async function runProfile(p: BackupProfile, notify: Notify) {
   }
   patchProfile(p.id, { lastRunAt: new Date().toISOString(), lastStatus: status, lastDurationMs: Date.now() - started, runningSince: null });
   // Whoever cancelled it knows.
-  if (status === 'failed' && !cancelled) notify(`🔴 Backup **${p.name}** on **${target.name}** failed${detail ? `: ${detail}` : ''}`, 'alert');
+  if (status === 'failed' && !cancelled) notify(`🔴 Backup **${p.name}** on **${target.name}** failed${detail ? `: ${detail}` : ''}`, 'alert', { serverIds: [p.serverId] });
 }
 
 /** Later than this, 7Server was not there at the planned time. Less is a restart or a busy moment. */
@@ -65,7 +65,7 @@ export function runDue(notify: Notify, now = new Date(), run = runProfile) {
     if (!parseCron(p.schedule)) {
       if (p.invalidReported) continue;
       p.invalidReported = changed = true;
-      notify(`🔴 ${name} never runs: its schedule "${p.schedule}" is not valid. Edit the profile to fix it.`, 'alert');
+      notify(`🔴 ${name} never runs: its schedule "${p.schedule}" is not valid. Edit the profile to fix it.`, 'alert', { serverIds: [p.serverId] });
       continue;
     }
     const zone = p.timezone || systemTimeZone();
@@ -79,7 +79,7 @@ export function runDue(notify: Notify, now = new Date(), run = runProfile) {
       p.lastMissedAt = planned.toISOString();
       const when = `${planned.toLocaleString('en-GB', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' })} (${zone})`;
       const skip = p.onMissed === 'notify';
-      notify(`${skip ? '🔴' : '🟡'} ${name} was missed: 7Server was not running at ${when}. ${skip ? 'The next one runs as planned.' : 'It runs now.'}`, skip ? 'alert' : 'info');
+      notify(`${skip ? '🔴' : '🟡'} ${name} was missed: 7Server was not running at ${when}. ${skip ? 'The next one runs as planned.' : 'It runs now.'}`, skip ? 'alert' : 'info', { serverIds: [p.serverId], severity: skip ? 'critical' : 'warning' });
       if (skip) continue;
     }
     due.push(p);
@@ -94,7 +94,7 @@ export function reportInterruptedBackups(notify: Notify) {
     if (!p.runningSince) continue;
     patchProfile(p.id, { lastRunAt: p.runningSince, lastStatus: 'failed', runningSince: null });
     const target = getServerById(p.serverId);
-    if (target) notify(`🔴 Backup **${p.name}** on **${target.name}** was interrupted: 7Server stopped while it was running. Check the archive, or run it again.`, 'alert');
+    if (target) notify(`🔴 Backup **${p.name}** on **${target.name}** was interrupted: 7Server stopped while it was running. Check the archive, or run it again.`, 'alert', { serverIds: [p.serverId] });
   }
 }
 
