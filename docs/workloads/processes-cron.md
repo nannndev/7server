@@ -10,9 +10,10 @@ Manage background daemons, application workers, and scheduled recurring tasks wi
 ## Systemd Services & PM2
 
 - **Service Status**: Inspect systemd units (`nginx`, `postgresql`, `docker`, `redis`).
-- **Unit Actions**: Start, stop, restart, enable on boot, or reload unit configurations.
+- **Unit Actions**: Start, stop, restart, or reload.
 - **Node.js PM2 Workers**: View active PM2 clusters, memory per process, uptime, and restart counts.
-- **Top CPU & Memory Consumers**: View running processes sorted by resource consumption (`ps aux`), with options to signal or kill runaway processes.
+- **Supervisor**: Programs run by Supervisor are listed next to PM2.
+- **Top CPU Consumers**: View the 50 processes that use the most CPU, with options to stop or kill runaway processes.
 
 ---
 
@@ -21,7 +22,7 @@ Manage background daemons, application workers, and scheduled recurring tasks wi
 <img class="only-light" src="/screenshots/cron-light.png" alt="Scheduled Cron Tasks">
 <img class="only-dark" src="/screenshots/cron-dark.png" alt="Scheduled Cron Tasks">
 
-- **Cron Expressions**: Human-readable translation of standard 5-part cron syntax (e.g., `0 2 * * *` -> "Every day at 02:00 AM").
-- **Quick Presets**: Hourly, Daily, Weekly, and Monthly presets.
+- **Quick Presets**: Every minute, every 5 minutes, hourly, daily and weekly, or your own cron expression with five fields.
+- **Pause**: Turn a job off without deleting it.
 - **Execution Testing**: Trigger cron commands on-demand to test their exit code and verify stdout/stderr output.
 

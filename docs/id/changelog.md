@@ -156,6 +156,85 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 
 ---
 
+## v0.6.3 — Update di Windows & Deteksi Versi
+- Dashboard menampilkan versi yang benar-benar berjalan.
+- `7server update` di Windows tidak lagi meninggalkan instalasi yang terhapus separuh.
+
+## v0.6.2 — Perbaikan Dashboard di Windows
+- Dashboard bisa dibuka kalau 7Server terpasang di folder yang diawali titik, seperti `.7server`.
+
+## v0.6.1 — Grafik Telemetri & Metrik Container
+- Grafik telemetri dan sparkline baru di Overview server.
+- Pemakaian CPU, memori, dan network langsung untuk tiap container Docker.
+- Transisi animasi antara tema gelap dan terang.
+
+---
+
+## v0.6.0 — Backup ke S3, Riwayat Uptime & Halaman Status, Alert Update Keamanan
+
+### Backup
+- **Tujuan S3 di luar server**: AWS S3, Cloudflare R2, Backblaze B2, MinIO, DigitalOcean Spaces. Secret key disimpan terenkripsi dan tidak pernah dikirim kembali ke browser; saat tujuan disimpan, 7Server mencoba menulis dan menghapus file di sana. Khusus admin.
+- **Salin backup ke luar server**: pilih tujuannya di *Backup Sekarang* atau di profil terjadwal. Arsip dialirkan dari VPS lewat SFTP sebagai multipart upload, satu folder per server di bucket. Retensi juga menghapus arsip lama di bucket.
+- **Tab Cloud (S3)**: lihat, unduh, hapus, dan *Salin ke server* (arsip dikembalikan ke `/var/backups/7server` supaya bisa di-restore seperti biasa).
+- **Penjadwal bawaan**: profil backup yang tersimpan kini dijalankan sesuai jadwal cron-nya oleh 7Server sendiri (tanpa crontab di VPS), menampilkan status terakhirnya, dan mengirim alert kalau gagal.
+- Diperbaiki: nama file backup punya titik ganda sebelum ekstensinya.
+
+### Monitoring
+- **URL uptime sendiri**: tambahkan URL `http(s)` apa pun di samping domain nginx yang ditemukan otomatis (khusus admin).
+- **Riwayat uptime**: uptime 24 jam dan 7 hari serta 30 pengecekan terakhir untuk tiap domain.
+- **Halaman status publik** di `/status/<token>`: bawaannya mati, dan hanya menampilkan domain yang Anda centang, tanpa nama server. *Link baru* mencabut link lama.
+- **Alert update keamanan**: setiap 6 jam, update `apt` yang tertunda di tiap server dibaca (tanpa `apt update`, jadi kunci dpkg tidak pernah diambil). Jumlahnya tampil di kartu Fleet; update keamanan yang tertunda memicu alert dengan sakelar notifikasinya sendiri.
+- **Pemeriksaan AI saat ada alert** (opsional): saat alert CPU, RAM, disk, atau situs mati muncul, diagnosis tetap yang hanya membaca dijalankan di server, dan Copilot mengirim ringkasan penyebabnya ke kanal alert. Model tidak pernah memilih perintahnya; paling banyak sekali per alert setiap 30 menit.
+- **ntfy**: webhook yang mengarah ke `ntfy.sh` atau `ntfy.*` mendapat notifikasi teks biasa dengan judul dan prioritas.
+
+---
+
+## v0.5.0 — Login Dua Faktor, Membatalkan Deploy & Installer Windows
+
+### Keamanan
+- **Login dua faktor (TOTP)** dengan aplikasi autentikator dan kode pemulihan. `7server reset-2fa` mematikannya untuk pengguna yang terkunci.
+- Sesi browser memakai cookie `HttpOnly`, dengan perlindungan terhadap permintaan dari situs lain (CSRF).
+- Login yang gagal berulang kali diblokir makin lama.
+- Security header yang ketat, dan koneksi terminal yang butuh tiket sekali pakai.
+
+### Deploy
+- **Batalkan deploy atau tugas latar belakang** yang sedang berjalan. Prosesnya di server ikut dihentikan.
+- **Webhook auto-deploy** bisa didaftarkan di GitHub dari dashboard.
+- **Nixpacks** mem-build aplikasi yang tidak punya Dockerfile.
+- Service Compose di balik profile, seperti alat developer, tetap mati kecuali Anda menyalakannya. Image MinIO yang tidak lagi diterbitkan diganti.
+
+### Instalasi
+- **Installer Windows**: `install.ps1` di PowerShell, tanpa Docker.
+- **`7server update`** memperbarui instalasi di semua platform.
+- Paket npm-nya kini bernama `@nannndev/7server`.
+
+---
+
+## v0.4.0 — Redeploy & Rollback, Kanal Alert Baru & Cloudflare untuk Copilot
+
+### Deploy
+- **Pengaturan deploy tersimpan** dengan variabel env terenkripsi, **Redeploy**, riwayat deploy, dan **rollback** ke commit sebelumnya.
+- **Auto-deploy** pada setiap push ke GitHub, path health check sendiri, dan perintah yang berjalan setelah deploy.
+- Log aplikasi langsung dan editor untuk `.env`.
+- Tab **Aplikasi** menunjukkan apakah tiap aplikasi sedang berjalan.
+- Diperbaiki: redeploy stack Compose tidak lagi menghapus volume-nya, dan pembersihan tidak lagi menghapus container aplikasi lain.
+
+### Monitoring
+- **Telegram** dan **webhook** di samping Discord, dengan pilihan per jenis alert.
+- **Riwayat alert** yang bisa ditandai sudah diketahui.
+- Pemberitahuan di dashboard saat ada versi baru.
+
+### AI
+- **Cloudflare untuk Copilot**: dengan API token, Copilot bisa membaca dan mengubah record DNS, tunnel, pengaturan SSL, dan cache. Perubahan menunggu persetujuan Anda.
+- **AI Gateway**: nyalakan atau matikan akun dan key satu per satu, tambah ID model sendiri, coba model di Playground, dan lihat pemakaian serta biayanya. DeepInfra dan SambaNova adalah provider baru.
+
+### Keamanan dan instalasi
+- **User deploy** tanpa hak root yang memiliki `/var/www`, dibuat dengan satu klik di tab **Keamanan**.
+- Diperbaiki: login tetap terkunci setelah 60 detiknya habis.
+- **Installer Linux** (`install.sh`) dan tap **Homebrew**.
+
+---
+
 ## v0.3.1 — Universal AI Gateway 2.0, Rotasi Multi-Account, Custom `SKILL.md` & `/compact`
 
 ### Universal AI Gateway (27 Provider Bawaan)
@@ -201,7 +280,7 @@ Seluruh pembaruan penting pada **7Server** (`@nannndev/7server` di npm dan `ghcr
 ## v0.1.1 — Rilis Perdana Open-Source
 
 - **Arsitektur SSH Tanpa Agen (Agentless)**: Terhubung ke VPS Linux mana pun melalui OpenSSH standar (port 22) tanpa menginstal daemon di server target.
-- ** Penyimpanan Lokal Terenkripsi**: Database SQLite (`7server.db`) dengan enkripsi AES-256-GCM (`secret.key`) untuk private key SSH, password, dan token.
+- **Penyimpanan Lokal Terenkripsi**: Database SQLite (`7server.db`) dengan enkripsi AES-256-GCM (`secret.key`) untuk private key SSH, password, dan token.
 - **Terminal Browser Multi-Tab & Manajer File SFTP**: Shell WebSocket `xterm.js` lengkap dengan pintasan perintah cepat dan editor file visual.
 - **Manajemen Workload & Operasional**: Kontrol Docker container/image/Compose, layanan systemd & PM2, penjadwal Crontab visual, firewall UFW, dan backup terjadwal.
 - **RBAC & Log Audit Keamanan**: Peran Admin, Operator, dan Viewer dengan pembatasan akses per VPS, pencabutan sesi aktif, notifikasi webhook Discord, dan ekspor Audit Log ke CSV.

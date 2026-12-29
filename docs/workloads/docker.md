@@ -9,10 +9,10 @@
 
 ## Capabilities
 
-- **Container Lifecycle**: Start, stop, restart, pause, and force-kill containers with immediate feedback.
+- **Container Lifecycle**: Start, stop, restart, pause, and remove containers, with CPU, memory and network usage for each.
 - **Docker Compose Orchestration**: Deploy, inspect, edit, and tear down multi-service Compose stacks directly from the dashboard.
-- **Live Container Logs**: Real-time streaming container logs with color formatting, ANSI terminal support, and search filtering.
-- **Image Management**: Browse local Docker images, inspect layers and virtual sizes, and prune dangling images to recover disk space.
+- **Container Logs**: Logs that refresh every few seconds, with search and download.
+- **Image Management**: Browse local Docker images with their sizes, pull new ones, and prune unused images to recover disk space.
 - **Volume & Network Inspection**: View container mount points, persistent named volumes, and bridge network allocations.
 
 ---

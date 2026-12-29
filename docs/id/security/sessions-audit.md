@@ -12,5 +12,5 @@ Pada menu `#/users?tab=sessions`, Anda dapat melihat seluruh sesi yang sedang ak
 
 ## Riwayat Audit & Ekspor CSV
 
-Setiap tindakan penting (seperti pembuatan server, restart Docker, penambahan aturan firewall) dicatat secara permanen di database lokal dan dapat diunduh dalam format spreadsheet **`.csv`**.
+Setiap tindakan yang mengubah sesuatu (seperti pembuatan server, restart Docker, penambahan aturan firewall), setiap login (juga yang gagal), dan setiap sesi terminal dicatat di database lokal beserta pengguna, peran, dan alamat IP-nya. 50.000 catatan terbaru disimpan dan dapat diunduh dalam format spreadsheet **`.csv`**.
 
