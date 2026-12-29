@@ -90,5 +90,20 @@ jobs:
         with:
           context: .
           push: false
+          load: true
+          tags: ghcr.io/nannndev/7server:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Start it with docker-compose.yml
+        run: |
+          up() { docker compose up -d --pull never --wait --wait-timeout 90 || { docker logs 7server; exit 1; }; }
+          up
+          docker port 7server
+          test "$(docker port 7server 5001)" = "127.0.0.1:5001"
+          curl -fsS http://127.0.0.1:5001/api/setup | tee /dev/stderr | grep -q '"needsSetup":true'
+          docker logs 7server 2>&1 | grep -q 'setup code'
+          # Settings from .env reach the server, except the ones fixed in docker-compose.yml.
+          printf '%s\n' 'DASHBOARD_PASSWORD=ci-only-password' 'PORT=9999' > .env
+          up
+          curl -fsS http://127.0.0.1:5001/api/setup | tee /dev/stderr | grep -q '"needsSetup":false'
+          docker compose down -v

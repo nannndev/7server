@@ -2005,7 +2005,7 @@ export const en = {
   'setup.subtitle': 'This is the first start, so there is no account yet. You can add more people later on the Users page.',
   'setup.confirm': 'Repeat password',
   'setup.code': 'Setup code',
-  'setup.codeHint': 'The 6 digits 7Server printed when it started. With Docker, find them with docker compose logs 7server.',
+  'setup.codeHint': 'The 6 digits 7Server printed when it started. With Docker, find them with docker logs 7server.',
   'setup.codeLength': 'The setup code has 6 digits.',
   'setup.usernameRule': 'Use 2 to 32 letters, digits, dots, dashes or underscores, starting with a letter or digit.',
   'setup.passwordRule': 'At least 8 characters',

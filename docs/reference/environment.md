@@ -1,6 +1,6 @@
 # Environment Variables & Configuration
 
-7Server is configured with environment variables. When you run it from source, they can also be in `server/.env`. For Docker, add them under `environment:` in `docker-compose.yml`.
+7Server is configured with environment variables. When you run it from source, they can also be in `server/.env`. For Docker, put them in `.env` next to `docker-compose.yml`, except `HOST`, `PORT` and `VPSHUB_DATA_DIR`, which are fixed there.
 
 ---
 

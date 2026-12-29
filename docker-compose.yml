@@ -1,17 +1,27 @@
+# 7Server on Docker:
+#   docker compose up -d, then open http://localhost:5001
+#
+# Settings: copy .env.docker.example to .env and fill in what you need. Without a .env the defaults apply.
+# Data (7server.db and secret.key) lives in the "sevenserver_data" volume. Back up both together.
 services:
   sevenserver:
     image: ghcr.io/nannndev/7server:latest
     container_name: 7server
     restart: unless-stopped
     ports:
-      - "5001:5001"
+      # Only reachable from this machine. From elsewhere, put nginx or Caddy with HTTPS in front, or use an
+      # SSH tunnel. "5001:5001" opens it to every network, also past UFW: only do that on a network you trust.
+      - "127.0.0.1:5001:5001"
     volumes:
       - sevenserver_data:/data
+    env_file:
+      - path: .env
+        required: false
+    # Fixed inside the container, so a .env made for another setup can't break it.
     environment:
-      - HOST=0.0.0.0
-      - PORT=5001
-      # Optional: set initial admin password on first boot (skips setup code)
-      # - DASHBOARD_PASSWORD=change-me-please
+      HOST: 0.0.0.0
+      PORT: 5001
+      VPSHUB_DATA_DIR: /data
 
 volumes:
   sevenserver_data:

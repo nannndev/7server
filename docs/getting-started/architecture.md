@@ -56,7 +56,7 @@ All sensitive artifacts are encrypted before hitting the disk:
 
 ## 3. Network Isolation & Reverse Proxies
 
-The installed `7server` command listens on loopback (`127.0.0.1`) unless you set `--host`. The Docker setup publishes port 5001 on all interfaces: change the port to `127.0.0.1:5001:5001` in `docker-compose.yml` to keep it local. Run from source, 7Server listens on all interfaces unless `HOST` is set.
+The installed `7server` command listens on loopback (`127.0.0.1`) unless you set `--host`. The Docker setup also publishes port 5001 on loopback only. Run from source, 7Server listens on all interfaces unless `HOST` is set.
 
 - **Internal AI Gateway**: The `/v1` endpoint is strictly guarded. It only responds to loopback clients, private RFC 1918 subnets (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), and explicitly registered VPS IP addresses. Unauthorized external clients receive `403 Forbidden`.
 - **TRUST_PROXY Support**: When deploying behind Nginx, Caddy, or Cloudflare, set:
